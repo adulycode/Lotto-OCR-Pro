@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261120_76" />
+  <link rel="stylesheet" href="/styles.css?v=20261120_77" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -658,6 +658,7 @@
               <button class="btn btn-sm btn-ghost" onclick="resetZoom()">100%</button>
             </div>
             <div id="inspectorRawTextControls" class="hidden" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn btn-sm btn-primary" id="btnReparseRawText" onclick="reparseInspectorRawText()">🔄 แปลงข้อความใหม่</button>
               <button type="button" class="btn btn-sm btn-outline" onclick="copyInspectorRawText()">📋 คัดลอกข้อความดิบ</button>
               <button type="button" class="btn btn-sm btn-outline" onclick="openInspectorSenderInLineInbox()">💬 ดูในแชท LINE</button>
             </div>
@@ -1379,6 +1380,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261120_76"></script>
+  <script src="/app.js?v=20261120_77"></script>
 </body>
 </html>

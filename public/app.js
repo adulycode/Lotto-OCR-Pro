@@ -3681,6 +3681,42 @@ function openInspectorSenderInLineInbox() {
   }
 }
 
+async function reparseInspectorRawText() {
+  const slip = (appState.slips || []).find(s => s.id === currentInspectedSlipId);
+  if (!slip) return;
+  const btn = document.getElementById('btnReparseRawText');
+  const prevLabel = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังแปลง...';
+  }
+  try {
+    const res = await fetch(`/api/slips/${encodeURIComponent(slip.id)}/reparse-text`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'แปลงข้อความใหม่ไม่สำเร็จ'}`);
+      return;
+    }
+    await fetchAppState();
+    selectSlipForInspection(slip.id);
+    const updated = data.slip || {};
+    showToast(
+      `🔄 แปลงข้อความใหม่สำเร็จ: ${updated.totalItems || 0} รายการ รวม ${(updated.totalMoney || 0).toLocaleString()} ฿`
+    );
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาดในการเชื่อมต่อ: ${err?.message || err}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prevLabel || '🔄 แปลงข้อความใหม่';
+    }
+  }
+}
+
 function selectSlipForInspection(slipId, highlightCol = null, highlightRow = null) {
   const slipChanged = currentInspectedSlipId !== slipId;
   currentInspectedSlipId = slipId;

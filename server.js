@@ -2784,6 +2784,80 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, slip });
     }
 
+    // API: Re-parse a LINE Free-Text Slip using Updated Parser Rules (e.g. ลบ / หท)
+    if (req.method === 'POST' && /^\/api\/slips\/[^/]+\/reparse-text$/.test(pathname)) {
+      const slipId = decodeURIComponent(pathname.replace('/api/slips/', '').replace('/reparse-text', ''));
+      const body = await parseJsonBody(req);
+      const db = loadDb();
+      const slip = (db.slips || []).find(s => s.id === slipId);
+      if (!slip) return sendJson(res, 404, { ok: false, error: 'ไม่พบบิลนี้ในระบบ' });
+
+      let rawText = typeof slip.rawText === 'string' ? slip.rawText.trim() : '';
+      if (!rawText && !slip.imageUrl) {
+        const chats = (db.lineChats || []).filter(
+          c =>
+            c.sender === 'customer' &&
+            c.type === 'text' &&
+            (!c.drawId || c.drawId === slip.drawId) &&
+            c.customerName === slip.customerName &&
+            c.text
+        );
+        const exact = chats.find(c => c.timestamp === slip.createdAt);
+        if (exact) {
+          rawText = String(exact.text).trim();
+        } else {
+          const tsSlip = new Date(slip.createdAt).getTime();
+          if (Number.isFinite(tsSlip)) {
+            let best = null;
+            let bestDiff = 60001;
+            for (const c of chats) {
+              const tsChat = new Date(c.timestamp).getTime();
+              if (!Number.isFinite(tsChat)) continue;
+              const diff = Math.abs(tsChat - tsSlip);
+              if (diff < bestDiff) {
+                bestDiff = diff;
+                best = c;
+              }
+            }
+            if (best) rawText = String(best.text).trim();
+          }
+        }
+      }
+
+      if (!rawText) {
+        return sendJson(res, 400, { ok: false, error: 'ไม่พบข้อความดิบต้นฉบับของบิลนี้สำหรับแปลงใหม่' });
+      }
+
+      const items = parseFreeTextMessage(rawText, db.settings);
+      if (items.length === 0) {
+        return sendJson(res, 400, { ok: false, error: 'ไม่พบรายการตัวเลขที่แปลงได้จากข้อความต้นฉบับ' });
+      }
+
+      slip.rawText = rawText;
+      slip.items = items;
+      slip.totalItems = items.length;
+      slip.totalMoney = items.reduce((s, i) => s + (i.rowTotalMoney || 0), 0);
+      slip.reviewCount = items.filter(i => i.needsReview).length;
+      slip.humanApproved = false;
+      slip.approvedBy = null;
+      slip.approvedAt = null;
+      slip.status = slip.reviewCount > 0 ? 'needs_review' : 'ai_passed';
+
+      appendAuditLog(
+        db,
+        getActorFromReq(req, body),
+        'แปลงข้อความ LINE ใหม่',
+        `แปลงข้อความ "${slip.customerName}" (${slip.title}) ใหม่ได้ ${slip.totalItems} รายการ รวม ${slip.totalMoney.toLocaleString()} บาท`
+      );
+      saveDb(db);
+      broadcastSseEvent('state_updated', {
+        source: 'reparse_text',
+        drawId: slip.drawId,
+        slipId: slip.id
+      });
+      return sendJson(res, 200, { ok: true, slip });
+    }
+
     // API: Update / Verify a Slip & Auto-Learn Handwriting Corrections!
     if (req.method === 'PUT' && pathname.startsWith('/api/slips/')) {
       const slipId = decodeURIComponent(pathname.replace('/api/slips/', ''));

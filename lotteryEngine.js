@@ -188,7 +188,7 @@ function parseAndValidateRow({ col = 1, row = 1, colHeader = '', numText = '', a
         warnings.push(`ยอดเงิน ${permTotalAmt} บาท หาร 2 ประตูไม่ลงตัว`);
       }
     } else if (amt2 !== null) {
-      if (categoryHint === '2_bottom_top' || /ล[\.\-\s]?บ|ล่าง[\.\-\s]?บน/.test(colHeader)) {
+      if (categoryHint === '2_bottom_top' || categoryHint === '2_bottom_top_split' || /ล[\.\-\s]?บ|ล่าง[\.\-\s]?บน/.test(colHeader)) {
         patternType = '2_top_bottom';
         patternLabel = '2 ตัว (ล่าง×บน)';
         bottomAmt = amt1;
@@ -201,6 +201,25 @@ function parseAndValidateRow({ col = 1, row = 1, colHeader = '', numText = '', a
         bottomAmt = amt2;
         rowTotalMoney = amt1 + amt2;
       }
+    } else if ((categoryHint === '2_bottom_top_split' || categoryHint === '2_top_bottom_split') && amt1 > 0) {
+      const isBottomFirst = categoryHint === '2_bottom_top_split';
+      if (amt1 % 2 === 0) {
+        const half = amt1 / 2;
+        bottomAmt = half;
+        straightAmt = half;
+        rowTotalMoney = amt1;
+        cleanAmt = `${half}×${half}`;
+        categoryHint = isBottomFirst ? '2_bottom_top' : '2_top_bottom';
+      } else {
+        const half = +(amt1 / 2).toFixed(2);
+        bottomAmt = half;
+        straightAmt = half;
+        rowTotalMoney = amt1;
+        cleanAmt = `${half}×${half}`;
+        warnings.push(`ยอด ${amt1} บาท ในหมวด${isBottomFirst ? 'ล่างบน (ลบ)' : 'บนล่าง (บล)'} หาร 2 ไม่ลงตัว (${half}×${half}) กรุณาตรวจสอบ`);
+      }
+      patternType = '2_top_bottom';
+      patternLabel = isBottomFirst ? '2 ตัว (ล่าง×บน)' : '2 ตัว (บน×ล่าง)';
     } else if (categoryHint === '2_bottom' || categoryHint === '2_bottom_top' || /ล่าง|ล[\.\-\s]?บ/.test(colHeader)) {
       patternType = '2_bottom';
       patternLabel = '2 ตัวล่าง';
@@ -277,17 +296,74 @@ function parseFreeTextMessage(text, settings = {}) {
     .map(l => l.trim())
     .filter(Boolean);
 
+  function detectSectionHeader(rawLine) {
+    const compact = String(rawLine || '')
+      .replace(/[=:()\[\]]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!compact) return null;
+    // Only treat as a standalone section header if there is no number=amount bet pair on the line
+    if (/[=:]/.test(rawLine) || /\d{2,3}\s+\d+/.test(compact)) return null;
+
+    if (/โต๊ด/.test(compact)) {
+      return { categoryHint: '3_toad', colHeader: 'โต๊ด' };
+    }
+    if (/^(?:2\s*)?(?:ล\.?บ\.?|ล[\-\s]?บ\.?|ล่าง[\-\s]?บน)$/.test(compact)) {
+      return { categoryHint: '2_bottom_top_split', colHeader: 'ล.บ.' };
+    }
+    if (/^(?:2\s*)?(?:บ\.?ล\.?|บ[\-\s]?ล\.?|บน[\-\s]?ล่าง)$/.test(compact)) {
+      return { categoryHint: '2_top_bottom_split', colHeader: 'บ.ล.' };
+    }
+    if (/^(?:(?:3|2)\s*(?:ตัว)?\s*)?(?:ห\.?ท\.?(?:\s*ที่)?\s*\d*|ห[\-\s]?ท\.?\d*|หัว[\-\s]?ท้าย(?:\s*ที่)?\s*\d*|บน)$/.test(compact)) {
+      return { categoryHint: '3_top', colHeader: 'ห.ท.' };
+    }
+    if (/^(?:(?:2|3)\s*(?:ตัว)?\s*)?ล่าง$/.test(compact)) {
+      return { categoryHint: '2_bottom', colHeader: '2 ล่าง' };
+    }
+    return null;
+  }
+
+  let currentCategoryHint = '3_top';
+  let currentColHeader = 'ห.ท.';
+
   const items = [];
   let rowIdx = 1;
 
   for (const line of lines) {
-    let categoryHint = '3_top';
-    if (/ล่าง/.test(line) && !/บน/.test(line)) {
-      categoryHint = '2_bottom';
+    const section = detectSectionHeader(line);
+    if (section) {
+      currentCategoryHint = section.categoryHint;
+      currentColHeader = section.colHeader;
+      continue;
     }
+
+    let lineCategoryHint = currentCategoryHint;
+    let lineColHeader = currentColHeader;
+
+    if (/โต๊ด/.test(line)) {
+      lineCategoryHint = '3_toad';
+      lineColHeader = 'โต๊ด';
+    } else if (/ล่าง[\-\s]?บน|ล[\.\-\s]?บ\.?(?=\s|$|\d)/.test(line) || /(?:^|\s)ลบ(?=\s|$|\d)/.test(line)) {
+      lineCategoryHint = '2_bottom_top_split';
+      lineColHeader = 'ล.บ.';
+    } else if (/บน[\-\s]?ล่าง|บ[\.\-\s]?ล\.?(?=\s|$|\d)/.test(line) || /(?:^|\s)บล(?=\s|$|\d)/.test(line)) {
+      lineCategoryHint = '2_top_bottom_split';
+      lineColHeader = 'บ.ล.';
+    } else if (/หัว[\-\s]?ท้าย|ห[\.\-\s]?ท\.?\d*/.test(line) || /(?:^|\s)หท\d*(?=\s|$|\d)/.test(line)) {
+      lineCategoryHint = '3_top';
+      lineColHeader = 'ห.ท.';
+    } else if (/ล่าง/.test(line) && !/บน/.test(line)) {
+      lineCategoryHint = '2_bottom';
+      lineColHeader = '2 ล่าง';
+    } else if (/บน/.test(line) && !/ล่าง/.test(line)) {
+      lineCategoryHint = '3_top';
+      lineColHeader = 'ห.ท.';
+    }
+
     const cleaned = line
-      .replace(/บาท|บ\.|ตรงโต๊ด|บนล่าง|บน|ล่าง/g, ' ')
-      .replace(/=/g, ' ')
+      .replace(/ตรงโต๊ด|โต๊ด|หัว[\-\s]?ท้าย(?:\s*ที่\s*\d+)?|ห\.ท\.\d*|ห\.ท|หท\d*|ล่าง[\-\s]?บน|ล\.บ\.|ล\.บ|ลบ|บน[\-\s]?ล่าง|บ\.ล\.|บ\.ล|บล|บาท|บ\.|บน|ล่าง/g, ' ')
+      .replace(/(\d+)\s*([xX×\*+])\s*(\d+)/g, '$1×$3')
+      .replace(/[=:]/g, ' ')
       .trim();
 
     const parts = cleaned.split(/\s+/).filter(Boolean);
@@ -300,9 +376,10 @@ function parseFreeTextMessage(text, settings = {}) {
             {
               col: 1,
               row: rowIdx++,
+              colHeader: lineColHeader,
               numText,
               amtText,
-              categoryHint
+              categoryHint: lineCategoryHint
             },
             settings
           )
