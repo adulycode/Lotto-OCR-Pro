@@ -14,7 +14,7 @@ let appState = {
   summary: {}
 };
 
-let selectedLineInboxCustomer = '__ALL__';
+let selectedLineInboxCustomer = '';
 let lineInboxFilterMode = 'all';
 let lineComposerMode = 'reply'; // 'reply' | 'manual'
 
@@ -1003,6 +1003,36 @@ function renderAntigravityStatusUi() {
     if (qBadgeEl) {
       qBadgeEl.textContent = pendingCnt > 0 ? `คิว ${pendingCnt}` : '';
       qBadgeEl.classList.toggle('hidden', pendingCnt <= 0);
+    }
+  }
+
+  const quotaWrapEl = document.getElementById('lineQuotaGaugeWrap');
+  const quotaTrackEl = document.getElementById('lineQuotaTrack');
+  const quotaFillEl = document.getElementById('lineQuotaFill');
+  if (quotaWrapEl && quotaTrackEl && quotaFillEl) {
+    const q = appState?.lineQuota;
+    if (!q || !q.available) {
+      quotaWrapEl.classList.add('hidden');
+    } else {
+      quotaWrapEl.classList.remove('hidden');
+      const ratio = Math.max(0, Math.min(1, Number(q.remainingRatio ?? 1)));
+      const isZero = q.remaining === 0;
+      const pct = isZero ? 0 : Math.max(4, Math.round(ratio * 100));
+      quotaFillEl.style.width = `${pct}%`;
+      quotaTrackEl.classList.toggle('is-empty', isZero);
+      quotaFillEl.classList.remove('level-ok', 'level-warn', 'level-low');
+      if (isZero || ratio <= 0.15) {
+        quotaFillEl.classList.add('level-low');
+        quotaWrapEl.title = isZero
+          ? 'โควต้าส่งข้อความ LINE OA เดือนนี้หมดแล้ว'
+          : 'โควต้าส่งข้อความ LINE OA เดือนนี้ใกล้หมดแล้ว';
+      } else if (ratio <= 0.4) {
+        quotaFillEl.classList.add('level-warn');
+        quotaWrapEl.title = 'โควต้าส่งข้อความ LINE OA เดือนนี้เหลือปานกลาง';
+      } else {
+        quotaFillEl.classList.add('level-ok');
+        quotaWrapEl.title = 'โควต้าส่งข้อความ LINE OA เดือนนี้ยังเหลือเยอะ';
+      }
     }
   }
 
@@ -5524,37 +5554,35 @@ function renderUploadQuickCustomerChips(threads) {
 }
 
 async function selectLineInboxCustomer(customerName) {
-  selectedLineInboxCustomer = customerName || '__ALL__';
+  const cleanName = String(customerName || '').trim();
+  if (!cleanName || cleanName === '__ALL__') return;
+  selectedLineInboxCustomer = cleanName;
   const composerEl = document.getElementById('lineComposerCustomerInput');
-  if (composerEl && selectedLineInboxCustomer !== '__ALL__') {
+  if (composerEl) {
     composerEl.value = selectedLineInboxCustomer;
   }
 
-  if (selectedLineInboxCustomer !== '__ALL__') {
-    appState.lineReadAt = {
-      ...(appState.lineReadAt || {}),
-      [selectedLineInboxCustomer]: new Date().toISOString()
-    };
-    updateLineUnreadSidebarBadge();
-    renderLineSimulator();
+  appState.lineReadAt = {
+    ...(appState.lineReadAt || {}),
+    [selectedLineInboxCustomer]: new Date().toISOString()
+  };
+  updateLineUnreadSidebarBadge();
+  renderLineSimulator();
 
-    try {
-      const res = await fetch('/api/line/mark-read', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ customerName: selectedLineInboxCustomer })
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.lineReadAt) {
-          appState.lineReadAt = data.lineReadAt;
-          updateLineUnreadSidebarBadge();
-        }
+  try {
+    const res = await fetch('/api/line/mark-read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ customerName: selectedLineInboxCustomer })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.lineReadAt) {
+        appState.lineReadAt = data.lineReadAt;
+        updateLineUnreadSidebarBadge();
       }
-    } catch {}
-  } else {
-    renderLineSimulator();
-  }
+    }
+  } catch {}
 }
 
 async function markLineCustomerUnread(customerName) {
@@ -5562,9 +5590,6 @@ async function markLineCustomerUnread(customerName) {
   const nextRead = { ...(appState.lineReadAt || {}) };
   delete nextRead[customerName];
   appState.lineReadAt = nextRead;
-  if (selectedLineInboxCustomer === customerName) {
-    selectedLineInboxCustomer = '__ALL__';
-  }
   updateLineUnreadSidebarBadge();
   renderLineSimulator();
 
@@ -5650,8 +5675,12 @@ function renderLineSimulator() {
     markAllBtn.disabled = totalUnreadSenders === 0;
   }
 
-  if (selectedLineInboxCustomer !== '__ALL__' && !threads.some(t => t.customerName === selectedLineInboxCustomer)) {
-    selectedLineInboxCustomer = '__ALL__';
+  if (
+    !selectedLineInboxCustomer ||
+    selectedLineInboxCustomer === '__ALL__' ||
+    !threads.some(t => t.customerName === selectedLineInboxCustomer)
+  ) {
+    selectedLineInboxCustomer = threads[0]?.customerName || '';
   }
 
   const searchQuery = (document.getElementById('lineInboxSearchInput')?.value || '').trim().toLowerCase();
@@ -5663,23 +5692,14 @@ function renderLineSimulator() {
 
   const listEl = document.getElementById('lineInboxCustomerList');
   if (listEl) {
-    const allBtnHtml = `
-      <div class="line-sender-item ${selectedLineInboxCustomer === '__ALL__' ? 'active' : ''}" onclick="selectLineInboxCustomer('__ALL__')">
-        <div class="line-sender-avatar">💬</div>
-        <div style="min-width:0;flex:1;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-            <strong style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">แชทรวมทุกคน</strong>
-            <span class="badge-100" style="font-size:10px;">${chats.length}</span>
-          </div>
-          <div class="text-muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">ดูข้อความเข้าล่าสุดทั้งหมด</div>
-        </div>
-      </div>
-    `;
-
     const rowsHtml =
       visibleThreads.length === 0
         ? `<div class="text-muted" style="font-size:12px;text-align:center;padding:18px 8px;">${
-            lineInboxFilterMode === 'unread' ? '🎉 ไม่มีข้อความที่ยังไม่อ่าน' : 'ไม่พบรายชื่อที่ค้นหา'
+            lineInboxFilterMode === 'unread'
+              ? '🎉 ไม่มีข้อความที่ยังไม่อ่าน'
+              : threads.length === 0
+                ? 'ยังไม่มีข้อความเข้าจาก LINE OA ในงวดนี้'
+                : 'ไม่พบรายชื่อที่ค้นหา'
           }</div>`
         : visibleThreads
             .map(t => {
@@ -5725,25 +5745,23 @@ function renderLineSimulator() {
             })
             .join('');
 
-    listEl.innerHTML = allBtnHtml + rowsHtml;
+    listEl.innerHTML = rowsHtml;
   }
 
-  const activeThread =
-    selectedLineInboxCustomer === '__ALL__'
-      ? null
-      : threads.find(t => t.customerName === selectedLineInboxCustomer) || null;
-  const filteredChats =
-    selectedLineInboxCustomer === '__ALL__'
-      ? chats
-      : chats.filter(m => String(m.customerName || '').trim() === selectedLineInboxCustomer);
+  const activeThread = selectedLineInboxCustomer
+    ? threads.find(t => t.customerName === selectedLineInboxCustomer) || null
+    : null;
+  const filteredChats = selectedLineInboxCustomer
+    ? chats.filter(m => String(m.customerName || '').trim() === selectedLineInboxCustomer)
+    : [];
 
   const threadHeaderEl = document.getElementById('lineActiveThreadHeader');
   if (threadHeaderEl) {
     if (!activeThread) {
       threadHeaderEl.innerHTML = `
         <div>
-          <strong style="font-size:13.5px;">💬 ข้อความ LINE OA ทั้งหมดในงวดนี้ (${filteredChats.length} ข้อความ)</strong>
-          <div class="text-muted" style="font-size:11.5px;">คลิกชื่อผู้ส่งทางด้านซ้าย เพื่อเปิดดูเฉพาะคนนั้นและทำเครื่องหมายว่าอ่านแล้ว</div>
+          <strong style="font-size:13.5px;">💬 กล่องข้อความ LINE OA</strong>
+          <div class="text-muted" style="font-size:11.5px;">ยังไม่มีแชทลูกค้าในงวดนี้ หรือเลือกรายชื่อทางด้านซ้ายเพื่อสนทนา</div>
         </div>
       `;
     } else {
@@ -5841,7 +5859,7 @@ function updateLineReplyComposerUi() {
 
   if (!hasTargetId) {
     statusEl.classList.add('warn');
-    statusEl.innerHTML = `<span>ส่งถึง: <strong>👤 ${escapeHtml(targetCustomer)}</strong></span><span style="color:var(--warning);font-weight:600;">⚠️ ยังไม่มี LINE ID (ลูกค้าต้องทัก/ส่งโพยผ่าน LINE OA ก่อน)</span>`;
+    statusEl.innerHTML = `<span>ส่งถึง: <strong>👤 ${escapeHtml(targetCustomer)}</strong></span><span style="color:var(--warning);font-weight:600;">⚠️ ข้อความเก่าเข้ามาก่อนเปิดระบบตอบแชต — รอคนนี้ทักมาอีก 1 ครั้ง ระบบจะเชื่อม LINE ID ให้อัตโนมัติ</span>`;
     sendBtn.disabled = true;
     if (inputEl) inputEl.disabled = true;
     return;
@@ -6172,6 +6190,32 @@ async function previewUploadImage(inputEl) {
   showToast('📸 โหลดรูปโพยความละเอียดสูงเต็มใบพร้อมส่งให้ AI อ่านแล้ว (กดหมุนภาพได้หากรูปตะแคง)');
 }
 
+function openUploadSlipModal(prefillCustomer = '') {
+  const overlay = document.getElementById('uploadSlipModalOverlay');
+  if (!overlay) return;
+  renderUploadQuickCustomerChips(buildLineInboxThreads());
+  const custInput = document.getElementById('uploadCustomerName');
+  const candidate = String(prefillCustomer || selectedLineInboxCustomer || '').trim();
+  if (custInput && !custInput.value.trim() && candidate && candidate !== '__ALL__') {
+    custInput.value = candidate;
+  }
+  overlay.classList.remove('hidden');
+}
+
+function closeUploadSlipModal() {
+  const overlay = document.getElementById('uploadSlipModalOverlay');
+  if (overlay) overlay.classList.add('hidden');
+}
+
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape') {
+    const overlay = document.getElementById('uploadSlipModalOverlay');
+    if (overlay && !overlay.classList.contains('hidden')) {
+      closeUploadSlipModal();
+    }
+  }
+});
+
 async function runDirectOcrUpload() {
   if (!uploadedBase64Image) {
     showToast('⚠️ กรุณาเลือกรูปโพยกระดาษก่อนกดเริ่มอ่านครับ');
@@ -6209,13 +6253,17 @@ async function runDirectOcrUpload() {
     await fetchAppState();
 
     if (data.skippedNonLottery || !data.slip) {
-      if (data.skippedNonLottery) clearUploadPreviewImage(true);
+      if (data.skippedNonLottery) {
+        clearUploadPreviewImage(true);
+        closeUploadSlipModal();
+      }
       showToast(`🚫 ${data.error || 'ภาพนี้ไม่ใช่โพยหวย — ระบบข้ามไม่นำเข้าคิวบิลครับ'}`);
       return;
     }
 
     if (data.slip) {
       clearUploadPreviewImage(true);
+      closeUploadSlipModal();
       currentInspectedSlipId = data.slip.id;
       switchTab('tab-inspector');
       renderInspectorSelector();

@@ -322,6 +322,76 @@ function resolveLineTargetIdForCustomer(db, customerName) {
   return '';
 }
 
+const LINE_QUOTA_CACHE_TTL_MS = 60 * 1000;
+let lineQuotaCache = { tokenPrefix: '', fetchedAt: 0, data: null };
+
+async function getLineQuotaStatus(accessToken) {
+  const token = String(accessToken || '').trim();
+  if (!token) {
+    return { available: false, reason: 'no_token' };
+  }
+  const tokenPrefix = token.slice(0, 16);
+  const now = Date.now();
+  if (
+    lineQuotaCache.tokenPrefix === tokenPrefix &&
+    lineQuotaCache.data &&
+    now - lineQuotaCache.fetchedAt < LINE_QUOTA_CACHE_TTL_MS
+  ) {
+    return lineQuotaCache.data;
+  }
+
+  try {
+    const headers = { Authorization: `Bearer ${token}` };
+    const [quotaRes, consumptionRes] = await Promise.all([
+      fetch('https://api.line.me/v2/bot/message/quota', {
+        headers,
+        signal: AbortSignal.timeout(4500)
+      }),
+      fetch('https://api.line.me/v2/bot/message/quota/consumption', {
+        headers,
+        signal: AbortSignal.timeout(4500)
+      })
+    ]);
+
+    if (!quotaRes.ok || !consumptionRes.ok) {
+      if (lineQuotaCache.tokenPrefix === tokenPrefix && lineQuotaCache.data) {
+        return lineQuotaCache.data;
+      }
+      return { available: false, reason: 'fetch_error' };
+    }
+
+    const quotaJson = await quotaRes.json().catch(() => ({}));
+    const consumptionJson = await consumptionRes.json().catch(() => ({}));
+    const type = String(quotaJson?.type || 'limited');
+    const limit = type === 'limited' ? Number(quotaJson?.value || 0) : null;
+    const used = Number(consumptionJson?.totalUsage || 0);
+    const remaining = limit !== null ? Math.max(0, limit - used) : null;
+    const remainingRatio =
+      limit !== null && limit > 0
+        ? Math.max(0, Math.min(1, remaining / limit))
+        : type === 'none'
+          ? 1
+          : 0;
+
+    const result = {
+      available: true,
+      type,
+      limit,
+      used,
+      remaining,
+      remainingRatio,
+      fetchedAt: now
+    };
+    lineQuotaCache = { tokenPrefix, fetchedAt: now, data: result };
+    return result;
+  } catch {
+    if (lineQuotaCache.tokenPrefix === tokenPrefix && lineQuotaCache.data) {
+      return lineQuotaCache.data;
+    }
+    return { available: false, reason: 'fetch_error' };
+  }
+}
+
 function detectNonLotteryOcrResult({
   isLotterySlip,
   isNotLotterySlip,
@@ -1456,9 +1526,9 @@ const server = http.createServer(async (req, res) => {
       for (const cname of lineCustomerNames) {
         lineReplyTargets[cname] = Boolean(resolveLineTargetIdForCustomer(db, cname));
       }
-      const hasLineAccessToken = Boolean(
-        (db.settings.lineChannelAccessToken || process.env.LINE_CHANNEL_ACCESS_TOKEN || '').trim()
-      );
+      const lineAccessToken = (db.settings.lineChannelAccessToken || process.env.LINE_CHANNEL_ACCESS_TOKEN || '').trim();
+      const hasLineAccessToken = Boolean(lineAccessToken);
+      const lineQuota = await getLineQuotaStatus(lineAccessToken);
 
       return sendJson(res, 200, {
         currentDrawId: currentDraw.id,
@@ -1488,6 +1558,7 @@ const server = http.createServer(async (req, res) => {
         lineReadAt,
         lineReplyTargets,
         hasLineAccessToken,
+        lineQuota,
         summary: {
           totalSlips: drawSlips.length,
           approvedSlipsCount: approvedDrawSlips.length,
@@ -3334,6 +3405,7 @@ const server = http.createServer(async (req, res) => {
         });
         if (lineRes.ok) {
           lineOk = true;
+          lineQuotaCache.fetchedAt = 0;
         } else {
           const errJson = await lineRes.json().catch(() => ({}));
           lineErrMsg = errJson.message || `HTTP ${lineRes.status}`;

@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261120_82" />
+  <link rel="stylesheet" href="/styles.css?v=20261120_83" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -184,6 +184,12 @@
               <span id="aiRobotQueueBadge" class="badge-50 hidden" style="font-size:10px;padding:1px 5px;margin-left:auto;"></span>
             </div>
             <div class="ai-robot-sub" id="aiRobotStatusSub">พร้อมอ่านโพยอัตโนมัติ</div>
+            <div id="lineQuotaGaugeWrap" class="line-quota-gauge hidden" title="ระดับโควต้าส่งข้อความ LINE OA คงเหลือเดือนนี้">
+              <span class="line-quota-tag">LINE</span>
+              <div id="lineQuotaTrack" class="line-quota-track" role="progressbar" aria-label="ระดับโควต้า LINE OA คงเหลือ">
+                <div id="lineQuotaFill" class="line-quota-fill level-ok" style="width:100%;"></div>
+              </div>
+            </div>
           </div>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
@@ -267,7 +273,7 @@
             <p class="text-muted" id="aggModeSubtitle"></p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <button class="btn btn-primary btn-sm" onclick="switchTab('tab-line')" title="อัปโหลดรูปโพยกระดาษแผ่นใหม่เข้าสู่งวดนี้">
+            <button class="btn btn-primary btn-sm" onclick="openUploadSlipModal()" title="อัปโหลดรูปโพยกระดาษแผ่นใหม่เข้าสู่งวดนี้">
               📸 + เพิ่มโพยกระดาษ
             </button>
             <button class="btn btn-outline btn-sm" onclick="exportFullDrawSummaryExcel()" title="ดาวน์โหลดตารางสรุปยอดรวมทุกเลขของงวดนี้เป็นไฟล์ Microsoft Excel">
@@ -724,89 +730,26 @@
     </section>
 
     <!-- ================================================================= -->
-    <!-- แท็บที่ 5: อัปโหลดโพยกระดาษ / กล่องข้อความ LINE OA จริง            -->
+    <!-- แท็บที่ 5: กล่องข้อความ LINE OA จริง (เต็มหน้าจอ) + ปุ่มเพิ่มโพย -->
     <!-- ================================================================= -->
     <section id="tab-line" class="tab-panel no-print">
-      <div class="two-col-grid tab-line-grid">
-        <!-- ซ้าย: อัปโหลดรูปโพยกระดาษโดยแอดมิน -->
-        <div class="card">
-          <div class="card-header">
+      <div class="card line-chat-card line-chat-fullpage">
+        <div class="card-header line-header">
+          <div class="line-title-row">
+            <span class="line-icon">LINE</span>
             <div>
-              <h3>📸 อัปโหลดรูปโพยกระดาษเข้าสู่งวดนี้โดยตรง</h3>
-              <p class="text-muted">ส่งภาพความละเอียดสูงให้ AI อ่านได้ทุกฟอร์แมต (โพย 2, 4, 5, 8 คอลัมน์ • สมุดเส้น • ปีกการ่วม } • หัวตาราง ห.ท./โต๊ด/ล.บ)</p>
+              <h3>กล่องข้อความ LINE OA จริง</h3>
+              <p id="lineInboxSummarySub">ดึงรายชื่อและแชทจริงจาก LINE OA — คลิกชื่อด้านซ้ายเพื่อเปิดอ่านและตรวจบิล</p>
             </div>
           </div>
-
-          <div class="upload-form">
-            <div class="form-row-2">
-              <div>
-                <label>ชื่อคนส่ง / เจ้าของโพย:</label>
-                <input type="text" id="uploadCustomerName" class="input" value="" placeholder="พิมพ์ชื่อคนส่ง หรือคลิกเลือกด้านล่าง" />
-                <div id="uploadQuickCustomerChips" style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px;">
-                  <button type="button" class="chip" style="padding:2px 7px;font-size:10.5px;" onclick="document.getElementById('uploadCustomerName').value='ทุกสาย (Global)'">🌐 ทุกสาย (Global)</button>
-                </div>
-              </div>
-              <div>
-                <label>ชื่อบิล / แผ่นที่:</label>
-                <input type="text" id="uploadSlipTitle" class="input" value="" placeholder="เช่น โพยกระดาษ แผ่นที่ 1 (เว้นว่างให้ตั้งอัตโนมัติ)" />
-              </div>
-            </div>
-
-            <div class="form-group">
-              <label>เวลาที่ลูกค้านำโพยมาส่ง (ใช้เช็คสิทธิ์จ่ายเต็ม 100% หรือติดอั้น 50%):</label>
-              <select id="uploadTimingSelect" class="input">
-                <option value="after_cutoff">🕒 ส่งตอนนี้ (หลังประกาศเลขอั้น ➔ เลขอั้นได้ 50%)</option>
-                <option value="before_cutoff">⏪ ส่งมาก่อนเวลาประกาศเลขอั้น (ได้เรทจ่ายเต็ม 100% ทั้งใบ)</option>
-                <option value="training_only">🧠 โหมดฝึกสอน AI จากโพยเก่า (อ่านเพื่อสอนลายมือ ไม่รวมยอดเงินในงวดนี้)</option>
-              </select>
-            </div>
-
-            <div class="dropzone" id="ocrDropzone" onclick="document.getElementById('directFileInput').click()">
-              <input type="file" id="directFileInput" accept="image/*" hidden onchange="previewUploadImage(this)" />
-              <div class="dropzone-content">
-                <div class="drop-icon">📄🔍</div>
-                <h4>คลิกเพื่อเลือกรูปถ่ายโพยกระดาษจากมือถือหรือคอมพิวเตอร์</h4>
-                <p>รองรับโพยตาราง 2, 4, 5, 8 คอลัมน์, สมุดเส้น, ปีกการ่วม } และภาพถ่ายตะแคง 90°</p>
-              </div>
-            </div>
-
-            <div id="slicePreviewContainer" class="slice-preview-box">
-              <div class="slice-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-                <span>🖼️ ตัวอย่างรูปโพยที่จะส่งให้ AI อ่านเต็มใบ (หมุนปรับแนวภาพได้หากถ่ายตะแคง):</span>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                  <button type="button" class="btn btn-outline btn-sm" onclick="rotateUploadPreviewImage(-90)">🔄 หมุนซ้าย 90°</button>
-                  <button type="button" class="btn btn-outline btn-sm" onclick="rotateUploadPreviewImage(90)">🔄 หมุนขวา 90°</button>
-                  <button type="button" id="btnClearUploadPreview" class="btn btn-ghost btn-sm hidden" style="color:var(--danger);" onclick="clearUploadPreviewImage()">🗑️ ยกเลิกรูป</button>
-                </div>
-              </div>
-              <div class="slice-grid" id="slicePreviewGrid">
-                <div class="slice-item">ยังไม่ได้เลือกรูปโพย (รองรับ 2, 4, 5 และ 8 คอลัมน์อัตโนมัติ)</div>
-              </div>
-            </div>
-
-            <div class="btn-group-full">
-              <button class="btn btn-primary btn-lg" id="btnRunOcr" onclick="runDirectOcrUpload()">
-                🚀 เริ่มอ่านลายมือในโพยด้วย AI
-              </button>
-            </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="openUploadSlipModal()" title="อัปโหลดรูปโพยกระดาษเข้าสู่งวดนี้">
+              📸 + เพิ่มโพยกระดาษ
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnMarkAllLineRead" onclick="markAllLineChatsRead()">✓ อ่านทั้งหมด</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="fetchAppState()">🔄 รีเฟรช</button>
           </div>
         </div>
-
-        <!-- ขวา: กล่องข้อความ LINE OA จริง (แยกรายคน + สถานะยังไม่อ่าน/อ่านแล้ว) -->
-        <div class="card line-chat-card">
-          <div class="card-header line-header">
-            <div class="line-title-row">
-              <span class="line-icon">LINE</span>
-              <div>
-                <h3>กล่องข้อความ LINE OA จริง</h3>
-                <p id="lineInboxSummarySub">ดึงรายชื่อและแชทจริงจาก LINE OA — คลิกชื่อด้านซ้ายเพื่อเปิดอ่านและตรวจบิล</p>
-              </div>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-              <button type="button" class="btn btn-outline btn-sm" id="btnMarkAllLineRead" onclick="markAllLineChatsRead()">✓ อ่านทั้งหมด</button>
-              <button type="button" class="btn btn-outline btn-sm" onclick="fetchAppState()">🔄 รีเฟรช</button>
-            </div>
-          </div>
 
           <div class="line-inbox-shell">
             <div class="line-inbox-sidebar">
@@ -881,7 +824,6 @@
             </div>
           </div>
         </div>
-      </div>
     </section>
 
     <!-- ================================================================= -->
@@ -1413,7 +1355,74 @@
     </div>
   </div>
 
+  <!-- หน้าต่างเพิ่มโพยกระดาษเข้าสู่งวดนี้โดยตรง (Modal Popup) -->
+  <div id="uploadSlipModalOverlay" class="modal-overlay hidden no-print" onclick="closeUploadSlipModal()">
+    <div class="modal-card upload-slip-modal-card" onclick="event.stopPropagation()">
+      <div class="card-header">
+        <div>
+          <h3>📸 อัปโหลดรูปโพยกระดาษเข้าสู่งวดนี้โดยตรง</h3>
+          <p class="text-muted">ส่งภาพความละเอียดสูงให้ AI อ่านได้ทุกฟอร์แมต (โพย 2, 4, 5, 8 คอลัมน์ • สมุดเส้น • ปีกการ่วม } • หัวตาราง ห.ท./โต๊ด/ล.บ)</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeUploadSlipModal()">✕ ปิด</button>
+      </div>
+
+      <div class="upload-form">
+        <div class="form-row-2">
+          <div>
+            <label>ชื่อคนส่ง / เจ้าของโพย:</label>
+            <input type="text" id="uploadCustomerName" class="input" value="" placeholder="พิมพ์ชื่อคนส่ง หรือคลิกเลือกด้านล่าง" />
+            <div id="uploadQuickCustomerChips" style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px;">
+              <button type="button" class="chip" style="padding:2px 7px;font-size:10.5px;" onclick="document.getElementById('uploadCustomerName').value='ทุกสาย (Global)'">🌐 ทุกสาย (Global)</button>
+            </div>
+          </div>
+          <div>
+            <label>ชื่อบิล / แผ่นที่:</label>
+            <input type="text" id="uploadSlipTitle" class="input" value="" placeholder="เช่น โพยกระดาษ แผ่นที่ 1 (เว้นว่างให้ตั้งอัตโนมัติ)" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>เวลาที่ลูกค้านำโพยมาส่ง (ใช้เช็คสิทธิ์จ่ายเต็ม 100% หรือติดอั้น 50%):</label>
+          <select id="uploadTimingSelect" class="input">
+            <option value="after_cutoff">🕒 ส่งตอนนี้ (หลังประกาศเลขอั้น ➔ เลขอั้นได้ 50%)</option>
+            <option value="before_cutoff">⏪ ส่งมาก่อนเวลาประกาศเลขอั้น (ได้เรทจ่ายเต็ม 100% ทั้งใบ)</option>
+            <option value="training_only">🧠 โหมดฝึกสอน AI จากโพยเก่า (อ่านเพื่อสอนลายมือ ไม่รวมยอดเงินในงวดนี้)</option>
+          </select>
+        </div>
+
+        <div class="dropzone" id="ocrDropzone" onclick="document.getElementById('directFileInput').click()">
+          <input type="file" id="directFileInput" accept="image/*" hidden onchange="previewUploadImage(this)" />
+          <div class="dropzone-content">
+            <div class="drop-icon">📄🔍</div>
+            <h4>คลิกเพื่อเลือกรูปถ่ายโพยกระดาษจากมือถือหรือคอมพิวเตอร์</h4>
+            <p>รองรับโพยตาราง 2, 4, 5, 8 คอลัมน์, สมุดเส้น, ปีกการ่วม } และภาพถ่ายตะแคง 90°</p>
+          </div>
+        </div>
+
+        <div id="slicePreviewContainer" class="slice-preview-box">
+          <div class="slice-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+            <span>🖼️ ตัวอย่างรูปโพยที่จะส่งให้ AI อ่านเต็มใบ (หมุนปรับแนวภาพได้หากถ่ายตะแคง):</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" onclick="rotateUploadPreviewImage(-90)">🔄 หมุนซ้าย 90°</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="rotateUploadPreviewImage(90)">🔄 หมุนขวา 90°</button>
+              <button type="button" id="btnClearUploadPreview" class="btn btn-ghost btn-sm hidden" style="color:var(--danger);" onclick="clearUploadPreviewImage()">🗑️ ยกเลิกรูป</button>
+            </div>
+          </div>
+          <div class="slice-grid" id="slicePreviewGrid">
+            <div class="slice-item">ยังไม่ได้เลือกรูปโพย (รองรับ 2, 4, 5 และ 8 คอลัมน์อัตโนมัติ)</div>
+          </div>
+        </div>
+
+        <div class="btn-group-full">
+          <button class="btn btn-primary btn-lg" id="btnRunOcr" onclick="runDirectOcrUpload()">
+            🚀 เริ่มอ่านลายมือในโพยด้วย AI
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261120_82"></script>
+  <script src="/app.js?v=20261120_83"></script>
 </body>
 </html>
