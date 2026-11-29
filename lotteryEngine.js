@@ -323,6 +323,31 @@ function parseFreeTextMessage(text, settings = {}) {
     return null;
   }
 
+  function isNonBetSummaryOrDateLine(rawLine) {
+    const s = String(rawLine || '').trim();
+    if (!s) return true;
+    // Financial / previous-draw settlement / transfer summary keywords
+    if (/งวด|วันที่|ยอดรวม|รวมทั้งหมด|สรุปยอด|ค่าหวย|โอนแล้ว|โอนเงิน|ยอดโอน|หักเปอร์เซ็นต์|หักค่า|คงเหลือ|ค้างจ่าย|ส่งเงิน|สลิปโอน/.test(s)) {
+      return true;
+    }
+    // Arithmetic subtraction expression (e.g. "24650-1000=23650", "24,650 - 1,000 = 23,650")
+    if (/\d[\d,]*\s*-\s*\d[\d,]*\s*=/.test(s)) {
+      return true;
+    }
+    // Starts with a 4+ digit money/code number or comma-formatted money
+    if (/^\s*(?:\d{4,}|\d{1,3},\d{3})\b/.test(s)) {
+      return true;
+    }
+    // Pure date lines ("16/11/69", "1/12/2569", "01-12-2026", "16 พ.ย. 69", "1 ธ.ค. 69")
+    if (/^\s*\d{1,2}[\/\-\.]\d{1,2}(?:[\/\-\.]\d{2,4})?\s*$/.test(s)) {
+      return true;
+    }
+    if (/\d{1,2}\s*(?:ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม)/.test(s)) {
+      return true;
+    }
+    return false;
+  }
+
   let currentCategoryHint = '3_top';
   let currentColHeader = 'ห.ท.';
 
@@ -334,6 +359,10 @@ function parseFreeTextMessage(text, settings = {}) {
     if (section) {
       currentCategoryHint = section.categoryHint;
       currentColHeader = section.colHeader;
+      continue;
+    }
+
+    if (isNonBetSummaryOrDateLine(line)) {
       continue;
     }
 
@@ -370,7 +399,7 @@ function parseFreeTextMessage(text, settings = {}) {
     if (parts.length >= 2) {
       const numText = parts[0];
       const amtText = parts[1];
-      if (/\d{2,3}/.test(numText) && /\d+/.test(amtText)) {
+      if (/^\d{2,3}(?:[xX×\*][236])?$/.test(numText) && /^\d+(?:[xX×\*+]\d+)?$/.test(amtText)) {
         items.push(
           parseAndValidateRow(
             {
