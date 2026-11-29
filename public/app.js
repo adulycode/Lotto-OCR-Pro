@@ -747,8 +747,46 @@ function renderHeaderAndKpis() {
 }
 
 let aiRobotMode = 'active';
+let aiRobotUsingPaidApi = false;
 let isDirectOcrRunning = false;
 let aiRobotRafStarted = false;
+
+function drawPixelBill(ctx, x, y) {
+  const px = Math.round(x);
+  const py = Math.round(y);
+  // 6x4 crisp 32-bit green banknote
+  ctx.fillStyle = '#14532d';
+  ctx.fillRect(px, py, 6, 4);
+  ctx.fillStyle = '#22c55e';
+  ctx.fillRect(px + 1, py + 1, 4, 2);
+  ctx.fillStyle = '#bbf7d0';
+  ctx.fillRect(px + 1, py + 1, 4, 1);
+  ctx.fillStyle = '#dcfce7';
+  ctx.fillRect(px + 2, py + 2, 2, 1);
+}
+
+function drawPixelCoin(ctx, x, y, spinPhase) {
+  const px = Math.round(x);
+  const py = Math.round(y);
+  const narrow = (spinPhase % 2) === 1;
+  if (narrow) {
+    // 3x4 side-edge spinning gold coin
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(px + 1, py, 2, 4);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(px + 1, py + 1, 1, 2);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(px + 1, py + 1, 1, 1);
+  } else {
+    // 4x4 front-facing gold coin
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(px, py, 4, 4);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(px + 1, py + 1, 2, 2);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillRect(px + 1, py + 1, 1, 1);
+  }
+}
 
 function pxBox(ctx, x, y, w, h, base, hi, sh, border = '#0f172a') {
   ctx.fillStyle = border;
@@ -776,6 +814,7 @@ function drawAiRobot32(ctx, tMs) {
   const mode = aiRobotMode;
   const isWorking = mode === 'working';
   const isOffline = mode === 'offline';
+  const isPaidApi = Boolean(aiRobotUsingPaidApi && !isOffline);
 
   const bob = isOffline
     ? 1
@@ -842,21 +881,23 @@ function drawAiRobot32(ctx, tMs) {
     ctx.fillRect(17, 12 + dy, 3, 1);
   } else if (isWorking) {
     const scanX = 11 + Math.floor((Math.sin(tMs / 140) * 0.5 + 0.5) * 7);
-    ctx.fillStyle = '#22d3ee';
+    ctx.fillStyle = isPaidApi ? '#22c55e' : '#22d3ee';
     ctx.fillRect(scanX, 11 + dy, 3, 2);
     ctx.fillStyle = '#fef08a';
     ctx.fillRect(scanX + 1, 11 + dy, 1, 2);
   } else {
     const blink = (tMs % 3200) > 3040;
+    const eyeMain = isPaidApi ? '#fbbf24' : '#38bdf8';
+    const eyeGlint = isPaidApi ? '#fef9c3' : '#e0f2fe';
     if (blink) {
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = eyeMain;
       ctx.fillRect(12, 12 + dy, 2, 1);
       ctx.fillRect(18, 12 + dy, 2, 1);
     } else {
-      ctx.fillStyle = '#38bdf8';
+      ctx.fillStyle = eyeMain;
       ctx.fillRect(12, 10 + dy, 2, 3);
       ctx.fillRect(18, 10 + dy, 2, 3);
-      ctx.fillStyle = '#e0f2fe';
+      ctx.fillStyle = eyeGlint;
       ctx.fillRect(12, 10 + dy, 1, 1);
       ctx.fillRect(18, 10 + dy, 1, 1);
     }
@@ -867,7 +908,10 @@ function drawAiRobot32(ctx, tMs) {
 
   // Chest energy core
   const pulseOn = !isOffline && (Math.floor(tMs / (isWorking ? 160 : 550)) % 2 === 0);
-  pxBox(ctx, 14, 19 + dy, 4, 4, pulseOn ? pal.coreHi : pal.core, '#ffffff', pal.sh);
+  const coreColor = isPaidApi
+    ? (pulseOn ? '#fef08a' : '#f59e0b')
+    : (pulseOn ? pal.coreHi : pal.core);
+  pxBox(ctx, 14, 19 + dy, 4, 4, coreColor, '#ffffff', pal.sh);
 
   // Articulated arms
   const armLShift = isWorking ? ((Math.floor(tMs / 160) % 2 === 0) ? -1 : 1) : 0;
@@ -878,6 +922,30 @@ function drawAiRobot32(ctx, tMs) {
   // Dual legs & feet
   pxBox(ctx, 11, 25 + frameDrop, 4, 5, '#475569', '#94a3b8', '#1e293b');
   pxBox(ctx, 17, 25 + frameDrop, 4, 5, '#475569', '#94a3b8', '#1e293b');
+
+  // Foreground floating money particles when running on Paid API Key
+  if (isPaidApi) {
+    const cycleMs = isWorking ? 1400 : 2100;
+    const streams = [
+      { kind: 'bill', phase: 0.0, startX: 4, driftX: -2.2, startY: 18, rise: 17 },
+      { kind: 'coin', phase: 0.27, startX: 25, driftX: 2.2, startY: 16, rise: 15 },
+      { kind: 'bill', phase: 0.54, startX: 21, driftX: 3.0, startY: 11, rise: 12 },
+      { kind: 'coin', phase: 0.78, startX: 3, driftX: -1.8, startY: 11, rise: 11 }
+    ];
+    for (let i = 0; i < streams.length; i++) {
+      const p = streams[i];
+      const prog = ((tMs / cycleMs) + p.phase) % 1;
+      const fx = p.startX + p.driftX * prog + Math.sin(prog * Math.PI * 2 + i) * 1.1;
+      const fy = p.startY - p.rise * prog;
+      if (fy >= -3 && fy <= 30 && fx >= 0 && fx <= 28) {
+        if (p.kind === 'bill') {
+          drawPixelBill(ctx, fx, fy);
+        } else {
+          drawPixelCoin(ctx, fx, fy, Math.floor(tMs / 240) + i);
+        }
+      }
+    }
+  }
 }
 
 function initAiRobotPixelWidget() {
@@ -907,6 +975,9 @@ function renderAntigravityStatusUi() {
   const isWorking = pendingCnt > 0 || isDirectOcrRunning;
   const isActive = Boolean(ag.online || ag.hasApiKey);
   aiRobotMode = isWorking ? 'working' : isActive ? 'active' : 'offline';
+  aiRobotUsingPaidApi = Boolean(
+    ag.hasApiKey && (ag.priorityMode === 'api_only' || (!ag.online && ag.priorityMode !== 'antigravity_only'))
+  );
 
   const pillEl = document.getElementById('antigravityStatusSidebarPill');
   const labelEl = document.getElementById('aiRobotStatusLabel');
@@ -914,6 +985,7 @@ function renderAntigravityStatusUi() {
   const qBadgeEl = document.getElementById('aiRobotQueueBadge');
   if (pillEl) {
     pillEl.classList.remove('state-active', 'state-working', 'state-offline');
+    pillEl.classList.toggle('api-paid', aiRobotUsingPaidApi && aiRobotMode !== 'offline');
     if (aiRobotMode === 'working') {
       pillEl.classList.add('state-working');
       if (labelEl) labelEl.textContent = 'AI Working';

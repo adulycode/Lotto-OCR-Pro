@@ -3500,6 +3500,15 @@ body.inspector-fs .inspector-3col-layout:not(.paper-view-mode) .paper-grid-4col 
   opacity: 0.92;
 }
 
+.ai-robot-pill.api-paid {
+  border-color: rgba(245, 158, 11, 0.58);
+}
+
+.ai-robot-pill.api-paid .ai-robot-canvas-wrap {
+  border-color: rgba(245, 158, 11, 0.45);
+  box-shadow: inset 0 0 10px rgba(245, 158, 11, 0.14);
+}
+
 .ai-robot-canvas-wrap {
   width: 38px;
   height: 38px;
