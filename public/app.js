@@ -2789,7 +2789,7 @@ async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle,
   const rowH = 38;
 
   const maxRows = Math.max(1, threeGroups.length, twoGroups.length);
-  const firstPageCap = 28;
+  const firstPageCap = 34;
   const nextPageCap = 35;
   const pageRanges = [];
   let cursor = 0;
@@ -2923,76 +2923,26 @@ async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle,
 
     let y = M;
 
-    if (isFirst) {
-      ctx.fillStyle = '#0f172a';
-      ctx.font = `700 32px ${thaiFont}`;
-      ctx.textBaseline = 'top';
-      ctx.textAlign = 'left';
-      ctx.fillText(`ใบตัดยอดส่งเจ้ามือ (รอบที่ ${roundNumber})`, M, y);
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `700 24px ${thaiFont}`;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillText(isFirst ? `รอบที่ ${roundNumber}` : `รอบที่ ${roundNumber} (ต่อ)`, M, y);
 
-      ctx.fillStyle = '#334155';
-      ctx.font = `600 18px ${thaiFont}`;
-      ctx.textAlign = 'right';
-      ctx.fillText(`เวลาบันทึก: ${tsText}`, W - M, y + 6);
-      ctx.fillText(`3 ตัว ${threeGroups.length} เลข • 2 ตัว ${twoGroups.length} เลข`, W - M, y + 32);
-      ctx.textAlign = 'left';
+    ctx.fillStyle = '#334155';
+    ctx.font = `600 18px ${thaiFont}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(`วันที่: ${tsText}`, W - M, y + 4);
+    ctx.textAlign = 'left';
 
-      y += 42;
-      ctx.fillStyle = '#475569';
-      ctx.font = `500 20px ${thaiFont}`;
-      ctx.fillText(`เจ้ามือผู้รับ: ${dealerName || 'เจ้ามือสายใหญ่'}${drawTitle ? `  •  ${drawTitle}` : ''}`, M, y);
-
-      y += 38;
-      ctx.strokeStyle = '#1e293b';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(M, y);
-      ctx.lineTo(W - M, y);
-      ctx.stroke();
-
-      y += 16;
-      const boxGap = 14;
-      const boxW = (CW - boxGap * 2) / 3;
-      const boxH = 78;
-      const kpis = [
-        { label: 'ยอดส่งเจ้ามือรวมทั้งสิ้น', val: `${formatDealerPdfAmount(totalSend)} บาท`, color: '#ea580c' },
-        { label: `ชุดเลข 3 ตัว (${threeGroups.length} เลข)`, val: `${formatDealerPdfAmount(threeTotal)} บาท`, color: '#047857' },
-        { label: `ชุดเลข 2 ตัว (${twoGroups.length} เลข)`, val: `${formatDealerPdfAmount(twoTotal)} บาท`, color: '#1d4ed8' }
-      ];
-      kpis.forEach((k, idx) => {
-        const bx = M + idx * (boxW + boxGap);
-        drawRoundedRectPath(ctx, bx, y, boxW, boxH, 8);
-        ctx.fillStyle = '#f8fafc';
-        ctx.fill();
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        ctx.fillStyle = '#64748b';
-        ctx.font = `600 15px ${thaiFont}`;
-        ctx.fillText(k.label, bx + 14, y + 12);
-
-        ctx.fillStyle = k.color;
-        ctx.font = `700 24px ${thaiFont}`;
-        ctx.fillText(k.val, bx + 14, y + 40);
-      });
-
-      y += boxH + 18;
-    } else {
-      ctx.fillStyle = '#0f172a';
-      ctx.font = `700 24px ${thaiFont}`;
-      ctx.textBaseline = 'top';
-      ctx.textAlign = 'left';
-      ctx.fillText(`ใบตัดยอดส่งเจ้ามือ (รอบที่ ${roundNumber}) — ต่อ (${dealerName || 'เจ้ามือ'})`, M, y);
-      y += 38;
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(M, y);
-      ctx.lineTo(W - M, y);
-      ctx.stroke();
-      y += 14;
-    }
+    y += 36;
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(M, y);
+    ctx.lineTo(W - M, y);
+    ctx.stroke();
+    y += 14;
 
     const leftBodyY = drawSidePanelHeader(
       ctx,
