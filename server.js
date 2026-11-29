@@ -1226,6 +1226,36 @@ const server = http.createServer(async (req, res) => {
         .filter(s => (s.drawId || 'DRAW-2026-11-16') === currentDraw.id)
         .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
 
+      // Collect customer text messages in this draw to backfill rawText for existing LINE text slips
+      const customerTextChats = (db.lineChats || []).filter(
+        c => c.sender === 'customer' && c.type === 'text' && (!c.drawId || c.drawId === currentDraw.id)
+      );
+
+      function resolveSlipRawText(s) {
+        if (typeof s.rawText === 'string' && s.rawText.trim()) return s.rawText;
+        if (s.imageUrl) return '';
+        const name = String(s.customerName || '');
+        const exact = customerTextChats.find(
+          c => c.customerName === name && c.timestamp === s.createdAt
+        );
+        if (exact && exact.text) return String(exact.text);
+        const tsSlip = new Date(s.createdAt).getTime();
+        if (!Number.isFinite(tsSlip)) return '';
+        let best = null;
+        let bestDiff = 60001;
+        for (const c of customerTextChats) {
+          if (c.customerName !== name || !c.text) continue;
+          const tsChat = new Date(c.timestamp).getTime();
+          if (!Number.isFinite(tsChat)) continue;
+          const diff = Math.abs(tsChat - tsSlip);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            best = c;
+          }
+        }
+        return best ? String(best.text) : '';
+      }
+
       const roundCounter = {};
       const drawSlips = rawDrawSlips.map(s => {
         roundCounter[s.customerName] = (roundCounter[s.customerName] || 0) + 1;
@@ -1250,6 +1280,7 @@ const server = http.createServer(async (req, res) => {
 
         return {
           ...s,
+          rawText: resolveSlipRawText(s),
           roundNumber,
           full100Money,
           half50Money,
@@ -3165,6 +3196,7 @@ const server = http.createServer(async (req, res) => {
           customerLineId: `U_${customerName}`,
           source: 'LINE ข้อความ',
           imageUrl: '',
+          rawText: text,
           isGrid4x30: false,
           status: reviewCount > 0 ? 'needs_review' : 'ai_passed',
           humanApproved: false,
@@ -3469,6 +3501,7 @@ const server = http.createServer(async (req, res) => {
                 customerLineId: userId,
                 source: 'LINE ข้อความ',
                 imageUrl: '',
+                rawText,
                 isGrid4x30: false,
                 status: 'ai_passed',
                 humanApproved: false,

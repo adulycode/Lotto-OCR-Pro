@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261120_75" />
+  <link rel="stylesheet" href="/styles.css?v=20261120_76" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -623,14 +623,14 @@
           <div id="inspectorSidebarList" class="inspector-sidebar-list"></div>
         </div>
 
-        <!-- คอลัมน์กลาง: รูปโพยกระดาษต้นฉบับ -->
+        <!-- คอลัมน์กลาง: รูปโพยกระดาษต้นฉบับ / ข้อความ LINE (Raw Data) -->
         <div class="card photo-inspector-card">
           <div class="card-header">
             <div>
-              <h3>📷 รูปกระดาษโพยต้นฉบับ</h3>
+              <h3 id="inspectorLeftTitle">📷 รูปกระดาษโพยต้นฉบับ</h3>
               <p class="text-muted" id="inspectorMetaText"></p>
             </div>
-            <div class="zoom-controls" style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
+            <div class="zoom-controls" id="inspectorPhotoZoomControls" style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
               <button class="btn btn-sm btn-outline" onclick="rotateInspectorImage(-90)" title="หมุนรูปโพยไปทางซ้าย 90 องศา">
                 🔄 หมุนซ้าย 90°
               </button>
@@ -657,6 +657,10 @@
               <button class="btn btn-sm btn-ghost" onclick="adjustZoom(0.25)">➕</button>
               <button class="btn btn-sm btn-ghost" onclick="resetZoom()">100%</button>
             </div>
+            <div id="inspectorRawTextControls" class="hidden" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <button type="button" class="btn btn-sm btn-outline" onclick="copyInspectorRawText()">📋 คัดลอกข้อความดิบ</button>
+              <button type="button" class="btn btn-sm btn-outline" onclick="openInspectorSenderInLineInbox()">💬 ดูในแชท LINE</button>
+            </div>
           </div>
           <div id="tableBoxCalibrationBar" class="calib-bar hidden">
             <span>📐 ลาก <strong>4 มุม (ส้ม)</strong> + <strong>4 จุดกลางขอบ (ฟ้า)</strong> ให้แถว 1 อยู่ใต้หัวตารางและแถวสุดท้ายเหนือช่องรวม และลาก <strong>↔</strong> ทับเส้นแบ่งคอลัมน์ <span id="calibLearnedBadge" style="color:var(--primary);margin-left:6px;"></span></span>
@@ -668,6 +672,7 @@
             </div>
           </div>
           <div class="photo-viewport" id="photoViewport">
+            <div id="inspectorRawTextViewer" class="raw-text-viewer hidden"></div>
             <div class="photo-canvas-wrap" id="photoCanvasWrap">
               <img id="inspectorImage" src="" alt="รูปโพยหวย" />
               <div id="inspectorPhotoEmpty" class="hidden text-muted" style="padding:48px 16px;text-align:center;font-size:13.5px;"></div>
@@ -1374,6 +1379,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261120_75"></script>
+  <script src="/app.js?v=20261120_76"></script>
 </body>
 </html>

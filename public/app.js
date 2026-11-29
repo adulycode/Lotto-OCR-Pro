@@ -3250,6 +3250,17 @@ function renderInspectorSelector() {
       imgEl.removeAttribute('src');
       imgEl.style.display = 'none';
     }
+    const leftTitleEl = document.getElementById('inspectorLeftTitle');
+    if (leftTitleEl) leftTitleEl.textContent = '📷 รูปกระดาษโพยต้นฉบับ';
+    document.getElementById('inspectorPhotoZoomControls')?.classList.remove('hidden');
+    document.getElementById('inspectorRawTextControls')?.classList.add('hidden');
+    document.getElementById('photoViewport')?.classList.remove('raw-text-mode');
+    document.getElementById('photoCanvasWrap')?.classList.remove('hidden');
+    const rawViewerEl = document.getElementById('inspectorRawTextViewer');
+    if (rawViewerEl) {
+      rawViewerEl.classList.add('hidden');
+      rawViewerEl.innerHTML = '';
+    }
     const emptyPhotoEl = document.getElementById('inspectorPhotoEmpty');
     if (emptyPhotoEl) {
       emptyPhotoEl.classList.remove('hidden');
@@ -3610,6 +3621,66 @@ function applyInspectorLayoutUI(slip) {
   }
 }
 
+function findFallbackRawTextFromChats(slip) {
+  if (!slip) return '';
+  if (typeof slip.rawText === 'string' && slip.rawText.trim()) return slip.rawText;
+  const chats = (appState.lineChats || []).filter(
+    c => c.sender === 'customer' && c.type === 'text' && c.customerName === slip.customerName && c.text
+  );
+  if (chats.length === 0) return '';
+  const exact = chats.find(c => c.timestamp === slip.createdAt);
+  if (exact) return String(exact.text);
+  const tsSlip = new Date(slip.createdAt).getTime();
+  if (!Number.isFinite(tsSlip)) return '';
+  let best = null;
+  let bestDiff = 60001;
+  for (const c of chats) {
+    const tsChat = new Date(c.timestamp).getTime();
+    if (!Number.isFinite(tsChat)) continue;
+    const diff = Math.abs(tsChat - tsSlip);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = c;
+    }
+  }
+  return best ? String(best.text) : '';
+}
+
+function getActiveInspectorRawText(slip) {
+  if (!slip) return '';
+  const raw = findFallbackRawTextFromChats(slip);
+  if (raw) return raw;
+  const parsedLines = (slip.items || [])
+    .filter(it => !it.isEmpty && (it.numText || it.amtText))
+    .map(it => `${it.numText || ''}${it.amtText ? ` = ${it.amtText}` : ''}`);
+  return parsedLines.join('\n');
+}
+
+async function copyInspectorRawText() {
+  const slip = (appState.slips || []).find(s => s.id === currentInspectedSlipId);
+  if (!slip) return;
+  const txt = getActiveInspectorRawText(slip);
+  if (!txt) {
+    showToast('ไม่มีข้อความดิบให้คัดลอกครับ');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(txt);
+    showToast('📋 คัดลอกข้อความดิบจาก LINE เรียบร้อยแล้ว!');
+  } catch {
+    showToast('ไม่สามารถคัดลอกอัตโนมัติได้ กรุณาลากคลุมข้อความแล้วกด Ctrl+C ครับ');
+  }
+}
+
+function openInspectorSenderInLineInbox() {
+  const slip = (appState.slips || []).find(s => s.id === currentInspectedSlipId);
+  if (!slip || !slip.customerName) return;
+  switchTab('tab-line');
+  if (typeof selectLineInboxCustomer === 'function') {
+    selectLineInboxCustomer(slip.customerName);
+  }
+}
+
 function selectSlipForInspection(slipId, highlightCol = null, highlightRow = null) {
   const slipChanged = currentInspectedSlipId !== slipId;
   currentInspectedSlipId = slipId;
@@ -3643,8 +3714,27 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
 
   const imgEl = document.getElementById('inspectorImage');
   const emptyPhotoEl = document.getElementById('inspectorPhotoEmpty');
+  const leftTitleEl = document.getElementById('inspectorLeftTitle');
+  const photoZoomCtrls = document.getElementById('inspectorPhotoZoomControls');
+  const rawTextCtrls = document.getElementById('inspectorRawTextControls');
+  const photoViewportEl = document.getElementById('photoViewport');
+  const canvasWrapEl = document.getElementById('photoCanvasWrap');
+  const rawViewerEl = document.getElementById('inspectorRawTextViewer');
+  const btnReOcrEl = document.getElementById('btnReOcrSlip');
   currentInspectorRotation = ((Number(slip.rotationDeg) || 0) % 360 + 360) % 360;
+
   if (slip.imageUrl) {
+    if (leftTitleEl) leftTitleEl.textContent = '📷 รูปกระดาษโพยต้นฉบับ';
+    if (photoZoomCtrls) photoZoomCtrls.classList.remove('hidden');
+    if (rawTextCtrls) rawTextCtrls.classList.add('hidden');
+    if (photoViewportEl) photoViewportEl.classList.remove('raw-text-mode');
+    if (canvasWrapEl) canvasWrapEl.classList.remove('hidden');
+    if (rawViewerEl) {
+      rawViewerEl.classList.add('hidden');
+      rawViewerEl.innerHTML = '';
+    }
+    if (btnReOcrEl) btnReOcrEl.classList.remove('hidden');
+
     imgEl.style.transform = '';
     imgEl.style.display = '';
     imgEl.src = slip.imageUrl;
@@ -3661,9 +3751,62 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
   } else {
     imgEl.removeAttribute('src');
     imgEl.style.display = 'none';
-    if (emptyPhotoEl) {
-      emptyPhotoEl.classList.remove('hidden');
-      emptyPhotoEl.textContent = '💬 บิลนี้ส่งมาเป็นข้อความ LINE (ไม่มีรูปกระดาษต้นฉบับ)';
+    if (emptyPhotoEl) emptyPhotoEl.classList.add('hidden');
+
+    if (leftTitleEl) leftTitleEl.textContent = '💬 ข้อความต้นฉบับจาก LINE (Raw Data)';
+    if (photoZoomCtrls) photoZoomCtrls.classList.add('hidden');
+    if (rawTextCtrls) rawTextCtrls.classList.remove('hidden');
+    if (photoViewportEl) photoViewportEl.classList.add('raw-text-mode');
+    if (canvasWrapEl) canvasWrapEl.classList.add('hidden');
+    if (btnReOcrEl) btnReOcrEl.classList.add('hidden');
+
+    const exactRawText = findFallbackRawTextFromChats(slip);
+    if (rawViewerEl) {
+      rawViewerEl.classList.remove('hidden');
+      if (exactRawText) {
+        const rawLines = exactRawText.split(/\r?\n/);
+        rawViewerEl.innerHTML = `
+          <div class="raw-text-header">
+            <span>💬 ส่งโดย <strong style="color:var(--text-main);">${escapeHtml(slip.customerName)}</strong></span>
+            <span>${formatThaiDateTime(slip.createdAt)} • ${rawLines.length} บรรทัด</span>
+          </div>
+          <div class="raw-text-body">
+            ${rawLines
+              .map(
+                (line, idx) => `
+              <div class="raw-text-line">
+                <span class="raw-text-ln">${idx + 1}</span>
+                <span class="raw-text-content">${escapeHtml(line) || '&nbsp;'}</span>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+        `;
+      } else {
+        const parsedItems = (slip.items || []).filter(it => !it.isEmpty && (it.numText || it.amtText));
+        rawViewerEl.innerHTML = `
+          <div class="raw-text-header">
+            <span>💬 ส่งโดย <strong style="color:var(--text-main);">${escapeHtml(slip.customerName)}</strong></span>
+            <span>${formatThaiDateTime(slip.createdAt)}</span>
+          </div>
+          <div class="raw-text-empty-note">
+            ไม่พบข้อความแชท LINE ดิบต้นฉบับของบิลนี้ในประวัติแชท — แสดงค่าที่ระบบอ่านได้แทนครับ:
+          </div>
+          <div class="raw-text-body">
+            ${parsedItems
+              .map(
+                (it, idx) => `
+              <div class="raw-text-line">
+                <span class="raw-text-ln">${idx + 1}</span>
+                <span class="raw-text-content">${escapeHtml(`${it.numText || ''} = ${it.amtText || ''}`)}</span>
+              </div>
+            `
+              )
+              .join('')}
+          </div>
+        `;
+      }
     }
   }
   document.getElementById('inspectorMetaText').textContent =
@@ -3940,6 +4083,10 @@ function onPaperCellKeydown(event, col, row, field) {
 function renderIssueMarkersWithMesh(slip, tableQuad, tableMids, colSplits) {
   const markersEl = document.getElementById('photoIssueMarkers');
   if (!markersEl || !slip) return;
+  if (!slip.imageUrl) {
+    markersEl.innerHTML = '';
+    return;
+  }
   const { maxCol, sheetRows, hasCalibratedGeometry } = getSlipGridMetrics(slip);
   const warnItems = (slip.items || []).filter(i => i.needsReview || (i.warnings && i.warnings.length > 0));
   markersEl.style.top = '';
