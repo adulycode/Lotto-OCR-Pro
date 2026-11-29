@@ -26,8 +26,18 @@ let expandedRunnerCards = new Set(); // เก็บรายชื่อเด�
 let expandedPermDropdownKeys = new Set(); // เก็บรายการเลขที่กดกาง Dropdown ดูประตูชุดกลับ (×6 / ×3)
 let selectedAggNumberKey = null;
 let selectedLayoffKeys = new Set();
-let customLayoffAmounts = {}; // key -> sendAmt in this round
-let layoffTableFilter = 'pending_only'; // 'pending_only' = เฉพาะเลขที่มียอดเข้ามาใหม่, 'all' = ดูทุกเลข
+let customLayoffAmounts = {}; // channelRowKey -> sendAmt in this round
+let layoffTableFilter = 'pending_only'; // 'pending_only' | 'full_100' | 'restricted_50' | 'all'
+let layoffChannelFilter = 'all'; // 'all' | 'two_top' | 'two_bottom' | 'three_straight' | 'three_toad' | 'perm'
+let layoffSearchQuery = '';
+let layoffSummaryExpanded = (() => {
+  try {
+    return localStorage.getItem('lotto_layoff_summary_open_v1') === '1';
+  } catch {
+    return false;
+  }
+})();
+let expandedLayoffRoundIds = new Set();
 let currentInspectorRunner = ''; // ชื่อเด็กโพยที่เลือกในหน้าตรวจบิล OCR
 let currentLearnedRunnerFilter = 'all'; // กรองความจำ AI ตามชื่อเด็กโพย
 let currentInspectedSlipId = null;
@@ -430,7 +440,9 @@ function isUserActivelyEditingUi() {
   const active = document.activeElement;
   if (!active || !['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return false;
   return Boolean(
-    active.closest('#paperGridContainer, #editUserModalOverlay, #lineMessageInput, #lineComposerCustomerInput')
+    active.closest(
+      '#paperGridContainer, #editUserModalOverlay, #lineMessageInput, #lineComposerCustomerInput, #layoffSelectTableBody, #dealerNameInput'
+    )
   );
 }
 
@@ -1818,18 +1830,88 @@ function buildLayoffTypeSummary(item) {
   };
 }
 
+const LAYOFF_CHANNEL_ORDER = {
+  three_straight: 1,
+  three_toad: 2,
+  three_perm: 3,
+  two_top: 4,
+  two_bottom: 5,
+  two_perm: 6
+};
+
+function getLayoffChannelBadgeClass(betChannel) {
+  if (betChannel === 'two_top') return 'ch-two-top';
+  if (betChannel === 'two_bottom') return 'ch-two-bottom';
+  if (betChannel === 'three_straight') return 'ch-three-straight';
+  if (betChannel === 'three_toad') return 'ch-three-toad';
+  return 'ch-perm';
+}
+
+function getAllLayoffChannelRows() {
+  const rows = [];
+  for (const item of appState.aggregated || []) {
+    if (Array.isArray(item.channels) && item.channels.length > 0) {
+      for (const ch of item.channels) {
+        rows.push(ch);
+      }
+    } else {
+      const fbChannel = item.digitCount === 2 ? 'two_top' : 'three_straight';
+      const fbLabel = item.digitCount === 2 ? 'บน' : 'เต็ง';
+      const fbFull = item.digitCount === 2 ? '2 ตัวบน' : '3 ตัวเต็ง';
+      rows.push({
+        key: `${item.key}_${fbChannel}`,
+        parentKey: item.key,
+        number: item.number,
+        digitCount: item.digitCount,
+        betChannel: fbChannel,
+        channelLabel: fbLabel,
+        channelFullLabel: fbFull,
+        receivedAmt: item.totalAmt || 0,
+        alreadySentAmt: item.alreadySentAmt || 0,
+        remainingAmt: item.newPendingAmt || 0,
+        hasNewPending: Boolean(item.hasNewPending),
+        isRestricted: Boolean(item.isRestricted),
+        restrictedRule: item.restrictedRule || null,
+        fullPayout100Amt: item.fullPayout100Amt || 0,
+        halfPayout50Amt: item.halfPayout50Amt || 0,
+        roundsSent: item.roundsSent || []
+      });
+    }
+  }
+  rows.sort((a, b) => {
+    const aPend = a.remainingAmt > 0 ? 1 : 0;
+    const bPend = b.remainingAmt > 0 ? 1 : 0;
+    if (aPend !== bPend) return bPend - aPend;
+    if (b.remainingAmt !== a.remainingAmt) return b.remainingAmt - a.remainingAmt;
+    if (b.receivedAmt !== a.receivedAmt) return b.receivedAmt - a.receivedAmt;
+    const numCmp = String(a.number).localeCompare(String(b.number));
+    if (numCmp !== 0) return numCmp;
+    return (LAYOFF_CHANNEL_ORDER[a.betChannel] || 99) - (LAYOFF_CHANNEL_ORDER[b.betChannel] || 99);
+  });
+  return rows;
+}
+
 function getFilteredLayoffList() {
-  const all = appState.aggregated || [];
+  let list = getAllLayoffChannelRows();
   if (layoffTableFilter === 'full_100') {
-    return all.filter(item => item.hasNewPending && !item.isRestricted);
+    list = list.filter(row => row.hasNewPending && !row.isRestricted);
+  } else if (layoffTableFilter === 'restricted_50') {
+    list = list.filter(row => row.hasNewPending && row.isRestricted);
+  } else if (layoffTableFilter !== 'all') {
+    list = list.filter(row => row.hasNewPending);
   }
-  if (layoffTableFilter === 'restricted_50') {
-    return all.filter(item => item.hasNewPending && item.isRestricted);
+
+  if (layoffChannelFilter === 'perm') {
+    list = list.filter(row => row.betChannel === 'three_perm' || row.betChannel === 'two_perm');
+  } else if (layoffChannelFilter !== 'all') {
+    list = list.filter(row => row.betChannel === layoffChannelFilter);
   }
-  if (layoffTableFilter === 'all') {
-    return all;
+
+  const q = String(layoffSearchQuery || '').trim();
+  if (q) {
+    list = list.filter(row => String(row.number || '').includes(q));
   }
-  return all.filter(item => item.hasNewPending);
+  return list;
 }
 
 function setLayoffTableFilter(filterMode) {
@@ -1841,15 +1923,36 @@ function setLayoffTableFilter(filterMode) {
   renderLayoffBuilder();
 }
 
+function setLayoffChannelFilter(chMode) {
+  layoffChannelFilter = chMode || 'all';
+  document.getElementById('btnLayoffChAll')?.classList.toggle('active', layoffChannelFilter === 'all');
+  document.getElementById('btnLayoffChTwoTop')?.classList.toggle('active', layoffChannelFilter === 'two_top');
+  document.getElementById('btnLayoffChTwoBottom')?.classList.toggle('active', layoffChannelFilter === 'two_bottom');
+  document.getElementById('btnLayoffChThreeStraight')?.classList.toggle('active', layoffChannelFilter === 'three_straight');
+  document.getElementById('btnLayoffChThreeToad')?.classList.toggle('active', layoffChannelFilter === 'three_toad');
+  document.getElementById('btnLayoffChPerm')?.classList.toggle('active', layoffChannelFilter === 'perm');
+  renderLayoffBuilder();
+}
+
+function onLayoffSearchInput(val) {
+  layoffSearchQuery = String(val || '').trim();
+  renderLayoffBuilder();
+}
+
 function toggleLayoffItem(key, checked) {
-  const item = (appState.aggregated || []).find(a => a.key === key);
-  if (checked && item && !item.hasNewPending) {
-    showToast(`เลข ${item.number} จัดการยอดครบไปแล้วในรอบก่อน (ยอดเข้ามาใหม่ = 0 บาท) จึงไม่ดึงมาส่งซ้ำครับ`);
+  const row = getAllLayoffChannelRows().find(r => r.key === key);
+  if (checked && row && !row.hasNewPending) {
+    showToast(`เลข ${row.number} [${row.channelLabel}] ส่งเจ้ามือครบ 100% แล้ว จึงไม่ดึงมาส่งซ้ำครับ`);
     renderLayoffBuilder();
     return;
   }
-  if (checked) selectedLayoffKeys.add(key);
-  else {
+  if (checked && row) {
+    selectedLayoffKeys.add(key);
+    if (customLayoffAmounts[key] === undefined) {
+      const mode = document.getElementById('layoffModeSelect')?.value || 'send_all_new';
+      customLayoffAmounts[key] = computeDefaultSendForNewPending(row, mode);
+    }
+  } else {
     selectedLayoffKeys.delete(key);
     delete customLayoffAmounts[key];
   }
@@ -1857,25 +1960,39 @@ function toggleLayoffItem(key, checked) {
 }
 
 function toggleSelectAllAgg(checked) {
+  const filtered = getFilteredLayoffList();
   if (checked) {
-    getFilteredLayoffList().forEach(a => {
-      if (a.hasNewPending) selectedLayoffKeys.add(a.key);
+    const mode = document.getElementById('layoffModeSelect')?.value || 'send_all_new';
+    filtered.forEach(r => {
+      if (r.hasNewPending) {
+        selectedLayoffKeys.add(r.key);
+        if (customLayoffAmounts[r.key] === undefined) {
+          customLayoffAmounts[r.key] = computeDefaultSendForNewPending(r, mode);
+        }
+      }
     });
   } else {
-    selectedLayoffKeys.clear();
-    customLayoffAmounts = {};
+    filtered.forEach(r => {
+      selectedLayoffKeys.delete(r.key);
+      delete customLayoffAmounts[r.key];
+    });
   }
   renderLayoffBuilder();
 }
 
 function selectAllNewPendingForDealer() {
-  selectedLayoffKeys.clear();
-  customLayoffAmounts = {};
-  getFilteredLayoffList().forEach(a => {
-    if (a.hasNewPending) selectedLayoffKeys.add(a.key);
+  const filtered = getFilteredLayoffList();
+  const mode = document.getElementById('layoffModeSelect')?.value || 'send_all_new';
+  let added = 0;
+  filtered.forEach(r => {
+    if (r.hasNewPending) {
+      selectedLayoffKeys.add(r.key);
+      customLayoffAmounts[r.key] = computeDefaultSendForNewPending(r, mode);
+      added++;
+    }
   });
   renderLayoffBuilder();
-  showToast(`เลือกเลขที่มียอดเข้ามาใหม่ทั้งหมด ${selectedLayoffKeys.size} เลขแล้ว`);
+  showToast(`เลือกทุกรายการที่แสดงในตารางจำนวน ${added} รายการแล้ว`);
 }
 
 function clearLayoffSelection() {
@@ -1885,38 +2002,232 @@ function clearLayoffSelection() {
 }
 
 function onChangeLayoffPresetMode() {
-  customLayoffAmounts = {};
+  const mode = document.getElementById('layoffModeSelect')?.value || 'send_all_new';
+  const rowMap = new Map(getAllLayoffChannelRows().map(r => [r.key, r]));
+  selectedLayoffKeys.forEach(key => {
+    const row = rowMap.get(key);
+    if (row && row.hasNewPending) {
+      customLayoffAmounts[key] = computeDefaultSendForNewPending(row, mode);
+    }
+  });
   renderLayoffBuilder();
 }
 
-function onCustomLayoffAmountChange(key, val, maxNewPending) {
-  const numVal = Math.min(maxNewPending, Math.max(0, Number(val) || 0));
-  customLayoffAmounts[key] = numVal;
-  renderLayoffBuilder(true);
+function safeLayoffDomId(key) {
+  return String(key || '').replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
-function setRowActionQuick(key, actionType, maxNewPending) {
+function quickFillLayoffRow(key, maxRemaining) {
+  const row = getAllLayoffChannelRows().find(r => r.key === key);
+  if (!row || !row.hasNewPending) return;
   selectedLayoffKeys.add(key);
-  if (actionType === 'send_all') {
-    customLayoffAmounts[key] = maxNewPending;
-  } else if (actionType === 'keep_all') {
-    customLayoffAmounts[key] = 0; // ส่งเจ้ามือ 0 = เก็บไว้ที่เราทั้งหมดในรอบนี้
-  }
+  customLayoffAmounts[key] = Math.max(0, Number(maxRemaining) || 0);
   renderLayoffBuilder();
 }
 
-function computeDefaultSendForNewPending(item, mode) {
-  const newAmt = item.newPendingAmt || 0;
+function onInlineLayoffInput(key, rawVal, maxRemaining, inputEl) {
+  const trimmed = String(rawVal ?? '').trim();
+  const maxRem = Math.max(0, Number(maxRemaining) || 0);
+  if (trimmed === '' || Number(trimmed) <= 0 || Number.isNaN(Number(trimmed))) {
+    selectedLayoffKeys.delete(key);
+    delete customLayoffAmounts[key];
+  } else {
+    let numVal = Math.round(Number(trimmed));
+    if (numVal > maxRem) {
+      numVal = maxRem;
+      if (inputEl) inputEl.value = String(numVal);
+    }
+    if (numVal <= 0) {
+      selectedLayoffKeys.delete(key);
+      delete customLayoffAmounts[key];
+    } else {
+      selectedLayoffKeys.add(key);
+      customLayoffAmounts[key] = numVal;
+    }
+  }
+  updateLayoffLiveSummaryOnly(key, maxRem, inputEl);
+}
+
+function computeDefaultSendForNewPending(row, mode) {
+  const newAmt = row.remainingAmt ?? row.newPendingAmt ?? 0;
   if (newAmt <= 0) return 0;
 
   if (mode === 'split_half') {
     return Math.round(newAmt / 2);
   }
-  // default: 'send_all_new'
   return newAmt;
 }
 
-function renderLayoffBuilder(skipInputRebuild = false) {
+function toggleLayoffSummaryPanel() {
+  layoffSummaryExpanded = !layoffSummaryExpanded;
+  try {
+    localStorage.setItem('lotto_layoff_summary_open_v1', layoffSummaryExpanded ? '1' : '0');
+  } catch {}
+  syncLayoffSummaryVisibility();
+}
+
+function syncLayoffSummaryVisibility() {
+  const body = document.getElementById('layoffSummaryCollapsible');
+  const chev = document.getElementById('layoffSummaryChevron');
+  const btn = document.getElementById('btnToggleLayoffSummary');
+  if (body) body.classList.toggle('hidden', !layoffSummaryExpanded);
+  if (chev) chev.textContent = layoffSummaryExpanded ? '▾' : '▸';
+  if (btn) btn.setAttribute('aria-expanded', layoffSummaryExpanded ? 'true' : 'false');
+}
+
+function toggleLayoffRoundDetails(layoffId) {
+  if (expandedLayoffRoundIds.has(layoffId)) {
+    expandedLayoffRoundIds.delete(layoffId);
+  } else {
+    expandedLayoffRoundIds.add(layoffId);
+  }
+  renderLayoffHistoryOnly();
+}
+
+function getEffectiveSendForRow(row, mode) {
+  const rem = row.remainingAmt || 0;
+  if (!selectedLayoffKeys.has(row.key) || rem <= 0) return 0;
+  if (customLayoffAmounts[row.key] !== undefined) {
+    return Math.min(rem, Math.max(0, Number(customLayoffAmounts[row.key]) || 0));
+  }
+  return computeDefaultSendForNewPending(row, mode);
+}
+
+function updateLayoffLiveSummaryOnly(changedKey, maxRem, inputEl) {
+  const s = appState.summary || {};
+  const nextRound = s.nextLayoffRound || ((appState.layoffs || []).length + 1);
+  const mode = document.getElementById('layoffModeSelect')?.value || 'send_all_new';
+  const dealerName = document.getElementById('dealerNameInput')?.value || 'เจ้ามือสายใหญ่ #1';
+
+  if (changedKey) {
+    const safeId = safeLayoffDomId(changedKey);
+    const tr = document.getElementById(`layoffRow_${safeId}`);
+    const chk = document.getElementById(`layoffChk_${safeId}`);
+    const keepCell = document.getElementById(`layoffKeepCell_${safeId}`);
+    const isSel = selectedLayoffKeys.has(changedKey);
+    const sendVal = isSel
+      ? Math.min(maxRem, Math.max(0, Number(customLayoffAmounts[changedKey]) || 0))
+      : 0;
+    const keepAfter = Math.max(0, maxRem - sendVal);
+    if (tr) tr.classList.toggle('selected-row', isSel && sendVal > 0);
+    if (chk) chk.checked = isSel;
+    if (inputEl) inputEl.classList.toggle('has-value', sendVal > 0);
+    if (keepCell) {
+      keepCell.textContent = `${keepAfter.toLocaleString()} ฿`;
+      keepCell.style.color = keepAfter > 0 ? 'var(--success)' : 'var(--text-muted)';
+    }
+  }
+
+  const allRows = getAllLayoffChannelRows();
+  const activeRows = [];
+  let totalSendThisRound = 0;
+  let totalKeepSelected = 0;
+
+  for (const row of allRows) {
+    if (!selectedLayoffKeys.has(row.key) || !row.hasNewPending) continue;
+    const sendAmt = getEffectiveSendForRow(row, mode);
+    if (sendAmt <= 0) continue;
+    const keepAmt = Math.max(0, row.remainingAmt - sendAmt);
+    totalSendThisRound += sendAmt;
+    totalKeepSelected += keepAmt;
+    activeRows.push({
+      key: row.key,
+      number: row.number,
+      betChannel: row.betChannel,
+      channelLabel: row.channelLabel,
+      channelFullLabel: row.channelFullLabel,
+      payoutPercent: row.isRestricted ? (row.restrictedRule?.payoutPercent || 50) : 100,
+      sendTotal: sendAmt,
+      keepTotal: keepAmt
+    });
+  }
+
+  const elNewPending = document.getElementById('layoffKpiNewPending');
+  const elNewPendingSub = document.getElementById('layoffKpiNewPendingSub');
+  if (elNewPending && elNewPendingSub) {
+    elNewPending.textContent = `${totalSendThisRound.toLocaleString()} ฿`;
+    elNewPendingSub.textContent = `เลือก ${activeRows.length} รายการ (เหลือเก็บไว้ที่เรา: ${Math.max(0, (s.totalKeptByUsMoney || 0) - totalSendThisRound).toLocaleString()} ฿)`;
+  }
+
+  const elCompactCount = document.getElementById('layoffCompactCount');
+  const elCompactSend = document.getElementById('layoffCompactSend');
+  if (elCompactCount) elCompactCount.textContent = String(activeRows.length);
+  if (elCompactSend) elCompactSend.textContent = `${totalSendThisRound.toLocaleString()} ฿`;
+
+  const elCount = document.getElementById('layoffSelectedCount');
+  const elKeep = document.getElementById('layoffKeepTotal');
+  const elSend = document.getElementById('layoffSendTotal');
+  if (elCount) elCount.textContent = `${activeRows.length} รายการ`;
+  if (elKeep) elKeep.textContent = `${totalKeepSelected.toLocaleString()} บาท`;
+  if (elSend) elSend.textContent = `${totalSendThisRound.toLocaleString()} บาท`;
+
+  const lines = [
+    `📋 ใบตัดยอดส่ง: ${dealerName} (รอบที่ ${nextRound})`,
+    `📅 ${appState.currentDraw?.title || ''}`,
+    `-------------------------`,
+    ...(activeRows.length > 0
+      ? activeRows.map(
+          r => `${r.number} [${r.channelLabel}] = ${r.sendTotal} บ. (${r.payoutPercent < 100 ? `อั้น ${r.payoutPercent}%` : 'จ่ายเต็ม 100%'})`
+        )
+      : ['(ยังไม่ได้เลือกยอดส่งเจ้ามือในรอบนี้)']),
+    `-------------------------`,
+    `รวมส่งรอบที่ ${nextRound}: ${activeRows.length} รายการ | ${totalSendThisRound.toLocaleString()} บาท`
+  ];
+  const txtEl = document.getElementById('layoffFormattedText');
+  if (txtEl) txtEl.value = lines.join('\n');
+}
+
+function renderLayoffHistoryOnly() {
+  const layoffHistoryEl = document.getElementById('layoffHistoryList');
+  if (!layoffHistoryEl) return;
+  const layoffs = [...(appState.layoffs || [])].sort(
+    (a, b) => (b.roundNumber || 0) - (a.roundNumber || 0)
+  );
+  if (layoffs.length === 0) {
+    layoffHistoryEl.innerHTML = `<div class="text-muted" style="font-size:12px;">ยังไม่มีประวัติการส่งเจ้ามือในงวดนี้</div>`;
+    return;
+  }
+  layoffHistoryEl.innerHTML = layoffs
+    .map((l, idx) => {
+      const roundNo = l.roundNumber || idx + 1;
+      const isExpanded = expandedLayoffRoundIds.has(l.id);
+      const itemCount = (l.items || []).length;
+      const itemsText = (l.items || [])
+        .map(it => {
+          const chTag = it.channelLabel
+            ? `[${it.channelLabel}]`
+            : it.typeDesc
+            ? `[${it.typeDesc}]`
+            : '';
+          return `${escapeHtml(it.number)}${chTag ? ` ${escapeHtml(chTag)}` : ''} ส่ง ${(Number(it.sendTotal) || 0).toLocaleString()}฿`;
+        })
+        .join(' • ');
+
+      return `
+        <div class="layoff-round-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span class="badge-100" style="font-size:11px;">รอบที่ ${roundNo}</span>
+              <strong style="font-size:12.5px;">📤 ${escapeHtml(l.dealerName || 'เจ้ามือ')}</strong>
+            </div>
+            <strong style="color:var(--primary);font-family:var(--font-mono);font-size:13px;">${(l.totalLayoffMoney || 0).toLocaleString()} ฿</strong>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap;">
+            <span class="text-muted" style="font-size:11px;">${formatThaiDateTime(l.createdAt)} • ${itemCount} รายการ</span>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:11px;" onclick="exportSavedLayoffRoundPdf('${escapeJsArg(l.id)}')">📑 โหลด PDF</button>
+              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px;font-size:11px;" onclick="toggleLayoffRoundDetails('${escapeJsArg(l.id)}')">${isExpanded ? 'ซ่อน' : `ดู (${itemCount})`} ${isExpanded ? '▴' : '▾'}</button>
+              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px;font-size:11px;color:var(--danger);" onclick="undoLayoffRound('${escapeJsArg(l.id)}')">ยกเลิก</button>
+            </div>
+          </div>
+          ${isExpanded ? `<div class="layoff-round-items-drawer">${itemsText}</div>` : ''}
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderLayoffBuilder() {
   const s = appState.summary || {};
   const nextRound = s.nextLayoffRound || ((appState.layoffs || []).length + 1);
 
@@ -1929,18 +2240,26 @@ function renderLayoffBuilder(skipInputRebuild = false) {
     document.getElementById('rightLayoffRoundBadge').textContent = `รอบที่ ${nextRound}`;
   }
 
+  const mode = document.getElementById('layoffModeSelect')?.value || 'send_all_new';
   const selectTbody = document.getElementById('layoffSelectTableBody');
+  const tableList = getFilteredLayoffList();
+
   if (selectTbody) {
-    const tableList = getFilteredLayoffList();
+    const chkAllEl = document.getElementById('chkSelectAllAgg');
+    if (chkAllEl) {
+      const selectable = tableList.filter(r => r.hasNewPending);
+      chkAllEl.checked =
+        selectable.length > 0 && selectable.every(r => selectedLayoffKeys.has(r.key));
+    }
 
     if (tableList.length === 0) {
       const hasUnapprovedWait = (appState.aggregated || []).length === 0 && (s.unapprovedSlipsCount || 0) > 0;
       selectTbody.innerHTML = `
         <tr>
-          <td colspan="8" style="text-align:center;padding:28px;color:${hasUnapprovedWait ? 'var(--warning, #d97706)' : 'var(--success)'};font-weight:600;">
+          <td colspan="9" style="text-align:center;padding:28px;color:${hasUnapprovedWait ? 'var(--warning, #d97706)' : 'var(--success)'};font-weight:600;">
             ${
               hasUnapprovedWait
-                ? `🔒 ยังไม่มีเลขใน Pool — มี ${s.unapprovedSlipsCount} บิล (${(s.unapprovedMoney || 0).toLocaleString()} ฿) รอยืนยันตรวจ OCR ก่อน <button type="button" class="btn btn-primary btn-sm" style="margin-left:8px;" onclick="switchTab('tab-inspector')">🔍 ไปตรวจ & ยืนยันบิล</button>`
+                ? `🔒 ยังไม่มีเลขใน Pool — มี ${s.unapprovedSlipsCount} บิล (${(s.unapprovedMoney || 0).toLocaleString()} ฿) รอยืนยันตรวจ OCR ก่อน <button type="button" class="btn btn-primary btn-sm" style="margin-left:8px;" onclick="switchTab('tab-inspector')">🔍 ไปตรวจ &amp; ยืนยันบิล</button>`
                 : '✅ ไม่มีรายการคงเหลือในตัวกรองนี้ — สามารถสลับตัวกรองด้านบนเพื่อดูทั้งหมดได้ครับ'
             }
           </td>
@@ -1948,55 +2267,75 @@ function renderLayoffBuilder(skipInputRebuild = false) {
       `;
     } else {
       selectTbody.innerHTML = tableList
-        .map(item => {
-          const isChecked = selectedLayoffKeys.has(item.key) && item.hasNewPending;
-          const payoutPct = item.restrictedRule?.payoutPercent || 50;
-          const { badgesHtml } = buildLayoffTypeSummary(item);
+        .map(row => {
+          const isChecked = selectedLayoffKeys.has(row.key) && row.hasNewPending;
+          const sendVal = isChecked ? getEffectiveSendForRow(row, mode) : 0;
+          const keepAfter = Math.max(0, (row.remainingAmt || 0) - sendVal);
+          const safeId = safeLayoffDomId(row.key);
+          const jsKey = escapeJsArg(row.key);
+          const payoutPct = row.restrictedRule?.payoutPercent || 50;
+          const chBadgeClass = getLayoffChannelBadgeClass(row.betChannel);
 
           let rateCellHtml = '';
-          if (item.isRestricted) {
-            const splitSub =
-              item.fullPayout100Amt > 0 && item.halfPayout50Amt > 0
-                ? `<div class="text-muted" style="font-size:10.5px;margin-top:2px;">100%: ${item.fullPayout100Amt.toLocaleString()}฿ / 50%: ${item.halfPayout50Amt.toLocaleString()}฿</div>`
-                : '';
-            rateCellHtml = `<span class="badge-50">🔒 อั้น ${payoutPct}%</span>${splitSub}`;
+          if (row.isRestricted) {
+            rateCellHtml = `<span class="badge-50">🔒 อั้น ${payoutPct}%</span>`;
           } else {
-            rateCellHtml = `<span class="badge-100">🟢 จ่ายเต็ม 100%</span>`;
+            rateCellHtml = `<span class="badge-100">🟢 100%</span>`;
           }
 
-          let statusBadge = '';
-          if (!item.hasNewPending) {
-            statusBadge = `<span class="badge-ai">✅ ส่งเจ้ามือครบแล้ว</span>`;
-          } else if (isChecked) {
-            statusBadge = `<span class="badge-50">📤 เลือกส่งในรอบนี้</span>`;
-          } else if (item.alreadySentAmt > 0) {
-            statusBadge = `<span class="badge-100">🏠 เหลือเก็บที่เรา (ส่งบางส่วนแล้ว)</span>`;
-          } else {
-            statusBadge = `<span class="badge-100">🏠 เก็บไว้ที่เรา</span>`;
-          }
+          const inputHtml = row.hasNewPending
+            ? `
+              <div class="layoff-inline-wrap" onclick="event.stopPropagation()">
+                <input
+                  type="number"
+                  class="cell-input layoff-inline-input ${sendVal > 0 ? 'has-value' : ''}"
+                  min="0"
+                  max="${row.remainingAmt}"
+                  step="1"
+                  value="${isChecked ? sendVal : ''}"
+                  placeholder="0"
+                  oninput="onInlineLayoffInput('${jsKey}', this.value, ${row.remainingAmt}, this)"
+                />
+                <button
+                  type="button"
+                  class="layoff-quick-max-btn"
+                  title="ใส่ยอดเต็ม ${row.remainingAmt.toLocaleString()} ฿"
+                  onclick="quickFillLayoffRow('${jsKey}', ${row.remainingAmt})"
+                >เต็ม</button>
+              </div>
+            `
+            : `<span class="badge-ai" style="font-size:11px;">✅ ส่งครบแล้ว</span>`;
 
           return `
-            <tr class="${isChecked ? 'selected-row' : ''}" onclick="toggleLayoffItem('${item.key}', ${!isChecked})" style="cursor:pointer;">
+            <tr id="layoffRow_${safeId}" class="${isChecked && sendVal > 0 ? 'selected-row' : ''}" onclick="toggleLayoffItem('${jsKey}', ${!isChecked})" style="cursor:pointer;">
               <td style="text-align:center;" onclick="event.stopPropagation()">
-                <input type="checkbox" ${isChecked ? 'checked' : ''} ${!item.hasNewPending ? 'disabled' : ''}
-                  onchange="toggleLayoffItem('${item.key}', this.checked)" />
+                <input
+                  type="checkbox"
+                  id="layoffChk_${safeId}"
+                  ${isChecked ? 'checked' : ''}
+                  ${!row.hasNewPending ? 'disabled' : ''}
+                  onchange="toggleLayoffItem('${jsKey}', this.checked)"
+                />
               </td>
               <td>
                 <div class="num-cell-wrap">
-                  <span class="number-pill">${item.number}</span>
+                  <span class="number-pill">${escapeHtml(row.number)}</span>
                 </div>
               </td>
-              <td>${rateCellHtml}</td>
-              <td>${badgesHtml}</td>
-              <td class="num-col">${item.totalAmt.toLocaleString()} ฿</td>
-              <td class="num-col" style="color:var(--info);">
-                ${item.alreadySentAmt > 0 ? `${item.alreadySentAmt.toLocaleString()} ฿` : '-'}
-              </td>
-              <td class="num-col" style="color:var(--success);font-weight:700;font-size:14.5px;">
-                ${item.newPendingAmt > 0 ? `${item.newPendingAmt.toLocaleString()} ฿` : '0 ฿'}
-              </td>
               <td>
-                ${statusBadge}
+                <span class="layoff-ch-badge ${chBadgeClass}">${escapeHtml(row.channelLabel)}</span>
+              </td>
+              <td>${rateCellHtml}</td>
+              <td class="num-col">${(row.receivedAmt || 0).toLocaleString()} ฿</td>
+              <td class="num-col" style="color:var(--info);">
+                ${row.alreadySentAmt > 0 ? `${row.alreadySentAmt.toLocaleString()} ฿` : '-'}
+              </td>
+              <td class="num-col" style="color:var(--success);font-weight:700;font-size:14px;">
+                ${row.remainingAmt > 0 ? `${row.remainingAmt.toLocaleString()} ฿` : '0 ฿'}
+              </td>
+              <td style="text-align:right;">${inputHtml}</td>
+              <td id="layoffKeepCell_${safeId}" class="num-col" style="color:${keepAfter > 0 ? 'var(--success)' : 'var(--text-muted)'};font-weight:600;">
+                ${keepAfter.toLocaleString()} ฿
               </td>
             </tr>
           `;
@@ -2005,207 +2344,51 @@ function renderLayoffBuilder(skipInputRebuild = false) {
     }
   }
 
-  const mode = document.getElementById('layoffModeSelect')?.value || 'send_all_new';
-  const dealerName = document.getElementById('dealerNameInput')?.value || 'เจ้ามือสายใหญ่ #1';
-  const listContainer = document.getElementById('layoffItemsList');
-  if (!listContainer) return;
-
-  const selectedItems = (appState.aggregated || []).filter(
-    a => selectedLayoffKeys.has(a.key) && a.hasNewPending
-  );
-
-  let totalSendThisRound = 0;
-  let totalKeepThisRound = 0;
-
-  const layoffRows = selectedItems.map(item => {
-    const newAmt = item.newPendingAmt || 0;
-    const defaultSend = computeDefaultSendForNewPending(item, mode);
-    const sendAmt =
-      customLayoffAmounts[item.key] !== undefined
-        ? Math.min(newAmt, Math.max(0, customLayoffAmounts[item.key]))
-        : defaultSend;
-    const keepAmt = Math.max(0, newAmt - sendAmt);
-
-    totalSendThisRound += sendAmt;
-    totalKeepThisRound += keepAmt;
-
-    const { typeDesc } = buildLayoffTypeSummary(item);
-    const payoutPercent = item.isRestricted ? (item.restrictedRule?.payoutPercent || 50) : 100;
-
-    return {
-      key: item.key,
-      number: item.number,
-      typeDesc,
-      isRestricted: Boolean(item.isRestricted),
-      payoutPercent,
-      newPendingAmt: newAmt,
-      alreadySentAmt: item.alreadySentAmt,
-      alreadyKeptAmt: item.alreadyKeptAmt,
-      keepTotal: keepAmt,
-      sendTotal: sendAmt
-    };
-  });
-
-  const elNewPending = document.getElementById('layoffKpiNewPending');
-  const elNewPendingSub = document.getElementById('layoffKpiNewPendingSub');
-  if (elNewPending && elNewPendingSub) {
-    elNewPending.textContent = `${totalSendThisRound.toLocaleString()} ฿`;
-    elNewPendingSub.textContent = `เลือกไว้ ${layoffRows.length} เลข (คงเหลือเก็บไว้ที่เราหลังส่งรอบนี้: ${Math.max(0, (s.totalKeptByUsMoney || 0) - totalSendThisRound).toLocaleString()} ฿)`;
-  }
-
-  if (!skipInputRebuild) {
-    if (layoffRows.length === 0) {
-      listContainer.innerHTML = `<div class="text-muted" style="text-align:center;padding:18px;">ติ๊กเลือกตัวเลขจากตารางด้านซ้าย เพื่อตัดยอดส่งเจ้ามือในรอบที่ ${nextRound} (เลขที่ไม่ติ๊กจะถูก 🏠 เก็บไว้ที่เราอัตโนมัติ)</div>`;
-    } else {
-      listContainer.innerHTML = layoffRows
-        .map(
-          r => `
-        <div class="layoff-row-item" style="flex-wrap:wrap;gap:8px;">
-          <div>
-            <strong style="font-family:var(--font-mono);color:var(--text-main);font-size:15px;">${r.number}</strong>
-            <span class="${r.payoutPercent < 100 ? 'badge-50' : 'badge-100'}" style="font-size:10.5px;padding:1px 6px;margin-left:4px;">
-              ${r.payoutPercent < 100 ? `🔒 อั้น ${r.payoutPercent}%` : '🟢 จ่ายเต็ม 100%'}
-            </span>
-            <span class="text-muted" style="font-size:11px;margin-left:4px;">(${r.typeDesc})</span>
-            <span style="font-size:12px;color:var(--success);margin-left:6px;font-weight:600;">
-              คงเหลืออยู่ที่เรา: ${r.newPendingAmt.toLocaleString()}฿
-            </span>
-            ${
-              r.alreadySentAmt > 0
-                ? `<span class="text-muted" style="font-size:11px;margin-left:4px;">(เคยส่งเจ้ามือไปแล้ว ${r.alreadySentAmt.toLocaleString()}฿)</span>`
-                : ''
-            }
-          </div>
-          <div style="display:flex;align-items:center;gap:10px;">
-            <span style="font-size:12px;color:var(--success);">🏠 เหลือเก็บที่เรา: <strong>${r.keepTotal.toLocaleString()}฿</strong></span>
-            <div style="display:flex;align-items:center;gap:4px;">
-              <span style="font-size:12px;color:var(--info);">📤 ส่งเจ้ามือรอบนี้:</span>
-              <input type="number" class="cell-input" style="width:76px;" value="${r.sendTotal}" max="${r.newPendingAmt}" min="0"
-                oninput="onCustomLayoffAmountChange('${r.key}', this.value, ${r.newPendingAmt})" />
-              <span>฿</span>
-            </div>
-          </div>
-        </div>
-      `
-        )
-        .join('');
-    }
-  } else {
-    // Update the "เก็บที่เรา" text dynamically while typing without losing input focus
-    renderLayoffBuilder(false);
-    return;
-  }
-
-  document.getElementById('layoffSelectedCount').textContent = `${layoffRows.length} เลข`;
-  document.getElementById('layoffKeepTotal').textContent = `${totalKeepThisRound.toLocaleString()} บาท`;
-  document.getElementById('layoffSendTotal').textContent = `${totalSendThisRound.toLocaleString()} บาท`;
-
-  const linesToSend = layoffRows.filter(r => r.sendTotal > 0);
-  const lines = [
-    `📋 ใบตัดยอดส่ง: ${dealerName} (รอบที่ ${nextRound})`,
-    `📅 ${appState.currentDraw?.title || 'งวดวันที่ 16/11'}`,
-    `-------------------------`,
-    ...(linesToSend.length > 0
-      ? linesToSend.map(
-          r => `${r.number} = ${r.sendTotal} บ. (${r.typeDesc} | ${r.payoutPercent < 100 ? `อั้น ${r.payoutPercent}%` : 'จ่ายเต็ม 100%'})`
-        )
-      : ['(รอบนี้เลือกเก็บไว้ที่เราทั้งหมด ไม่มียอดส่งเจ้ามือ)']),
-    `-------------------------`,
-    `รวมส่งเจ้ามือรอบที่ ${nextRound}: ${linesToSend.length} เลข | ยอดส่งรวม ${totalSendThisRound.toLocaleString()} บาท`
-  ];
-  document.getElementById('layoffFormattedText').value = lines.join('\n');
-
-  const layoffHistoryEl = document.getElementById('layoffHistoryList');
-  if (layoffHistoryEl) {
-    const layoffs = appState.layoffs || [];
-    layoffHistoryEl.innerHTML =
-      layoffs.length === 0
-        ? `<div class="text-muted">ยังไม่มีประวัติการส่งเจ้ามือในงวดนี้</div>`
-        : layoffs
-            .map(
-              (l, idx) => `
-          <div class="contributor-item" style="margin-bottom:8px;flex-direction:column;align-items:stretch;gap:6px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;">
-              <div>
-                <span class="badge-100">รอบที่ ${l.roundNumber || idx + 1}</span>
-                <strong style="margin-left:6px;">📤 ${escapeHtml(l.dealerName)}</strong>
-                <span class="text-muted" style="font-size:11.5px;margin-left:6px;">(${formatThaiDateTime(l.createdAt)})</span>
-              </div>
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <span style="font-size:12px;color:var(--success);">🏠 เก็บเอง: ${(l.totalKeptMoney || 0).toLocaleString()}฿</span>
-                <strong style="color:var(--primary);font-family:var(--font-mono);">📤 ส่งเจ้ามือ: ${(l.totalLayoffMoney || 0).toLocaleString()}฿</strong>
-                <button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px;" onclick="exportSavedLayoffRoundExcel('${escapeJsArg(l.id)}')">📊 โหลด Excel รอบนี้</button>
-                <button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px;" onclick="exportSavedLayoffRoundPdf('${escapeJsArg(l.id)}')">📑 โหลด PDF รอบนี้</button>
-                <button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px;" onclick="exportSavedLayoffRoundCsv('${escapeJsArg(l.id)}')">📄 โหลด CSV รอบนี้</button>
-                <button class="btn btn-ghost btn-sm" style="padding:2px 7px;font-size:11px;" onclick="undoLayoffRound('${escapeJsArg(l.id)}')">ยกเลิกรอบนี้</button>
-              </div>
-            </div>
-            <div style="font-size:12px;color:var(--text-muted);">
-              รายการในรอบนี้: ${(l.items || [])
-                .map(it => `${escapeHtml(it.number)} (ส่ง ${it.sendTotal}฿ / เก็บ ${it.keepTotal || 0}฿)`)
-                .join(' • ')}
-            </div>
-          </div>
-        `
-            )
-            .join('');
-  }
+  syncLayoffSummaryVisibility();
+  updateLayoffLiveSummaryOnly(null);
+  renderLayoffHistoryOnly();
 }
 
-async function copyAndSaveLayoff(downloadFormat = 'excel') {
-  const format =
-    downloadFormat === true
-      ? 'excel'
-      : downloadFormat === false
-      ? 'text_only'
-      : downloadFormat || 'excel';
-
-  const text = document.getElementById('layoffFormattedText').value;
-  const dealerName = document.getElementById('dealerNameInput').value || 'เจ้ามือสายใหญ่ #1';
+async function copyAndSaveLayoff(downloadFormat = 'pdf') {
+  const format = downloadFormat === 'text_only' ? 'text_only' : 'pdf';
   const mode = document.getElementById('layoffModeSelect')?.value || 'send_all_new';
-  const selectedItems = (appState.aggregated || []).filter(
-    a => selectedLayoffKeys.has(a.key) && a.hasNewPending
-  );
+  const dealerName = document.getElementById('dealerNameInput')?.value?.trim() || 'เจ้ามือสายใหญ่ #1';
+  const s = appState.summary || {};
+  const nextRound = s.nextLayoffRound || ((appState.layoffs || []).length + 1);
+  const drawTitle = appState.currentDraw?.title || '';
 
-  if (selectedItems.length === 0) {
-    showToast('กรุณาติ๊กเลือกตัวเลขที่มียอดเข้ามาใหม่เพื่อจัดการในรอบนี้ก่อนครับ');
+  const rowsForExport = buildCurrentRoundLayoffRows().filter(r => r.sendTotal > 0);
+  if (rowsForExport.length === 0) {
+    showToast('กรุณาติ๊กเลือกหรือพิมพ์ยอดส่งเจ้ามือมากกว่า 0 บาทในตารางก่อนครับ');
     return;
   }
 
-  const rowsForExport = buildCurrentRoundLayoffRows();
-  const s = appState.summary || {};
-  const nextRound = s.nextLayoffRound || ((appState.layoffs || []).length + 1);
-  const drawTitle = appState.currentDraw?.title || 'งวดวันที่ 16/11';
+  const lines = [
+    `📋 ใบตัดยอดส่ง: ${dealerName} (รอบที่ ${nextRound})`,
+    `📅 ${drawTitle}`,
+    `-------------------------`,
+    ...rowsForExport.map(
+      r => `${r.number} [${r.channelLabel || r.typeDesc}] = ${r.sendTotal} บ. (${r.payoutPercent < 100 ? `อั้น ${r.payoutPercent}%` : 'จ่ายเต็ม 100%'})`
+    ),
+    `-------------------------`,
+    `รวมส่งรอบที่ ${nextRound}: ${rowsForExport.length} รายการ | ${rowsForExport.reduce((acc, r) => acc + r.sendTotal, 0).toLocaleString()} บาท`
+  ];
+  const text = lines.join('\n');
 
   try {
     await navigator.clipboard.writeText(text);
   } catch {}
 
-  const itemsPayload = selectedItems
-    .map(item => {
-      const newAmt = item.newPendingAmt || 0;
-      const defaultSend = computeDefaultSendForNewPending(item, mode);
-      const sendTotal =
-        customLayoffAmounts[item.key] !== undefined
-          ? Math.min(newAmt, Math.max(0, customLayoffAmounts[item.key]))
-          : defaultSend;
-      const keepTotal = Math.max(0, newAmt - sendTotal);
-
-      return {
-        number: item.number,
-        sendTotal,
-        keepTotal,
-        isRestricted: Boolean(item.isRestricted),
-        payoutPercent: item.isRestricted ? (item.restrictedRule?.payoutPercent || 50) : 100,
-        typeDesc: buildLayoffTypeSummary(item).typeDesc
-      };
-    })
-    .filter(it => it.sendTotal > 0);
-
-  if (itemsPayload.length === 0) {
-    showToast('กรุณาติ๊กเลือกตัวเลขและระบุยอดที่จะส่งเจ้ามือมากกว่า 0 บาทครับ');
-    return;
-  }
+  const itemsPayload = rowsForExport.map(r => ({
+    number: r.number,
+    betChannel: r.betChannel,
+    channelLabel: r.channelLabel,
+    sendTotal: r.sendTotal,
+    keepTotal: r.keepTotal,
+    isRestricted: Boolean(r.isRestricted),
+    payoutPercent: r.payoutPercent,
+    typeDesc: r.typeDesc
+  }));
 
   const res = await fetch('/api/layoffs', {
     method: 'POST',
@@ -2218,30 +2401,22 @@ async function copyAndSaveLayoff(downloadFormat = 'excel') {
     })
   });
 
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    showToast(`❌ บันทึกตัดยอดไม่สำเร็จ: ${errData.error || res.statusText}`);
+    return;
+  }
+
   const savedData = await res.json().catch(() => ({}));
   const confirmedRoundNumber = savedData?.layoff?.roundNumber || nextRound;
   const confirmedCreatedAt = savedData?.layoff?.createdAt || new Date().toISOString();
 
-  if (format === 'excel') {
-    generateDealerLayoffExcelFile({
+  if (format === 'pdf') {
+    await generateDealerLayoffPdfFile({
       roundNumber: confirmedRoundNumber,
       dealerName,
       drawTitle,
       createdAt: confirmedCreatedAt,
-      rows: rowsForExport
-    });
-  } else if (format === 'pdf') {
-    generateDealerLayoffPdfFile({
-      roundNumber: confirmedRoundNumber,
-      dealerName,
-      drawTitle,
-      createdAt: confirmedCreatedAt,
-      rows: rowsForExport
-    });
-  } else if (format === 'csv') {
-    generateDealerLayoffCsvFile({
-      roundNumber: confirmedRoundNumber,
-      dealerName,
       rows: rowsForExport
     });
   }
@@ -2250,14 +2425,10 @@ async function copyAndSaveLayoff(downloadFormat = 'excel') {
   customLayoffAmounts = {};
   await fetchAppState();
 
-  if (format === 'excel') {
-    showToast('✅ ยืนยันตัดยอดส่งเจ้ามือรอบนี้ + ล็อกยอด + ดาวน์โหลดไฟล์ Excel เรียบร้อย!');
-  } else if (format === 'pdf') {
-    showToast('✅ ยืนยันตัดยอดส่งเจ้ามือรอบนี้ + ล็อกยอด + เปิดหน้าบันทึก PDF เรียบร้อย!');
-  } else if (format === 'csv') {
-    showToast('✅ ยืนยันตัดยอดส่งเจ้ามือรอบนี้ + ล็อกยอด + ดาวน์โหลดไฟล์ CSV เรียบร้อย!');
+  if (format === 'pdf') {
+    showToast(`✅ ยืนยันตัดยอดรอบที่ ${confirmedRoundNumber} & ดาวน์โหลดไฟล์ PDF เรียบร้อย!`);
   } else {
-    showToast('✅ ยืนยันตัดยอดส่งเจ้ามือรอบนี้ + ล็อกยอด + คัดลอกข้อความใบโพยเรียบร้อย!');
+    showToast(`✅ ยืนยันตัดยอดรอบที่ ${confirmedRoundNumber} & คัดลอกข้อความเรียบร้อย!`);
   }
 }
 
@@ -2281,32 +2452,26 @@ function downloadBlobFile(content, fileName, mimeType) {
 
 function buildCurrentRoundLayoffRows() {
   const mode = document.getElementById('layoffModeSelect')?.value || 'send_all_new';
-  const selectedItems = (appState.aggregated || []).filter(
-    a => selectedLayoffKeys.has(a.key) && a.hasNewPending
-  );
-
-  return selectedItems.map(item => {
-    const newAmt = item.newPendingAmt || 0;
-    const defaultSend = computeDefaultSendForNewPending(item, mode);
-    const sendTotal =
-      customLayoffAmounts[item.key] !== undefined
-        ? Math.min(newAmt, Math.max(0, customLayoffAmounts[item.key]))
-        : defaultSend;
+  const rows = [];
+  for (const row of getAllLayoffChannelRows()) {
+    if (!selectedLayoffKeys.has(row.key) || !row.hasNewPending) continue;
+    const newAmt = row.remainingAmt || 0;
+    const sendTotal = getEffectiveSendForRow(row, mode);
     const keepTotal = Math.max(0, newAmt - sendTotal);
-
-    const { typeDesc } = buildLayoffTypeSummary(item);
-
-    return {
-      number: item.number,
-      digitCount: item.digitCount,
-      typeDesc,
-      isRestricted: Boolean(item.isRestricted),
-      payoutPercent: item.isRestricted ? (item.restrictedRule?.payoutPercent || 50) : 100,
+    rows.push({
+      number: row.number,
+      digitCount: row.digitCount,
+      betChannel: row.betChannel,
+      channelLabel: row.channelLabel,
+      typeDesc: row.channelFullLabel || row.channelLabel,
+      isRestricted: Boolean(row.isRestricted),
+      payoutPercent: row.isRestricted ? (row.restrictedRule?.payoutPercent || 50) : 100,
       newPendingAmt: newAmt,
       sendTotal,
       keepTotal
-    };
-  });
+    });
+  }
+  return rows;
 }
 
 /**
@@ -2346,6 +2511,7 @@ function exportSavedLayoffRoundExcel(layoffId) {
     createdAt: lf.createdAt,
     rows: (lf.items || []).map(it => ({
       number: it.number,
+      channelLabel: it.channelLabel || '',
       typeDesc: it.typeDesc || (String(it.number).length === 2 ? '2 ตัวบน' : '3 ตัวบน'),
       payoutPercent: it.payoutPercent || 100,
       sendTotal: Number(it.sendTotal) || 0,
@@ -2354,18 +2520,20 @@ function exportSavedLayoffRoundExcel(layoffId) {
   });
 }
 
-function exportSavedLayoffRoundPdf(layoffId) {
+async function exportSavedLayoffRoundPdf(layoffId) {
   const lf = (appState.layoffs || []).find(l => l.id === layoffId);
   if (!lf) return;
-  const drawTitle = appState.currentDraw?.title || 'งวดวันที่ 16/11';
+  const drawTitle = appState.currentDraw?.title || '';
 
-  generateDealerLayoffPdfFile({
+  await generateDealerLayoffPdfFile({
     roundNumber: lf.roundNumber || 1,
     dealerName: lf.dealerName || 'เจ้ามือสายใหญ่',
     drawTitle,
     createdAt: lf.createdAt,
     rows: (lf.items || []).map(it => ({
       number: it.number,
+      betChannel: it.betChannel || '',
+      channelLabel: it.channelLabel || '',
       typeDesc: it.typeDesc || (String(it.number).length === 2 ? '2 ตัวบน' : '3 ตัวบน'),
       payoutPercent: it.payoutPercent || 100,
       sendTotal: Number(it.sendTotal) || 0,
@@ -2374,278 +2542,434 @@ function exportSavedLayoffRoundPdf(layoffId) {
   });
 }
 
-function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle, createdAt, rows }) {
+function base64ToUint8Array(base64) {
+  const binStr = atob(base64);
+  const len = binStr.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Assembles one or more A4 JPEG page buffers into a valid PDF 1.4 binary Uint8Array.
+ * Zero external dependencies — direct byte-offset xref table for instant offline download.
+ */
+function buildJpegPagesPdfBytes(jpegPages) {
+  const pageWidthPt = 595.28;
+  const pageHeightPt = 841.89;
+  const enc = new TextEncoder();
+  const chunks = [];
+  const offsets = [0]; // index 0 is free object 0000000000 65535 f
+  let byteLen = 0;
+
+  function pushStr(str) {
+    const u8 = enc.encode(str);
+    chunks.push(u8);
+    byteLen += u8.length;
+  }
+
+  function pushBytes(u8) {
+    chunks.push(u8);
+    byteLen += u8.length;
+  }
+
+  function startObj(objNum) {
+    offsets[objNum] = byteLen;
+    pushStr(`${objNum} 0 obj\n`);
+  }
+
+  pushBytes(enc.encode('%PDF-1.4\n%\xFF\xFF\xFF\xFF\n'));
+
+  const pageCount = jpegPages.length;
+  // Object allocation:
+  // 1 = Catalog, 2 = Pages
+  // For page i (0..pageCount-1):
+  //   imgObj = 3 + i*3, contentObj = 4 + i*3, pageObj = 5 + i*3
+  const pageObjNums = [];
+  for (let i = 0; i < pageCount; i++) {
+    pageObjNums.push(5 + i * 3);
+  }
+
+  startObj(1);
+  pushStr('<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+
+  startObj(2);
+  pushStr(`<< /Type /Pages /Kids [${pageObjNums.map(n => `${n} 0 R`).join(' ')}] /Count ${pageCount} >>\nendobj\n`);
+
+  for (let i = 0; i < pageCount; i++) {
+    const pg = jpegPages[i];
+    const imgObj = 3 + i * 3;
+    const contentObj = 4 + i * 3;
+    const pageObj = 5 + i * 3;
+
+    startObj(imgObj);
+    pushStr(
+      `<< /Type /XObject /Subtype /Image /Width ${pg.width} /Height ${pg.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${pg.bytes.length} >>\nstream\n`
+    );
+    pushBytes(pg.bytes);
+    pushStr('\nendstream\nendobj\n');
+
+    const streamStr = `q\n${pageWidthPt.toFixed(2)} 0 0 ${pageHeightPt.toFixed(2)} 0 0 cm\n/Im0 Do\nQ\n`;
+    const streamBytes = enc.encode(streamStr);
+    startObj(contentObj);
+    pushStr(`<< /Length ${streamBytes.length} >>\nstream\n`);
+    pushBytes(streamBytes);
+    pushStr('\nendstream\nendobj\n');
+
+    startObj(pageObj);
+    pushStr(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidthPt.toFixed(2)} ${pageHeightPt.toFixed(2)}] /Resources << /XObject << /Im0 ${imgObj} 0 R >> >> /Contents ${contentObj} 0 R >>\nendobj\n`
+    );
+  }
+
+  const totalObjs = 2 + pageCount * 3;
+  const xrefStart = byteLen;
+  pushStr(`xref\n0 ${totalObjs + 1}\n0000000000 65535 f \n`);
+  for (let id = 1; id <= totalObjs; id++) {
+    const offStr = String(offsets[id] || 0).padStart(10, '0');
+    pushStr(`${offStr} 00000 n \n`);
+  }
+  pushStr(`trailer\n<< /Size ${totalObjs + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`);
+
+  const out = new Uint8Array(byteLen);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  return out;
+}
+
+function drawRoundedRectPath(ctx, x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
+function getPdfChannelBadgeStyle(row) {
+  const ch = row.betChannel || '';
+  const desc = String(row.channelLabel || row.typeDesc || '');
+  if (ch === 'two_top' || desc === 'บน' || desc.includes('2 ตัวบน')) {
+    return { label: row.channelLabel || 'บน', bg: '#dbeafe', fg: '#1d4ed8' };
+  }
+  if (ch === 'two_bottom' || desc === 'ล่าง' || desc.includes('2 ตัวล่าง')) {
+    return { label: row.channelLabel || 'ล่าง', bg: '#fef3c7', fg: '#b45309' };
+  }
+  if (ch === 'three_straight' || desc === 'เต็ง' || desc.includes('เต็ง')) {
+    return { label: row.channelLabel || 'เต็ง', bg: '#d1fae5', fg: '#047857' };
+  }
+  if (ch === 'three_toad' || desc === 'โต๊ด' || desc.includes('โต๊ด')) {
+    return { label: row.channelLabel || 'โต๊ด', bg: '#ede9fe', fg: '#6d28d9' };
+  }
+  if (ch === 'three_perm' || ch === 'two_perm' || desc.includes('กลับ')) {
+    return { label: row.channelLabel || desc || 'ชุดกลับ', bg: '#ffe4e6', fg: '#be123c' };
+  }
+  return { label: desc || '-', bg: '#f1f5f9', fg: '#334155' };
+}
+
+async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle, createdAt, rows }) {
   const validRows = (rows || []).filter(r => Number(r.sendTotal) > 0);
   if (validRows.length === 0) {
     showToast('⚠️ ไม่มีรายการส่งเจ้ามือในรอบนี้สำหรับสร้าง PDF');
     return;
   }
+
+  // Ensure loaded webfont (Sarabun / Noto Sans Thai) is ready for sharp Thai canvas text
+  if (document.fonts && document.fonts.ready) {
+    await Promise.race([
+      document.fonts.ready.catch(() => {}),
+      new Promise(resolve => setTimeout(resolve, 800))
+    ]);
+  }
+
+  const W = 1240;
+  const H = 1754;
+  const M = 56;
+  const CW = W - M * 2;
+  const rowH = 38;
   const totalSend = validRows.reduce((s, r) => s + (Number(r.sendTotal) || 0), 0);
-  const fullTotalSend = validRows.filter(r => (r.payoutPercent || 100) === 100).reduce((s, r) => s + (Number(r.sendTotal) || 0), 0);
-  const halfTotalSend = validRows.filter(r => (r.payoutPercent || 100) < 100).reduce((s, r) => s + (Number(r.sendTotal) || 0), 0);
+  const fullTotalSend = validRows
+    .filter(r => (r.payoutPercent || 100) === 100)
+    .reduce((s, r) => s + (Number(r.sendTotal) || 0), 0);
+  const halfTotalSend = validRows
+    .filter(r => (r.payoutPercent || 100) < 100)
+    .reduce((s, r) => s + (Number(r.sendTotal) || 0), 0);
   const tsText = formatThaiDateTime(createdAt || new Date().toISOString());
 
-  const rowsHtml = validRows.map((r, idx) => {
-    const rate = r.payoutPercent || 100;
-    const rateLabel = rate < 100 ? `🔒 อั้น ${rate}%` : '🟢 จ่ายเต็ม 100%';
-    const rateClass = rate < 100 ? 'badge-half' : 'badge-full';
-    return `
-      <tr>
-        <td class="num-col">${idx + 1}</td>
-        <td class="lotto-num">${escapeHtml(String(r.number || ''))}</td>
-        <td>${escapeHtml(String(r.typeDesc || ''))}</td>
-        <td><span class="badge ${rateClass}">${escapeHtml(rateLabel)}</span></td>
-        <td class="money-col">${(Number(r.sendTotal) || 0).toLocaleString()} ฿</td>
-        <td class="money-col muted">${(Number(r.keepTotal) || 0).toLocaleString()} ฿</td>
-      </tr>`;
-  }).join('');
+  // Paginate rows cleanly across A4 sheets
+  const firstPageCap = 29;
+  const nextPageCap = 36;
+  const pageSlices = [];
+  let cursor = 0;
+  while (cursor < validRows.length) {
+    const cap = pageSlices.length === 0 ? firstPageCap : nextPageCap;
+    pageSlices.push(validRows.slice(cursor, cursor + cap));
+    cursor += cap;
+  }
 
-  const html = `<!DOCTYPE html>
-<html lang="th">
-<head>
-  <meta charset="UTF-8" />
-  <title>ใบส่งยอดเจ้ามือ รอบที่ ${roundNumber} - ${escapeHtml(dealerName || 'เจ้ามือสายใหญ่')}</title>
-  <style>
-    @page { size: A4 portrait; margin: 12mm; }
-    * { box-sizing: border-box; }
-    body {
-      font-family: "Sarabun", "Noto Sans Thai", "Tahoma", sans-serif;
-      color: #111827;
-      margin: 0;
-      padding: 0;
-      font-size: 13px;
-      line-height: 1.45;
-      background: #fff;
+  const colWidths = [64, 150, 270, 210, 224, 210]; // sum = 1128 = CW
+  const colX = [M];
+  for (let i = 0; i < colWidths.length - 1; i++) {
+    colX.push(colX[i] + colWidths[i]);
+  }
+
+  const thaiFont = '"Sarabun", "Noto Sans Thai", "Tahoma", sans-serif';
+  const monoFont = '"JetBrains Mono", "Consolas", monospace';
+  const jpegPages = [];
+  let globalIdx = 0;
+
+  for (let pIdx = 0; pIdx < pageSlices.length; pIdx++) {
+    const slice = pageSlices[pIdx];
+    const isFirst = pIdx === 0;
+    const isLast = pIdx === pageSlices.length - 1;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, H);
+
+    let y = M;
+
+    if (isFirst) {
+      // Header bar
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 32px ${thaiFont}`;
+      ctx.textBaseline = 'top';
+      ctx.fillText(`ใบตัดยอดส่งเจ้ามือ (รอบที่ ${roundNumber})`, M, y);
+
+      ctx.fillStyle = '#334155';
+      ctx.font = `600 18px ${thaiFont}`;
+      ctx.textAlign = 'right';
+      ctx.fillText(`เวลาบันทึก: ${tsText}`, W - M, y + 6);
+      ctx.fillText(`จำนวน: ${validRows.length} รายการ`, W - M, y + 32);
+      ctx.textAlign = 'left';
+
+      y += 42;
+      ctx.fillStyle = '#475569';
+      ctx.font = `500 20px ${thaiFont}`;
+      ctx.fillText(`เจ้ามือผู้รับ: ${dealerName || 'เจ้ามือสายใหญ่'}${drawTitle ? `  •  ${drawTitle}` : ''}`, M, y);
+
+      y += 38;
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(M, y);
+      ctx.lineTo(W - M, y);
+      ctx.stroke();
+
+      y += 18;
+      // 4 KPI Summary boxes
+      const boxGap = 14;
+      const boxW = (CW - boxGap * 3) / 4;
+      const boxH = 82;
+      const kpis = [
+        { label: 'ยอดส่งเจ้ามือรวม', val: `${totalSend.toLocaleString()} ฿`, color: '#ea580c' },
+        { label: 'ส่งจ่ายเต็ม 100%', val: `${fullTotalSend.toLocaleString()} ฿`, color: '#047857' },
+        { label: 'ส่งเลขอั้น 50%', val: `${halfTotalSend.toLocaleString()} ฿`, color: '#b45309' },
+        { label: 'จำนวนรายการ', val: `${validRows.length} รายการ`, color: '#0f172a' }
+      ];
+      kpis.forEach((k, idx) => {
+        const bx = M + idx * (boxW + boxGap);
+        drawRoundedRectPath(ctx, bx, y, boxW, boxH, 8);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fill();
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.fillStyle = '#64748b';
+        ctx.font = `600 15px ${thaiFont}`;
+        ctx.fillText(k.label, bx + 14, y + 12);
+
+        ctx.fillStyle = k.color;
+        ctx.font = `700 24px ${thaiFont}`;
+        ctx.fillText(k.val, bx + 14, y + 40);
+      });
+
+      y += boxH + 22;
+    } else {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 24px ${thaiFont}`;
+      ctx.textBaseline = 'top';
+      ctx.fillText(`ใบตัดยอดส่งเจ้ามือ (รอบที่ ${roundNumber}) — ต่อ (${dealerName || 'เจ้ามือ'})`, M, y);
+      y += 38;
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(M, y);
+      ctx.lineTo(W - M, y);
+      ctx.stroke();
+      y += 16;
     }
-    .doc-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      border-bottom: 2px solid #1e293b;
-      padding-bottom: 10px;
-      margin-bottom: 12px;
-    }
-    .doc-title {
-      font-size: 20px;
-      font-weight: 700;
-      color: #0f172a;
-      margin: 0 0 4px 0;
-    }
-    .doc-sub {
-      font-size: 13px;
-      color: #475569;
-      margin: 0;
-    }
-    .doc-meta {
-      text-align: right;
-      font-size: 12px;
-      color: #334155;
-    }
-    .summary-grid {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-      margin-bottom: 14px;
-    }
-    .sum-box {
-      border: 1px solid #cbd5e1;
-      border-radius: 6px;
-      padding: 8px 10px;
-      background: #f8fafc;
-    }
-    .sum-label {
-      font-size: 11px;
-      color: #64748b;
-    }
-    .sum-val {
-      font-size: 16px;
-      font-weight: 700;
-      color: #0f172a;
-      margin-top: 2px;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      margin-bottom: 12px;
-    }
-    th, td {
-      border: 1px solid #cbd5e1;
-      padding: 6px 8px;
-      text-align: left;
-      vertical-align: middle;
-    }
-    th {
-      background: #e2e8f0;
-      color: #0f172a;
-      font-weight: 700;
-      font-size: 12px;
-    }
-    tr:nth-child(even) td {
-      background: #f8fafc;
-    }
-    .num-col {
-      width: 44px;
-      text-align: center;
-      color: #64748b;
-    }
-    .lotto-num {
-      font-family: "Consolas", "Courier New", monospace;
-      font-size: 15px;
-      font-weight: 700;
-      letter-spacing: 0.5px;
-    }
-    .money-col {
-      text-align: right;
-      font-family: "Consolas", "Courier New", monospace;
-      font-weight: 600;
-    }
-    .muted {
-      color: #64748b;
-      font-weight: 400;
-    }
-    .badge {
-      display: inline-block;
-      padding: 2px 6px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 600;
-    }
-    .badge-full { background: #dcfce7; color: #166534; }
-    .badge-half { background: #fef3c7; color: #92400e; }
-    tfoot td {
-      background: #f1f5f9 !important;
-      font-weight: 700;
-      font-size: 14px;
-      border-top: 2px solid #1e293b;
-    }
-    .footer-note {
-      font-size: 11px;
-      color: #64748b;
-      display: flex;
-      justify-content: space-between;
-      margin-top: 8px;
-    }
-    .no-print-bar {
-      display: flex;
-      gap: 8px;
-      justify-content: flex-end;
-      padding: 10px 12px;
-      background: #f1f5f9;
-      border-bottom: 1px solid #cbd5e1;
-      margin-bottom: 12px;
-    }
-    .no-print-bar button {
-      padding: 6px 14px;
-      font-size: 13px;
-      font-weight: 600;
-      border-radius: 6px;
-      border: 1px solid #cbd5e1;
-      cursor: pointer;
-      background: #fff;
-    }
-    .no-print-bar .primary {
-      background: #0f172a;
-      color: #fff;
-      border-color: #0f172a;
-    }
-    @media print {
-      .no-print-bar { display: none !important; }
-    }
-  </style>
-</head>
-<body>
-  <div class="no-print-bar">
-    <button class="primary" onclick="window.print()">🖨️ บันทึกเป็น PDF / พิมพ์</button>
-    <button onclick="window.close()">ปิดหน้านี้</button>
-  </div>
-  <div class="doc-header">
-    <div>
-      <h1 class="doc-title">ใบตัดยอดส่งเจ้ามือ (รอบที่ ${roundNumber})</h1>
-      <p class="doc-sub">เจ้ามือผู้รับ: <strong>${escapeHtml(dealerName || 'เจ้ามือสายใหญ่')}</strong> • ${escapeHtml(drawTitle || '')}</p>
-    </div>
-    <div class="doc-meta">
-      <div><strong>วันเวลาที่บันทึก:</strong> ${escapeHtml(tsText)}</div>
-      <div><strong>จำนวนรายการ:</strong> ${validRows.length} รายการ</div>
-    </div>
-  </div>
-  <div class="summary-grid">
-    <div class="sum-box">
-      <div class="sum-label">ยอดส่งเจ้ามือรวม</div>
-      <div class="sum-val">${totalSend.toLocaleString()} ฿</div>
-    </div>
-    <div class="sum-box">
-      <div class="sum-label">ส่งอัตราจ่ายเต็ม 100%</div>
-      <div class="sum-val">${fullTotalSend.toLocaleString()} ฿</div>
-    </div>
-    <div class="sum-box">
-      <div class="sum-label">ส่งเลขอั้น 50%</div>
-      <div class="sum-val">${halfTotalSend.toLocaleString()} ฿</div>
-    </div>
-    <div class="sum-box">
-      <div class="sum-label">จำนวนเลขที่ส่ง</div>
-      <div class="sum-val">${validRows.length} เลข</div>
-    </div>
-  </div>
-  <table>
-    <thead>
-      <tr>
-        <th class="num-col">#</th>
-        <th>เลข</th>
-        <th>ประเภท</th>
-        <th>อัตราจ่าย</th>
-        <th style="text-align:right;">ยอดส่งเจ้ามือ</th>
-        <th style="text-align:right;">ยอดเก็บไว้เอง</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${rowsHtml}
-    </tbody>
-    <tfoot>
-      <tr>
-        <td colspan="4" style="text-align:right;">รวมยอดส่งเจ้ามือทั้งหมด</td>
-        <td class="money-col">${totalSend.toLocaleString()} ฿</td>
-        <td></td>
-      </tr>
-    </tfoot>
-  </table>
-  <div class="footer-note">
-    <span>สร้างโดย LottoOCR Pro (mlots.net)</span>
-    <span>เลือกปลายทาง "บันทึกเป็น PDF / Save as PDF" เพื่อดาวน์โหลดไฟล์</span>
-  </div>
-  <script>
-    window.addEventListener('load', function () {
-      setTimeout(function () { try { window.print(); } catch (_) {} }, 250);
+
+    // Table header
+    const thH = 42;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(M, y, CW, thH);
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(M, y, CW, thH);
+
+    const headers = ['#', 'เลข', 'ประเภท', 'อัตราจ่าย', 'ยอดส่งเจ้ามือ', 'เหลือเก็บเอง'];
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `700 17px ${thaiFont}`;
+    ctx.textBaseline = 'middle';
+    headers.forEach((h, i) => {
+      if (i === 0) {
+        ctx.textAlign = 'center';
+        ctx.fillText(h, colX[i] + colWidths[i] / 2, y + thH / 2);
+      } else if (i >= 4) {
+        ctx.textAlign = 'right';
+        ctx.fillText(h, colX[i] + colWidths[i] - 14, y + thH / 2);
+      } else {
+        ctx.textAlign = 'left';
+        ctx.fillText(h, colX[i] + 14, y + thH / 2);
+      }
     });
-  </script>
-</body>
-</html>`;
+    y += thH;
 
-  const printWin = window.open('', '_blank', 'width=900,height=720');
-  if (printWin) {
-    printWin.document.open();
-    printWin.document.write(html);
-    printWin.document.close();
-    return;
+    // Rows
+    slice.forEach((r, localIdx) => {
+      globalIdx += 1;
+      const ry = y + localIdx * rowH;
+      ctx.fillStyle = localIdx % 2 === 1 ? '#f8fafc' : '#ffffff';
+      ctx.fillRect(M, ry, CW, rowH);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(M, ry, CW, rowH);
+
+      // Vertical borders
+      for (let c = 1; c < colX.length; c++) {
+        ctx.beginPath();
+        ctx.moveTo(colX[c], ry);
+        ctx.lineTo(colX[c], ry + rowH);
+        ctx.stroke();
+      }
+
+      const midY = ry + rowH / 2;
+
+      // #
+      ctx.fillStyle = '#64748b';
+      ctx.font = `500 16px ${thaiFont}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(String(globalIdx), colX[0] + colWidths[0] / 2, midY);
+
+      // Number
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 20px ${monoFont}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(String(r.number || ''), colX[1] + 16, midY);
+
+      // Channel badge + full type label
+      const badge = getPdfChannelBadgeStyle(r);
+      drawRoundedRectPath(ctx, colX[2] + 14, ry + 7, 94, rowH - 14, 10);
+      ctx.fillStyle = badge.bg;
+      ctx.fill();
+      ctx.fillStyle = badge.fg;
+      ctx.font = `700 15px ${thaiFont}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(badge.label, colX[2] + 14 + 47, midY);
+
+      if (r.typeDesc && r.typeDesc !== badge.label) {
+        ctx.fillStyle = '#475569';
+        ctx.font = `500 15px ${thaiFont}`;
+        ctx.textAlign = 'left';
+        ctx.fillText(String(r.typeDesc), colX[2] + 118, midY);
+      }
+
+      // Rate pill
+      const rate = r.payoutPercent || 100;
+      const rateIsHalf = rate < 100;
+      drawRoundedRectPath(ctx, colX[3] + 14, ry + 7, 134, rowH - 14, 6);
+      ctx.fillStyle = rateIsHalf ? '#fef3c7' : '#dcfce7';
+      ctx.fill();
+      ctx.fillStyle = rateIsHalf ? '#92400e' : '#166534';
+      ctx.font = `700 15px ${thaiFont}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(rateIsHalf ? `อั้น ${rate}%` : 'จ่ายเต็ม 100%', colX[3] + 14 + 67, midY);
+
+      // Send amount
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 18px ${monoFont}`;
+      ctx.textAlign = 'right';
+      ctx.fillText(`${(Number(r.sendTotal) || 0).toLocaleString()} ฿`, colX[4] + colWidths[4] - 14, midY);
+
+      // Keep amount
+      ctx.fillStyle = '#64748b';
+      ctx.font = `500 16px ${monoFont}`;
+      ctx.fillText(`${(Number(r.keepTotal) || 0).toLocaleString()} ฿`, colX[5] + colWidths[5] - 14, midY);
+    });
+
+    y += slice.length * rowH;
+
+    if (isLast) {
+      const footH = 44;
+      ctx.fillStyle = '#f1f5f9';
+      ctx.fillRect(M, y, CW, footH);
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(M, y, CW, footH);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 18px ${thaiFont}`;
+      ctx.textAlign = 'right';
+      ctx.fillText('รวมยอดส่งเจ้ามือทั้งหมด', colX[4] - 14, y + footH / 2);
+
+      ctx.fillStyle = '#ea580c';
+      ctx.font = `700 20px ${monoFont}`;
+      ctx.fillText(`${totalSend.toLocaleString()} ฿`, colX[4] + colWidths[4] - 14, y + footH / 2);
+    }
+
+    // Bottom page footer
+    ctx.fillStyle = '#64748b';
+    ctx.font = `500 14px ${thaiFont}`;
+    ctx.textBaseline = 'bottom';
+    ctx.textAlign = 'left';
+    ctx.fillText('สร้างโดย LottoOCR Pro (mlots.net)', M, H - 30);
+    ctx.textAlign = 'right';
+    ctx.fillText(`หน้า ${pIdx + 1} / ${pageSlices.length}`, W - M, H - 30);
+    ctx.textAlign = 'left';
+
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const b64 = dataUrl.split(',')[1] || '';
+    jpegPages.push({
+      width: W,
+      height: H,
+      bytes: base64ToUint8Array(b64)
+    });
   }
 
-  // Fallback for popup blockers: hidden iframe print
-  const oldFrame = document.getElementById('layoffPdfPrintFrame');
-  if (oldFrame) oldFrame.remove();
-  const iframe = document.createElement('iframe');
-  iframe.id = 'layoffPdfPrintFrame';
-  iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
-  iframe.style.border = '0';
-  document.body.appendChild(iframe);
-  const doc = iframe.contentWindow?.document;
-  if (doc) {
-    doc.open();
-    doc.write(html);
-    doc.close();
-  }
+  const pdfBytes = buildJpegPagesPdfBytes(jpegPages);
+  const safeDealer = String(dealerName || 'เจ้ามือ')
+    .replace(/[^\u0E00-\u0E7Fa-zA-Z0-9_-]/g, '_')
+    .slice(0, 40);
+  const fileName = `ใบตัดยอดส่งเจ้ามือ_รอบที่${roundNumber}_${safeDealer}.pdf`;
+
+  const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, 400);
 }
 
 function generateDealerLayoffExcelFile({ roundNumber, dealerName, drawTitle, createdAt, rows }) {

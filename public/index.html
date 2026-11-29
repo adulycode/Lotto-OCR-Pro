@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261120_74" />
+  <link rel="stylesheet" href="/styles.css?v=20261120_75" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -439,34 +439,42 @@
 
       <div id="unapprovedPoolNoticeLayoff" class="validation-banner warn hidden" style="margin-bottom:12px;"></div>
 
-      <div class="two-col-grid" style="grid-template-columns: 1.35fr 1fr;">
-        <!-- ซ้าย: ตารางเลือกเลขที่จะตัดส่งเจ้ามือ -->
+      <div class="layoff-workspace-grid">
+        <!-- ซ้าย: ตารางเลือกเลข (แยก บน/ล่าง & เต็ง/โต๊ด + พิมพ์ราคาในตารางได้เลย) -->
         <div class="card">
           <div class="card-header">
             <div>
-              <h2>📤 1. ติ๊กเลือกเลขที่จะตัดส่งเจ้ามือ (<span id="currentLayoffRoundTitle" style="color:var(--primary);">รอบที่ 2</span>)</h2>
-              <p class="text-muted">เลขที่ไม่ติ๊กส่ง (หรือยอดคงเหลือ) จะถูก <strong>🏠 เก็บไว้ที่เราอัตโนมัติ</strong> • เลขที่เคยส่งเจ้ามือไปแล้วจะถูกหักออกให้ทันที ไม่ส่งซ้ำ</p>
+              <h2>📤 1. เลือกเลข &amp; พิมพ์ยอดส่งเจ้ามือ (<span id="currentLayoffRoundTitle" style="color:var(--primary);">รอบที่ 2</span>)</h2>
+              <p class="text-muted">แยก <strong>บน / ล่าง</strong> และ <strong>เต็ง / โต๊ด</strong> อิสระ • ติ๊กหรือพิมพ์ยอดส่งตรงช่องในตารางได้เลย (ยอดที่ไม่ส่งจะ <strong>🏠 เก็บไว้ที่เราอัตโนมัติ</strong>)</p>
             </div>
           </div>
 
-          <div class="filter-bar" style="margin-bottom:10px;">
-            <div class="filter-chips">
+          <div class="filter-bar" style="margin-bottom:8px;flex-wrap:wrap;gap:8px;">
+            <div class="filter-chips" style="flex-wrap:wrap;gap:6px;align-items:center;">
+              <input
+                type="text"
+                id="layoffSearchInput"
+                class="input"
+                style="max-width:160px;height:32px;font-size:12.5px;"
+                placeholder="🔍 ค้นหาเลข..."
+                oninput="onLayoffSearchInput(this.value)"
+              />
               <button class="chip active" id="btnFilterLayoffPending" onclick="setLayoffTableFilter('pending_only')">
-                🏠 เฉพาะเลขที่มียอดคงเหลืออยู่ที่เรา (ส่งเพิ่มได้)
+                🏠 มียอดคงเหลือ
               </button>
               <button class="chip" id="btnFilterLayoffFull100" onclick="setLayoffTableFilter('full_100')">
-                🟢 เฉพาะจ่ายเต็ม 100%
+                🟢 จ่ายเต็ม 100%
               </button>
               <button class="chip" id="btnFilterLayoffRestricted50" onclick="setLayoffTableFilter('restricted_50')">
-                🔒 เฉพาะเลขอั้น 50%
+                🔒 อั้น 50%
               </button>
               <button class="chip" id="btnFilterLayoffAll" onclick="setLayoffTableFilter('all')">
-                📋 ดูทุกเลข (รวมที่ส่งเจ้ามือครบ 100% แล้ว)
+                📋 ทั้งหมด
               </button>
             </div>
             <div style="display:flex;gap:6px;">
               <button class="btn btn-outline btn-sm" onclick="selectAllNewPendingForDealer()">
-                ⚡ เลือกทุกเลขที่เหลืออยู่
+                ⚡ เลือกที่แสดงทั้งหมด
               </button>
               <button class="btn btn-ghost btn-sm" onclick="clearLayoffSelection()">
                 ล้างที่เลือก
@@ -474,20 +482,30 @@
             </div>
           </div>
 
-          <div class="table-scroll" style="max-height:540px;">
+          <div class="filter-chips" style="margin-bottom:10px;flex-wrap:wrap;gap:6px;">
+            <button class="chip active" id="btnLayoffChAll" onclick="setLayoffChannelFilter('all')">ทุกประเภท</button>
+            <button class="chip" id="btnLayoffChTwoTop" onclick="setLayoffChannelFilter('two_top')">2 ตัวบน</button>
+            <button class="chip" id="btnLayoffChTwoBottom" onclick="setLayoffChannelFilter('two_bottom')">2 ตัวล่าง</button>
+            <button class="chip" id="btnLayoffChThreeStraight" onclick="setLayoffChannelFilter('three_straight')">3 ตัวเต็ง</button>
+            <button class="chip" id="btnLayoffChThreeToad" onclick="setLayoffChannelFilter('three_toad')">3 ตัวโต๊ด</button>
+            <button class="chip" id="btnLayoffChPerm" onclick="setLayoffChannelFilter('perm')">ชุดกลับ</button>
+          </div>
+
+          <div class="table-scroll" style="max-height:600px;">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th style="width:42px;text-align:center;">
+                  <th style="width:38px;text-align:center;">
                     <input type="checkbox" id="chkSelectAllAgg" onchange="toggleSelectAllAgg(this.checked)" />
                   </th>
                   <th>เลข</th>
+                  <th>ประเภท</th>
                   <th>เรทจ่าย</th>
-                  <th>ประเภท (เต็ง / โต๊ด / ชุดกลับ)</th>
-                  <th class="num-col">ยอดรับสะสม</th>
-                  <th class="num-col" style="color:var(--info);">📤 ส่งเจ้ามือไปแล้ว</th>
-                  <th class="num-col" style="color:var(--success);">🏠 คงเหลืออยู่ที่เรา (ส่งได้)</th>
-                  <th>สถานะ</th>
+                  <th class="num-col">ยอดรับ</th>
+                  <th class="num-col" style="color:var(--info);">📤 ส่งแล้ว</th>
+                  <th class="num-col" style="color:var(--success);">🏠 คงเหลือ</th>
+                  <th style="text-align:right;color:var(--primary);min-width:136px;">📤 ส่งรอบนี้ (฿)</th>
+                  <th class="num-col" style="color:var(--success);">🏠 เหลือเก็บ</th>
                 </tr>
               </thead>
               <tbody id="layoffSelectTableBody"></tbody>
@@ -495,81 +513,74 @@
           </div>
         </div>
 
-        <!-- ขวา: ใบตัดยอดส่งเจ้ามือในรอบนี้ -->
+        <!-- ขวา: ใบตัดยอดส่งเจ้ามือ (กระชับ • สรุปหดเก็บได้ • เน้นปุ่มส่ง & สรุปเป็นรอบๆ) -->
         <div class="card">
-          <div class="card-header">
+          <div class="card-header" style="margin-bottom:10px;">
             <div>
               <h3>📋 2. ใบตัดยอดส่งเจ้ามือ (<span id="rightLayoffRoundBadge" style="color:var(--primary);">รอบที่ 2</span>)</h3>
-              <p class="text-muted">ปรับลดจำนวนเงินที่จะส่งเจ้ามือได้รายเลข (ส่วนที่ไม่ได้ส่ง จะคงเหลือเก็บไว้ที่เราอัตโนมัติ)</p>
+              <p class="text-muted" style="font-size:12px;">กรอกยอดส่งที่ตารางด้านซ้าย แล้วกดยืนยันเพื่อดาวน์โหลด PDF ทันที</p>
             </div>
           </div>
 
           <div class="layoff-controls">
-            <div class="form-row-2">
-              <div class="form-row">
-                <label>ชื่อเจ้ามือที่จะส่งออกในรอบนี้:</label>
-                <input type="text" id="dealerNameInput" class="input" value="เจ้ามือสายใหญ่ #1" />
+            <div class="form-row">
+              <label>ชื่อเจ้ามือที่จะส่งออก:</label>
+              <input type="text" id="dealerNameInput" class="input" value="เจ้ามือสายใหญ่ #1" />
+            </div>
+            <div class="form-row">
+              <label>ค่าเริ่มต้นเมื่อติ๊กเลือก:</label>
+              <select id="layoffModeSelect" class="input" onchange="onChangeLayoffPresetMode()">
+                <option value="send_all_new">📤 ส่งยอดคงเหลือทั้งหมดของรายการที่ติ๊ก</option>
+                <option value="split_half">⚖️ แบ่งครึ่ง 50/50 (ส่งครึ่ง / เก็บครึ่ง)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- สรุปยอด + ข้อความใบโพย แบบหดเก็บได้ -->
+          <div class="layoff-collapsible-box">
+            <button type="button" id="btnToggleLayoffSummary" class="layoff-collapsible-toggle" onclick="toggleLayoffSummaryPanel()" aria-expanded="false">
+              <span>📊 สรุปรอบนี้ (<strong id="layoffCompactCount">0</strong> รายการ)</span>
+              <span style="display:flex;align-items:center;gap:6px;">
+                <span>ส่ง <strong id="layoffCompactSend" style="color:var(--primary);font-family:var(--font-mono);">0 ฿</strong></span>
+                <span id="layoffSummaryChevron" class="layoff-chevron">▸</span>
+              </span>
+            </button>
+            <div id="layoffSummaryCollapsible" class="layoff-collapsible-body hidden">
+              <div class="layoff-summary" style="margin-bottom:8px;">
+                <div class="layoff-sum-row">
+                  <span>รายการที่เลือกส่ง:</span>
+                  <strong id="layoffSelectedCount">0 รายการ</strong>
+                </div>
+                <div class="layoff-sum-row">
+                  <span>🏠 เหลือเก็บไว้ที่เรา:</span>
+                  <strong id="layoffKeepTotal" class="text-success">0 บาท</strong>
+                </div>
+                <div class="layoff-sum-row total">
+                  <span>📤 ยอดส่งเจ้ามือรอบนี้:</span>
+                  <strong id="layoffSendTotal" class="text-gold">0 บาท</strong>
+                </div>
               </div>
-              <div class="form-row">
-                <label>ตั้งค่าเริ่มต้นสำหรับเลขที่ติ๊กเลือก:</label>
-                <select id="layoffModeSelect" class="input" onchange="onChangeLayoffPresetMode()">
-                  <option value="send_all_new">📤 ส่งยอดคงเหลือทั้งหมดของเลขที่ติ๊กเลือก ให้เจ้ามือ</option>
-                  <option value="split_half">⚖️ แบ่งครึ่ง 50/50 (ส่งเจ้ามือครึ่งหนึ่ง / เก็บไว้ที่เราครึ่งหนึ่ง)</option>
-                </select>
+              <div class="layoff-preview-box" style="margin-bottom:0;">
+                <label class="small-label">ข้อความใบโพยส่งเจ้ามือ:</label>
+                <textarea id="layoffFormattedText" rows="5" class="input mono-textarea" readonly></textarea>
               </div>
             </div>
-          </div>
-
-          <div id="layoffItemsList" class="layoff-items-list" style="max-height:250px;"></div>
-
-          <div class="layoff-summary">
-            <div class="layoff-sum-row">
-              <span>จำนวนเลขที่จัดการในรอบนี้:</span>
-              <strong id="layoffSelectedCount">0 เลข</strong>
-            </div>
-            <div class="layoff-sum-row">
-              <span>🏠 เลือกเก็บไว้ที่เราในรอบนี้:</span>
-              <strong id="layoffKeepTotal" class="text-success">0 บาท</strong>
-            </div>
-            <div class="layoff-sum-row total">
-              <span>📤 ยอดส่งเจ้ามือในรอบนี้ (เฉพาะยอดใหม่ ไม่ซ้ำรอบก่อน):</span>
-              <strong id="layoffSendTotal" class="text-gold">0 บาท</strong>
-            </div>
-          </div>
-
-          <div class="layoff-preview-box">
-            <label class="small-label">ข้อความใบโพยส่งเจ้ามือ (มีเฉพาะเลขและยอดใหม่ที่ส่งในรอบนี้):</label>
-            <textarea id="layoffFormattedText" rows="6" class="input mono-textarea" readonly></textarea>
-          </div>
-
-          <div style="font-size:12px;color:var(--primary-hover);background:var(--primary-soft);border:1px solid var(--primary-border);border-radius:8px;padding:8px 12px;margin-bottom:10px;line-height:1.5;">
-            🔒 ระบบบังคับให้กดยืนยันตัดยอดก่อนดาวน์โหลดไฟล์เสมอ เพื่อล็อกยอดเข้าระบบทันที ป้องกันการลืมกดยืนยันแล้วเผลอส่งเจ้ามือซ้ำ (หากต้องการโหลดไฟล์ย้อนหลัง กดปุ่ม "📊 โหลด Excel รอบนี้" หรือ "📄 CSV" ในประวัติแต่ละรอบด้านล่างได้เลย)
           </div>
 
           <div class="btn-group-full" style="flex-direction:column;gap:8px;">
-            <button class="btn btn-primary btn-lg" onclick="copyAndSaveLayoff('excel')"
-              title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดเพื่อไม่ให้ส่งซ้ำในรอบถัดไป พร้อมดาวน์โหลดไฟล์ Excel และคัดลอกข้อความ">
-              ✅ ยืนยันตัดยอดส่งเจ้ามือรอบนี้ (ล็อกยอด & ดาวน์โหลด Excel ทันที)
+            <button class="btn btn-primary btn-lg" onclick="copyAndSaveLayoff('pdf')"
+              title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ และดาวน์โหลดไฟล์ PDF อัตโนมัติทันที">
+              📑 ยืนยันตัดยอด &amp; ดาวน์โหลด PDF ทันที
             </button>
-            <div style="display:flex;gap:8px;">
-              <button class="btn btn-outline btn-lg" style="flex:1;font-size:13px;" onclick="copyAndSaveLayoff('pdf')"
-                title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ พร้อมเปิดหน้าบันทึกเป็นไฟล์ PDF">
-                📑 ยืนยัน & PDF
-              </button>
-              <button class="btn btn-outline btn-lg" style="flex:1;font-size:13px;" onclick="copyAndSaveLayoff('csv')"
-                title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ พร้อมดาวน์โหลดไฟล์ CSV และคัดลอกข้อความ">
-                📄 ยืนยันตัดยอด & ดาวน์โหลด CSV
-              </button>
-              <button class="btn btn-outline btn-lg" style="flex:1;font-size:13px;" onclick="copyAndSaveLayoff('text_only')"
-                title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ และคัดลอกข้อความลงคลิปบอร์ดโดยไม่ดาวน์โหลดไฟล์">
-                📋 ยืนยันตัดยอด & คัดลอกข้อความเท่านั้น
-              </button>
-            </div>
+            <button class="btn btn-outline" style="width:100%;font-size:12.5px;" onclick="copyAndSaveLayoff('text_only')"
+              title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ และคัดลอกข้อความลงคลิปบอร์ด">
+              📋 ยืนยันตัดยอด &amp; คัดลอกข้อความเท่านั้น
+            </button>
           </div>
 
-          <div style="margin-top:18px;border-top:1px solid var(--border);padding-top:12px;">
-            <h4>📚 ประวัติแต่ละรอบที่ส่งเจ้ามือไปแล้วในงวดนี้</h4>
-            <div id="layoffHistoryList" style="margin-top:8px;"></div>
+          <div style="margin-top:14px;border-top:1px solid var(--border);padding-top:10px;">
+            <h4 style="margin-bottom:6px;">📚 สรุปยอดส่งเป็นรอบๆ ในงวดนี้</h4>
+            <div id="layoffHistoryList"></div>
           </div>
         </div>
       </div>
@@ -1363,6 +1374,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261120_74"></script>
+  <script src="/app.js?v=20261120_75"></script>
 </body>
 </html>

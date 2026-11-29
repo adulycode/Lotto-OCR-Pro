@@ -365,29 +365,79 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
     twoBottom: 100
   };
 
+  const VALID_BET_CHANNELS = new Set([
+    'two_top',
+    'two_bottom',
+    'two_perm',
+    'three_straight',
+    'three_toad',
+    'three_perm'
+  ]);
+
+  function inferLegacyBetChannel(num, explicitChannel, typeDesc) {
+    const cleanCh = String(explicitChannel || '').trim();
+    if (VALID_BET_CHANNELS.has(cleanCh)) return cleanCh;
+    const desc = String(typeDesc || '').trim();
+    if (!desc) return '';
+    if (String(num || '').length === 2) {
+      const hasTop = desc.includes('บน');
+      const hasBottom = desc.includes('ล่าง');
+      const hasPerm = desc.includes('กลับ');
+      if (hasTop && !hasBottom && !hasPerm) return 'two_top';
+      if (hasBottom && !hasTop && !hasPerm) return 'two_bottom';
+      if (hasPerm && !hasTop && !hasBottom) return 'two_perm';
+    } else if (String(num || '').length === 3) {
+      const hasStraight = desc.includes('เต็ง');
+      const hasToad = desc.includes('โต๊ด');
+      const hasPerm = desc.includes('กลับ');
+      if (hasStraight && !hasToad && !hasPerm) return 'three_straight';
+      if (hasToad && !hasStraight && !hasPerm) return 'three_toad';
+      if (hasPerm && !hasStraight && !hasToad) return 'three_perm';
+    }
+    return '';
+  }
+
   // Build cumulative allocated map from previous dealer layoff rounds in this draw
-  // Each layoff round records: { number, sendTotal, keepTotal }
+  // Supports both channel-specific rounds (betChannel) and legacy combined rounds
   const allocatedMap = new Map();
   for (const lf of layoffs || []) {
     for (const it of lf.items || []) {
       const num = String(it.number || '').trim();
       if (!num) continue;
       if (!allocatedMap.has(num)) {
-        allocatedMap.set(num, { sentToDealerAmt: 0, keptByUsAmt: 0, roundsSent: [] });
+        allocatedMap.set(num, {
+          sentToDealerAmt: 0,
+          keptByUsAmt: 0,
+          roundsSent: [],
+          sentByChannel: {},
+          roundsByChannel: {},
+          legacyMixedSentAmt: 0
+        });
       }
       const acc = allocatedMap.get(num);
       const sAmt = Number(it.sendTotal) || 0;
       const kAmt = Number(it.keepTotal) || 0;
       if (sAmt <= 0) continue;
+      const ch = inferLegacyBetChannel(num, it.betChannel, it.typeDesc);
       acc.sentToDealerAmt += sAmt;
       acc.keptByUsAmt += kAmt;
-      acc.roundsSent.push({
+      const roundEntry = {
         roundNumber: lf.roundNumber || 1,
         dealerName: lf.dealerName,
         sentAmt: sAmt,
         keptAmt: kAmt,
+        betChannel: ch || '',
+        channelLabel: String(it.channelLabel || '').trim(),
         createdAt: lf.createdAt
-      });
+      };
+      acc.roundsSent.push(roundEntry);
+      if (ch) {
+        acc.sentByChannel[ch] = (acc.sentByChannel[ch] || 0) + sAmt;
+        if (!acc.roundsByChannel[ch]) acc.roundsByChannel[ch] = [];
+        acc.roundsByChannel[ch].push(roundEntry);
+      } else {
+        acc.legacyMixedSentAmt += sAmt;
+      }
     }
   }
 
@@ -413,10 +463,20 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
         totalAmt: 0,
         fullPayout100Amt: 0, // ยอดที่ส่งมาก่อนเวลาเจ้ามืออั้น (จ่ายเต็ม 100%)
         halfPayout50Amt: 0,  // ยอดที่ส่งมาหลังเวลาเจ้ามืออั้น (จ่ายครึ่ง 50%)
+        channelPayouts: {},
         contributors: []
       });
     }
     return map.get(key);
+  }
+
+  function mapFieldKeyToBetChannel(fieldKey, digitCount) {
+    if (fieldKey === 'threeStraightAmt') return 'three_straight';
+    if (fieldKey === 'threeToadAmt') return 'three_toad';
+    if (fieldKey === 'threePermRawAmt') return digitCount === 2 ? 'two_perm' : 'three_perm';
+    if (fieldKey === 'twoTopAmt') return 'two_top';
+    if (fieldKey === 'twoBottomAmt') return 'two_bottom';
+    return '';
   }
 
   function addContribution(entry, slip, item, amount, typeLabel, category, fieldKey) {
@@ -425,6 +485,18 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
       entry.fullPayout100Amt += amount;
     } else {
       entry.halfPayout50Amt += amount;
+    }
+
+    const chKey = mapFieldKeyToBetChannel(fieldKey, entry.digitCount);
+    if (chKey) {
+      if (!entry.channelPayouts[chKey]) {
+        entry.channelPayouts[chKey] = { full100: 0, half50: 0 };
+      }
+      if (evalRes.payoutPercentForThisSlip === 100) {
+        entry.channelPayouts[chKey].full100 += amount;
+      } else {
+        entry.channelPayouts[chKey].half50 += amount;
+      }
     }
 
     entry.contributors.push({
@@ -551,12 +623,119 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
     // Count distinct slip rows (so "287 = 110×110" written on 1 line is counted as 1 entry, not 2!)
     const distinctRowEntries = new Set(r.contributors.map(c => c.rowKey)).size;
 
-    const alloc = allocatedMap.get(r.number) || { sentToDealerAmt: 0, keptByUsAmt: 0, roundsSent: [] };
+    const alloc = allocatedMap.get(r.number) || {
+      sentToDealerAmt: 0,
+      keptByUsAmt: 0,
+      roundsSent: [],
+      sentByChannel: {},
+      roundsByChannel: {},
+      legacyMixedSentAmt: 0
+    };
     const alreadySentAmt = alloc.sentToDealerAmt;
     const remainingAtUs = Math.max(0, r.totalAmt - alreadySentAmt);
     const alreadyKeptAmt = remainingAtUs;
     const alreadyHandledAmt = alreadySentAmt;
     const newPendingAmt = remainingAtUs;
+
+    // Build per-channel breakdown (แยก บน/ล่าง และ เต็ง/โต๊ด/ชุดกลับ)
+    const rawChannelDefs = [];
+    if (r.digitCount === 2) {
+      if ((r.twoTopAmt || 0) > 0) {
+        rawChannelDefs.push({ betChannel: 'two_top', channelLabel: 'บน', channelFullLabel: '2 ตัวบน', receivedAmt: r.twoTopAmt });
+      }
+      if ((r.twoBottomAmt || 0) > 0) {
+        rawChannelDefs.push({ betChannel: 'two_bottom', channelLabel: 'ล่าง', channelFullLabel: '2 ตัวล่าง', receivedAmt: r.twoBottomAmt });
+      }
+      if ((r.threePermRawAmt || 0) > 0) {
+        rawChannelDefs.push({ betChannel: 'two_perm', channelLabel: 'กลับ×2', channelFullLabel: '2 ตัวชุดกลับ ×2', receivedAmt: r.threePermRawAmt });
+      }
+    } else {
+      const doorCount = r.permMult || (Array.isArray(r.permDoors) && r.permDoors.length) || 6;
+      if ((r.threeStraightAmt || 0) > 0) {
+        rawChannelDefs.push({ betChannel: 'three_straight', channelLabel: 'เต็ง', channelFullLabel: '3 ตัวเต็ง', receivedAmt: r.threeStraightAmt });
+      }
+      if ((r.threeToadAmt || 0) > 0) {
+        rawChannelDefs.push({ betChannel: 'three_toad', channelLabel: 'โต๊ด', channelFullLabel: '3 ตัวโต๊ด', receivedAmt: r.threeToadAmt });
+      }
+      if ((r.threePermRawAmt || 0) > 0) {
+        rawChannelDefs.push({
+          betChannel: 'three_perm',
+          channelLabel: `ชุดกลับ×${doorCount}`,
+          channelFullLabel: `3 ตัวชุดกลับ ×${doorCount}`,
+          receivedAmt: r.threePermRawAmt
+        });
+      }
+    }
+
+    let overflowFromChannel = 0;
+    const channelStates = rawChannelDefs.map(ch => {
+      const directRaw = (alloc.sentByChannel && alloc.sentByChannel[ch.betChannel]) || 0;
+      const directCapped = Math.min(ch.receivedAmt, Math.max(0, directRaw));
+      if (directRaw > directCapped) {
+        overflowFromChannel += directRaw - directCapped;
+      }
+      return {
+        ...ch,
+        directCapped,
+        capacityLeft: Math.max(0, ch.receivedAmt - directCapped),
+        legacyExtra: 0
+      };
+    });
+
+    const poolToDistribute = Math.max(0, (alloc.legacyMixedSentAmt || 0) + overflowFromChannel);
+    const totalCapacity = channelStates.reduce((sum, c) => sum + c.capacityLeft, 0);
+    if (poolToDistribute > 0 && totalCapacity > 0) {
+      const cappedPool = Math.min(poolToDistribute, totalCapacity);
+      const exactShares = channelStates.map(c => (c.capacityLeft / totalCapacity) * cappedPool);
+      const baseAlloc = exactShares.map((val, idx) => Math.min(channelStates[idx].capacityLeft, Math.floor(val)));
+      let allocatedSum = baseAlloc.reduce((s, v) => s + v, 0);
+      let rem = Math.round(cappedPool - allocatedSum);
+
+      const orderIdx = channelStates
+        .map((c, idx) => ({
+          idx,
+          frac: exactShares[idx] - baseAlloc[idx],
+          cap: c.capacityLeft - baseAlloc[idx]
+        }))
+        .sort((a, b) => b.frac - a.frac || b.cap - a.cap);
+
+      for (const entry of orderIdx) {
+        if (rem <= 0) break;
+        const avail = channelStates[entry.idx].capacityLeft - baseAlloc[entry.idx];
+        if (avail > 0) {
+          const add = Math.min(avail, rem);
+          baseAlloc[entry.idx] += add;
+          rem -= add;
+        }
+      }
+      channelStates.forEach((c, idx) => {
+        c.legacyExtra = baseAlloc[idx];
+      });
+    }
+
+    const channels = channelStates.map(c => {
+      const chSent = Math.min(c.receivedAmt, c.directCapped + c.legacyExtra);
+      const chRemaining = Math.max(0, c.receivedAmt - chSent);
+      const cp = (r.channelPayouts && r.channelPayouts[c.betChannel]) || { full100: 0, half50: 0 };
+      return {
+        key: `${r.key}_${c.betChannel}`,
+        parentKey: r.key,
+        number: r.number,
+        digitCount: r.digitCount,
+        betChannel: c.betChannel,
+        channelLabel: c.channelLabel,
+        channelFullLabel: c.channelFullLabel,
+        receivedAmt: c.receivedAmt,
+        alreadySentAmt: chSent,
+        remainingAmt: chRemaining,
+        hasNewPending: chRemaining > 0,
+        isRestricted: r.isRestricted,
+        restrictedRule: r.restrictedRule,
+        fullPayout100Amt: cp.full100 || 0,
+        halfPayout50Amt: cp.half50 || 0,
+        roundsSent: (alloc.roundsByChannel && alloc.roundsByChannel[c.betChannel]) || []
+      };
+    });
 
     // Build per-door dropdown breakdown if this number has a permutation bet (×6, ×3, ×2)
     let permBreakdown = [];
@@ -578,6 +757,7 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
       uniqueCustomers,
       hitCount: distinctRowEntries,
       permBreakdown,
+      channels,
       alreadySentAmt,
       alreadyKeptAmt,
       alreadyHandledAmt,
@@ -790,8 +970,41 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
 
       let claimRate = 0;
       let matchType = '';
+      const ch = String(it.betChannel || '').trim();
 
-      if (num.length === 3 && threeTop.length === 3) {
+      if (ch === 'three_straight') {
+        if (num.length === 3 && threeTop.length === 3 && num === threeTop) {
+          claimRate = rates.threeStraight;
+          matchType = '3 ตัวบน (เต็ง)';
+        }
+      } else if (ch === 'three_toad') {
+        if (num.length === 3 && threeTop.length === 3 && threeTopPerms.includes(num)) {
+          claimRate = rates.threeToad;
+          matchType = '3 ตัวโต๊ด';
+        }
+      } else if (ch === 'three_perm') {
+        if (num.length === 3 && threeTop.length === 3 && threeTopPerms.includes(num)) {
+          const doorCount = getUniquePermutations3(num).length || 6;
+          claimRate = rates.threeStraight / doorCount;
+          matchType = '3 ตัวชุดกลับ';
+        }
+      } else if (ch === 'two_top') {
+        if (num.length === 2 && twoTop.length === 2 && num === twoTop) {
+          claimRate = rates.twoTop;
+          matchType = '2 ตัวบน';
+        }
+      } else if (ch === 'two_bottom') {
+        if (num.length === 2 && twoBottom.length === 2 && num === twoBottom) {
+          claimRate = rates.twoBottom;
+          matchType = '2 ตัวล่าง';
+        }
+      } else if (ch === 'two_perm') {
+        if (num.length === 2 && twoTop.length === 2 && getUniquePermutations2(num).includes(twoTop)) {
+          const doorCount = getUniquePermutations2(num).length || 2;
+          claimRate = rates.twoTop / doorCount;
+          matchType = '2 ตัวชุดกลับ';
+        }
+      } else if (num.length === 3 && threeTop.length === 3) {
         if (num === threeTop) {
           // If it was sent as straight+toad (e.g. 583), estimate half straight + half toad or straight rate
           if (String(it.typeDesc).includes('โต๊ด')) {

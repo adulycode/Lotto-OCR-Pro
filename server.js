@@ -3563,6 +3563,8 @@ const server = http.createServer(async (req, res) => {
       const items = (body.items || [])
         .map(it => ({
           number: String(it.number || '').trim(),
+          betChannel: String(it.betChannel || '').trim(),
+          channelLabel: String(it.channelLabel || '').trim(),
           sendTotal: Math.max(0, Number(it.sendTotal) || 0),
           keepTotal: Math.max(0, Number(it.keepTotal) || 0),
           isRestricted: Boolean(it.isRestricted),
@@ -3595,9 +3597,10 @@ const server = http.createServer(async (req, res) => {
         db,
         getActorFromReq(req, body),
         'ตัดยอดส่งเจ้ามือ',
-        `ยืนยันส่ง "${dealerName}" (รอบที่ ${roundNumber}) จำนวน ${newLayoff.sentItemCount} เลข ยอดส่ง ${totalLayoffMoney.toLocaleString()} บาท | เก็บไว้ที่เรา ${totalKeptMoney.toLocaleString()} บาท`
+        `ยืนยันส่ง "${dealerName}" (รอบที่ ${roundNumber}) จำนวน ${newLayoff.sentItemCount} รายการ ยอดส่ง ${totalLayoffMoney.toLocaleString()} บาท | เก็บไว้ที่เรา ${totalKeptMoney.toLocaleString()} บาท`
       );
       saveDb(db);
+      broadcastSseEvent('state_updated', { source: 'layoff_saved', drawId });
       return sendJson(res, 200, { ok: true, layoff: newLayoff });
     }
 
@@ -3618,6 +3621,10 @@ const server = http.createServer(async (req, res) => {
         `ยกเลิกส่ง "${target.dealerName}" (รอบที่ ${target.roundNumber || 1}) ยอดส่ง ${(target.totalLayoffMoney || 0).toLocaleString()} บาท`
       );
       saveDb(db);
+      broadcastSseEvent('state_updated', {
+        source: 'layoff_deleted',
+        drawId: target.drawId || db.currentDrawId
+      });
       return sendJson(res, 200, { ok: true });
     }
 
