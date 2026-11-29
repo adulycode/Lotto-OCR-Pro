@@ -1012,9 +1012,31 @@ function toggleRunnerRoundsDrawer(customerName) {
   renderCustomersInDraw();
 }
 
+function onDashRunnerFilterChange(val) {
+  selectedSlipRoundFilter = null;
+  selectedCustomerFilter = val ? String(val) : null;
+  renderCustomersInDraw();
+  renderAggregatedTable();
+}
+
 function renderCustomersInDraw() {
-  const container = document.getElementById('customerCardsContainer');
   const customers = appState.customersInDraw || [];
+  const runnerSelect = document.getElementById('dashRunnerFilterSelect');
+  if (runnerSelect) {
+    const totalSlips = customers.reduce((s, c) => s + (Number(c.slipCount) || 0), 0);
+    runnerSelect.innerHTML = [
+      `<option value="">👥 ทุกเด็กโพย (${customers.length} คน • ${totalSlips} บิล)</option>`,
+      ...customers.map(c => {
+        const name = String(c.customerName || '');
+        const sel = selectedCustomerFilter === name ? 'selected' : '';
+        return `<option value="${escapeHtml(name)}" ${sel}>👤 ${escapeHtml(name)} (${c.slipCount || 1} บิล • ${(c.totalMoney || 0).toLocaleString()}฿)</option>`;
+      })
+    ].join('');
+    runnerSelect.value = selectedCustomerFilter || '';
+  }
+
+  const container = document.getElementById('customerCardsContainer');
+  if (!container) return;
 
   if (customers.length === 0) {
     container.innerHTML = `<div class="text-muted" style="text-align:center;padding:24px;">ยังไม่มีเด็กโพยส่งบิลในงวดนี้ (กดที่แท็บ "💬 5. ส่งโพยเข้าระบบ" เพื่อเพิ่มบิลแรกได้เลย)</div>`;
@@ -1206,12 +1228,12 @@ function renderAggregatedTable() {
 
   if (selectedSlipRoundFilter) {
     const slipObj = (appState.slips || []).find(s => s.id === selectedSlipRoundFilter);
-    titleEl.innerHTML = `📄 2. กำลังดูเฉพาะ: <span style="color:var(--primary);">${escapeHtml(selectedCustomerFilter)} — รอบที่ ${slipObj?.roundNumber || ''} (${(slipObj?.totalMoney || 0).toLocaleString()}฿)</span> <button class="btn btn-outline btn-sm" style="margin-left:8px;" onclick="filterByCustomer('${escapeJsArg(selectedCustomerFilter)}')">📊 ดูรวมทุกรอบของคนนี้</button> <button class="btn btn-ghost btn-sm" onclick="filterByCustomer(null)">🌐 ดูรวมทุกคน</button>`;
+    titleEl.innerHTML = `📄 กำลังดูเฉพาะ: <span style="color:var(--primary);">${escapeHtml(selectedCustomerFilter)} — รอบที่ ${slipObj?.roundNumber || ''} (${(slipObj?.totalMoney || 0).toLocaleString()}฿)</span> <button class="btn btn-outline btn-sm" style="margin-left:8px;" onclick="filterByCustomer('${escapeJsArg(selectedCustomerFilter)}')">📊 ดูรวมทุกรอบของคนนี้</button> <button class="btn btn-ghost btn-sm" onclick="filterByCustomer(null)">🌐 ดูรวมทุกคน</button>`;
   } else if (selectedCustomerFilter) {
     const custObj = (appState.customersInDraw || []).find(c => c.customerName === selectedCustomerFilter);
-    titleEl.innerHTML = `👤 2. ยอดรวมทุกรอบของ: <span style="color:var(--primary);">${escapeHtml(selectedCustomerFilter)} (รวม ${custObj?.slipCount || 1} รอบ = ${(custObj?.totalMoney || 0).toLocaleString()}฿)</span> <button class="btn btn-ghost btn-sm" style="margin-left:8px;" onclick="filterByCustomer(null)">🌐 กลับไปดูรวมทุกคนทั้งงวด</button>`;
+    titleEl.innerHTML = `👤 ยอดรวมทุกรอบของ: <span style="color:var(--primary);">${escapeHtml(selectedCustomerFilter)} (รวม ${custObj?.slipCount || 1} รอบ = ${(custObj?.totalMoney || 0).toLocaleString()}฿)</span> <button class="btn btn-ghost btn-sm" style="margin-left:8px;" onclick="filterByCustomer(null)">🌐 กลับไปดูรวมทุกคนทั้งงวด</button>`;
   } else {
-    titleEl.textContent = `📊 2. สรุปยอดรวมแต่ละเลขในงวดนี้ (รวมเด็กโพยทุกคน ทุกรอบ เป็นยอดเงินเดียว)`;
+    titleEl.textContent = `📊 สรุปยอดรวมแต่ละเลขในงวดนี้ (รวมเด็กโพยทุกคน ทุกรอบ เป็นยอดเงินเดียว)`;
   }
 
   const allAgg = (appState.aggregated || []).map(a => {
