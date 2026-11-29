@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261120_81" />
+  <link rel="stylesheet" href="/styles.css?v=20261120_82" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -823,28 +823,59 @@
               <div id="lineChatStream" class="line-chat-stream"></div>
 
               <div class="line-input-area" style="margin-top:8px;">
-                <div class="line-customer-selector" style="margin-bottom:0;">
-                  <div style="flex:1.1;min-width:160px;">
-                    <label class="small-label">บันทึก/ส่งเข้าชื่อลูกค้า:</label>
-                    <input type="text" id="lineComposerCustomerInput" class="input" placeholder="คลิกเลือกชื่อด้านซ้าย หรือพิมพ์ชื่อใหม่..." />
+                <div class="line-composer-tabs">
+                  <button type="button" class="chip active" id="btnLineModeReply" onclick="setLineComposerMode('reply')">
+                    💬 ตอบแชท LINE OA จริง
+                  </button>
+                  <button type="button" class="chip" id="btnLineModeManual" onclick="setLineComposerMode('manual')">
+                    📝 คีย์โพยเพิ่มเอง
+                  </button>
+                </div>
+
+                <!-- โหมด 1: ตอบกลับแชท LINE OA จริง -->
+                <div id="lineRealReplyPanel">
+                  <div id="lineReplyTargetStatus" class="line-reply-status-bar">
+                    คลิกเลือกรายชื่อลูกค้าทางด้านซ้าย เพื่อส่งข้อความตอบกลับไปยัง LINE OA ของลูกค้าโดยตรง
                   </div>
-                  <div style="flex:1;min-width:160px;">
-                    <label class="small-label">ช่วงเวลาที่ส่งบิลนี้:</label>
-                    <select id="simTimingSelect" class="input">
-                      <option value="after_cutoff">🕒 ส่งตอนนี้ (เช็คเวลาปิดรับ / อั้น 50%)</option>
-                      <option value="before_cutoff">⏪ ส่งก่อนเวลาประกาศอั้น (จ่ายเต็ม 100%)</option>
-                    </select>
+                  <div class="line-quick-replies">
+                    <button type="button" class="line-quick-reply-chip" onclick="insertLineQuickReply('รับทราบครับ 👍')">รับทราบครับ 👍</button>
+                    <button type="button" class="line-quick-reply-chip" onclick="insertLineQuickReply('ได้รับโพยแล้วครับ')">ได้รับโพยแล้วครับ</button>
+                    <button type="button" class="line-quick-reply-chip" onclick="insertLineQuickReply('รบกวนถ่ายรูปโพยใหม่ให้ชัดขึ้นหน่อยครับ 📸')">ขอรูปชัดๆ ใหม่ 📸</button>
+                    <button type="button" class="line-quick-reply-chip" onclick="insertLineQuickReply('ปิดรับงวดนี้แล้วครับ')">ปิดรับงวดนี้แล้วครับ</button>
+                  </div>
+                  <div style="display:flex;gap:8px;align-items:flex-end;">
+                    <textarea id="lineReplyInput" rows="2" class="input" style="flex:1;" placeholder="พิมพ์ข้อความตอบกลับไปยัง LINE OA ของลูกค้าคนนี้... (กด Enter ส่ง / Shift+Enter ขึ้นบรรทัดใหม่)" onkeydown="onLineReplyKeydown(event)"></textarea>
+                    <button type="button" class="btn btn-line" id="btnSendLineReply" style="height:44px;white-space:nowrap;" onclick="sendRealLineReply()">
+                      📤 ส่งข้อความไป LINE
+                    </button>
                   </div>
                 </div>
-                <textarea id="lineMessageInput" rows="2" class="input" placeholder="คีย์โพยตัวเลขเพิ่มให้ลูกค้าคนนี้ เช่น 21 = 22 หรือ 583 = 55x55"></textarea>
-                <div class="line-send-actions">
-                  <label class="btn btn-outline btn-upload-label">
-                    📷 แนบรูปโพย
-                    <input type="file" id="linePhotoInput" accept="image/*" hidden onchange="sendLineCustomPhoto(this)" />
-                  </label>
-                  <button type="button" class="btn btn-line" onclick="sendLineTextMessage()">
-                    บันทึกโพยเข้าแชท ➤
-                  </button>
+
+                <!-- โหมด 2: คีย์โพยตัวเลขหรือแนบรูปเพิ่มเองในระบบ -->
+                <div id="lineManualEntryPanel" class="hidden" style="display:flex;flex-direction:column;gap:8px;">
+                  <div class="line-customer-selector" style="margin-bottom:0;">
+                    <div style="flex:1.1;min-width:160px;">
+                      <label class="small-label">บันทึก/ส่งเข้าชื่อลูกค้า:</label>
+                      <input type="text" id="lineComposerCustomerInput" class="input" placeholder="คลิกเลือกชื่อด้านซ้าย หรือพิมพ์ชื่อใหม่..." />
+                    </div>
+                    <div style="flex:1;min-width:160px;">
+                      <label class="small-label">ช่วงเวลาที่ส่งบิลนี้:</label>
+                      <select id="simTimingSelect" class="input">
+                        <option value="after_cutoff">🕒 ส่งตอนนี้ (เช็คเวลาปิดรับ / อั้น 50%)</option>
+                        <option value="before_cutoff">⏪ ส่งก่อนเวลาประกาศอั้น (จ่ายเต็ม 100%)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <textarea id="lineMessageInput" rows="2" class="input" placeholder="คีย์โพยตัวเลขเพิ่มให้ลูกค้าคนนี้ เช่น 21 = 22 หรือ 583 = 55x55"></textarea>
+                  <div class="line-send-actions">
+                    <label class="btn btn-outline btn-upload-label">
+                      📷 แนบรูปโพย
+                      <input type="file" id="linePhotoInput" accept="image/*" hidden onchange="sendLineCustomPhoto(this)" />
+                    </label>
+                    <button type="button" class="btn btn-line" onclick="sendLineTextMessage()">
+                      บันทึกโพยเข้าแชท ➤
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1383,6 +1414,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261120_81"></script>
+  <script src="/app.js?v=20261120_82"></script>
 </body>
 </html>

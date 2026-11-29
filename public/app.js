@@ -16,6 +16,7 @@ let appState = {
 
 let selectedLineInboxCustomer = '__ALL__';
 let lineInboxFilterMode = 'all';
+let lineComposerMode = 'reply'; // 'reply' | 'manual'
 
 let currentAggFilter = 'all';
 let aggSortCol = 'total';
@@ -441,7 +442,7 @@ function isUserActivelyEditingUi() {
   if (!active || !['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName)) return false;
   return Boolean(
     active.closest(
-      '#paperGridContainer, #editUserModalOverlay, #lineMessageInput, #lineComposerCustomerInput, #layoffSelectTableBody, #dealerNameInput'
+      '#paperGridContainer, #editUserModalOverlay, #lineMessageInput, #lineReplyInput, #lineComposerCustomerInput, #layoffSelectTableBody, #dealerNameInput'
     )
   );
 }
@@ -5775,9 +5776,16 @@ function renderLineSimulator() {
     stream.innerHTML = filteredChats
       .map(msg => {
         const isCustomer = msg.sender === 'customer';
+        const isAdmin = msg.sender === 'admin';
+        const wrapClass = isCustomer ? 'customer' : isAdmin ? 'admin' : 'bot';
+        const senderLabel = isCustomer
+          ? `👤 ${escapeHtml(msg.customerName)} (${formatThaiDateTime(msg.timestamp)})`
+          : isAdmin
+            ? `🧑‍💼 ${escapeHtml(msg.actorName || 'แอดมิน')} • ส่งไป LINE OA ✓ (${formatThaiDateTime(msg.timestamp)})`
+            : `🤖 ระบบตอบรับอัตโนมัติ (${formatThaiDateTime(msg.timestamp)})`;
         return `
-          <div class="chat-bubble-wrap ${isCustomer ? 'customer' : 'bot'}">
-            <div class="chat-sender-name">${isCustomer ? `👤 ${escapeHtml(msg.customerName)} (${formatThaiDateTime(msg.timestamp)})` : `🤖 ระบบตอบรับอัตโนมัติ (${formatThaiDateTime(msg.timestamp)})`}</div>
+          <div class="chat-bubble-wrap ${wrapClass}">
+            <div class="chat-sender-name">${senderLabel}</div>
             <div class="chat-bubble">${escapeHtml(msg.text || '')}${
           msg.imageUrl
             ? `<br/><img src="${escapeHtml(msg.imageUrl)}" class="chat-thumb" alt="รูปโพย" onclick="openSlipFromLineChat('${escapeJsArg(msg.imageUrl)}', '${escapeJsArg(msg.customerName || '')}')" title="คลิกเพื่อเปิดตรวจบิลนี้" />`
@@ -5790,6 +5798,128 @@ function renderLineSimulator() {
   }
 
   stream.scrollTop = stream.scrollHeight;
+  updateLineReplyComposerUi();
+}
+
+function setLineComposerMode(mode) {
+  lineComposerMode = mode === 'manual' ? 'manual' : 'reply';
+  document.getElementById('btnLineModeReply')?.classList.toggle('active', lineComposerMode === 'reply');
+  document.getElementById('btnLineModeManual')?.classList.toggle('active', lineComposerMode === 'manual');
+  document.getElementById('lineRealReplyPanel')?.classList.toggle('hidden', lineComposerMode !== 'reply');
+  document.getElementById('lineManualEntryPanel')?.classList.toggle('hidden', lineComposerMode !== 'manual');
+  updateLineReplyComposerUi();
+}
+
+function updateLineReplyComposerUi() {
+  const statusEl = document.getElementById('lineReplyTargetStatus');
+  const sendBtn = document.getElementById('btnSendLineReply');
+  const inputEl = document.getElementById('lineReplyInput');
+  if (!statusEl || !sendBtn) return;
+
+  const targetCustomer =
+    selectedLineInboxCustomer && selectedLineInboxCustomer !== '__ALL__'
+      ? selectedLineInboxCustomer
+      : '';
+  const hasToken = Boolean(appState.hasLineAccessToken);
+  const hasTargetId = Boolean(targetCustomer && appState.lineReplyTargets?.[targetCustomer]);
+
+  statusEl.classList.remove('ready', 'warn');
+  if (!targetCustomer) {
+    statusEl.innerHTML = '<span>💬 กรุณาคลิกเลือกรายชื่อผู้ส่งทางด้านซ้าย เพื่อส่งข้อความตอบกลับไปยัง LINE OA ของลูกค้า</span>';
+    sendBtn.disabled = true;
+    if (inputEl) inputEl.disabled = true;
+    return;
+  }
+
+  if (!hasToken) {
+    statusEl.classList.add('warn');
+    statusEl.innerHTML = `<span>ส่งถึง: <strong>👤 ${escapeHtml(targetCustomer)}</strong></span><span style="color:var(--warning);font-weight:600;">⚠️ ยังไม่ได้ใส่ LINE Channel Access Token (ตั้งค่าในแท็บ 7)</span>`;
+    sendBtn.disabled = true;
+    if (inputEl) inputEl.disabled = true;
+    return;
+  }
+
+  if (!hasTargetId) {
+    statusEl.classList.add('warn');
+    statusEl.innerHTML = `<span>ส่งถึง: <strong>👤 ${escapeHtml(targetCustomer)}</strong></span><span style="color:var(--warning);font-weight:600;">⚠️ ยังไม่มี LINE ID (ลูกค้าต้องทัก/ส่งโพยผ่าน LINE OA ก่อน)</span>`;
+    sendBtn.disabled = true;
+    if (inputEl) inputEl.disabled = true;
+    return;
+  }
+
+  statusEl.classList.add('ready');
+  statusEl.innerHTML = `<span>กำลังตอบกลับถึง: <strong>👤 ${escapeHtml(targetCustomer)}</strong></span><span style="color:var(--line-green);font-weight:700;">🟢 เชื่อมต่อ LINE OA ✓</span>`;
+  sendBtn.disabled = false;
+  if (inputEl) inputEl.disabled = false;
+}
+
+function insertLineQuickReply(text) {
+  const inputEl = document.getElementById('lineReplyInput');
+  if (!inputEl || inputEl.disabled) {
+    showToast('กรุณาคลิกเลือกผู้ส่งทางด้านซ้ายที่มีการเชื่อมต่อ LINE OA ก่อนครับ');
+    return;
+  }
+  const cur = inputEl.value.trim();
+  inputEl.value = cur ? `${cur} ${text}` : text;
+  inputEl.focus();
+}
+
+function onLineReplyKeydown(ev) {
+  if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+    ev.preventDefault();
+    sendRealLineReply();
+  }
+}
+
+async function sendRealLineReply() {
+  const targetCustomer =
+    selectedLineInboxCustomer && selectedLineInboxCustomer !== '__ALL__'
+      ? selectedLineInboxCustomer
+      : '';
+  if (!targetCustomer) {
+    showToast('กรุณาคลิกเลือกชื่อลูกค้าทางด้านซ้ายก่อนส่งข้อความครับ');
+    return;
+  }
+  const inputEl = document.getElementById('lineReplyInput');
+  const sendBtn = document.getElementById('btnSendLineReply');
+  const text = (inputEl?.value || '').trim();
+  if (!text) {
+    showToast('กรุณาพิมพ์ข้อความก่อนกดส่งครับ');
+    inputEl?.focus();
+    return;
+  }
+
+  const prevLabel = sendBtn ? sendBtn.textContent : '';
+  if (sendBtn) {
+    sendBtn.disabled = true;
+    sendBtn.textContent = '⏳ กำลังส่ง...';
+  }
+  try {
+    const res = await fetch('/api/line/reply', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        drawId: appState.currentDrawId,
+        customerName: targetCustomer,
+        text
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ส่งข้อความไป LINE ไม่สำเร็จ'}`);
+      return;
+    }
+    if (inputEl) inputEl.value = '';
+    await fetchAppState();
+    showToast(`📤 ส่งข้อความถึง "${targetCustomer}" ทาง LINE OA เรียบร้อยแล้ว!`);
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาดในการเชื่อมต่อ: ${err?.message || err}`);
+  } finally {
+    if (sendBtn) {
+      sendBtn.textContent = prevLabel || '📤 ส่งข้อความไป LINE';
+    }
+    updateLineReplyComposerUi();
+  }
 }
 
 async function sendLineTextMessage() {

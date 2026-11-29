@@ -292,6 +292,36 @@ function isAuthorizedAntigravityReq(req) {
   return false;
 }
 
+const LINE_TARGET_ID_RE = /^[UCR][0-9a-fA-F]{32}$/;
+
+function isValidLineTargetId(id) {
+  return LINE_TARGET_ID_RE.test(String(id || '').trim());
+}
+
+function resolveLineTargetIdForCustomer(db, customerName) {
+  const name = String(customerName || '').trim();
+  if (!name || !db) return '';
+  const contact = db.lineContacts?.[name];
+  if (contact && isValidLineTargetId(contact.targetId)) {
+    return String(contact.targetId).trim();
+  }
+  const chats = db.lineChats || [];
+  for (let i = chats.length - 1; i >= 0; i--) {
+    const c = chats[i];
+    if (String(c.customerName || '').trim() === name && isValidLineTargetId(c.lineTargetId)) {
+      return String(c.lineTargetId).trim();
+    }
+  }
+  const slips = db.slips || [];
+  for (let i = slips.length - 1; i >= 0; i--) {
+    const s = slips[i];
+    if (String(s.customerName || '').trim() === name && isValidLineTargetId(s.customerLineId)) {
+      return String(s.customerLineId).trim();
+    }
+  }
+  return '';
+}
+
 function detectNonLotteryOcrResult({
   isLotterySlip,
   isNotLotterySlip,
@@ -1405,10 +1435,16 @@ const server = http.createServer(async (req, res) => {
       const lineReadAt = db.lineReadAt || {};
       const unreadSendersSet = new Set();
       let unreadLineMessagesCount = 0;
+      const lineCustomerNames = new Set();
+      for (const s of drawSlips) {
+        const cname = String(s.customerName || '').trim();
+        if (cname) lineCustomerNames.add(cname);
+      }
       for (const m of drawLineChats) {
-        if (m.sender !== 'customer') continue;
         const cname = String(m.customerName || '').trim();
         if (!cname) continue;
+        lineCustomerNames.add(cname);
+        if (m.sender !== 'customer') continue;
         const readTs = lineReadAt[cname] ? new Date(lineReadAt[cname]).getTime() : 0;
         const msgTs = m.timestamp ? new Date(m.timestamp).getTime() : 0;
         if (msgTs > readTs) {
@@ -1416,6 +1452,13 @@ const server = http.createServer(async (req, res) => {
           unreadSendersSet.add(cname);
         }
       }
+      const lineReplyTargets = {};
+      for (const cname of lineCustomerNames) {
+        lineReplyTargets[cname] = Boolean(resolveLineTargetIdForCustomer(db, cname));
+      }
+      const hasLineAccessToken = Boolean(
+        (db.settings.lineChannelAccessToken || process.env.LINE_CHANNEL_ACCESS_TOKEN || '').trim()
+      );
 
       return sendJson(res, 200, {
         currentDrawId: currentDraw.id,
@@ -1443,6 +1486,8 @@ const server = http.createServer(async (req, res) => {
         layoffs: drawLayoffs,
         lineChats: drawLineChats,
         lineReadAt,
+        lineReplyTargets,
+        hasLineAccessToken,
         summary: {
           totalSlips: drawSlips.length,
           approvedSlipsCount: approvedDrawSlips.length,
@@ -3238,6 +3283,107 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, lineReadAt: db.lineReadAt });
     }
 
+    // API: Send Real 2-Way LINE OA Push Message Directly from Tab 5 Inbox
+    if (req.method === 'POST' && pathname === '/api/line/reply') {
+      const body = await parseJsonBody(req);
+      const db = loadDb();
+      const targetDrawId = body.drawId || db.currentDrawId;
+      const customerName = String(body.customerName || '').trim();
+      const text = String(body.text || '').trim();
+
+      if (!customerName) {
+        return sendJson(res, 400, { ok: false, error: 'กรุณาเลือกผู้ส่งทางด้านซ้ายก่อนส่งข้อความครับ' });
+      }
+      if (!text) {
+        return sendJson(res, 400, { ok: false, error: 'กรุณาพิมพ์ข้อความก่อนกดส่งครับ' });
+      }
+      if (text.length > 4500) {
+        return sendJson(res, 400, { ok: false, error: 'ข้อความยาวเกิน 4,500 ตัวอักษร' });
+      }
+
+      const token = (db.settings.lineChannelAccessToken || process.env.LINE_CHANNEL_ACCESS_TOKEN || '').trim();
+      if (!token) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: 'ยังไม่ได้ตั้งค่า LINE Channel Access Token (ตั้งค่าได้ในแท็บ 7 ➔ 4. เชื่อมต่อ LINE OA)'
+        });
+      }
+
+      const targetId = resolveLineTargetIdForCustomer(db, customerName);
+      if (!targetId) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: `ไม่พบ LINE ID ปลายทางของ "${customerName}" (ลูกค้าต้องเคยทักหรือส่งโพยผ่าน LINE OA เข้ามาก่อน)`
+        });
+      }
+
+      let lineOk = false;
+      let lineErrMsg = '';
+      try {
+        const lineRes = await fetch('https://api.line.me/v2/bot/message/push', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            to: targetId,
+            messages: [{ type: 'text', text }]
+          }),
+          signal: AbortSignal.timeout(10000)
+        });
+        if (lineRes.ok) {
+          lineOk = true;
+        } else {
+          const errJson = await lineRes.json().catch(() => ({}));
+          lineErrMsg = errJson.message || `HTTP ${lineRes.status}`;
+        }
+      } catch (err) {
+        lineErrMsg = err?.message || 'เชื่อมต่อ LINE Messaging API ไม่ได้';
+      }
+
+      if (!lineOk) {
+        return sendJson(res, 502, {
+          ok: false,
+          error: `ส่งข้อความไป LINE ไม่สำเร็จ: ${lineErrMsg}`
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const actorName = getActorFromReq(req, body);
+      const msgObj = {
+        id: `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        drawId: targetDrawId,
+        customerName,
+        sender: 'admin',
+        actorName,
+        type: 'text',
+        text,
+        lineTargetId: targetId,
+        deliveredToLine: true,
+        timestamp: nowIso
+      };
+
+      db.lineChats = db.lineChats || [];
+      db.lineChats.push(msgObj);
+      db.lineReadAt = db.lineReadAt || {};
+      db.lineReadAt[customerName] = nowIso;
+
+      appendAuditLog(
+        db,
+        actorName,
+        'ตอบแชท LINE OA',
+        `ส่งข้อความตอบ "${customerName}": ${text.slice(0, 120)}`
+      );
+      saveDb(db);
+      broadcastSseEvent('state_updated', {
+        source: 'line_reply',
+        drawId: targetDrawId,
+        customerName
+      });
+      return sendJson(res, 200, { ok: true, message: msgObj });
+    }
+
     // API: LINE Simulator / Key-in Thread (Automatically increments Round Number for the runner & reports cumulative total!)
     if (req.method === 'POST' && pathname === '/api/line/simulate') {
       const body = await parseJsonBody(req);
@@ -3489,9 +3635,21 @@ const server = http.createServer(async (req, res) => {
         if (ev.type === 'message' && ev.message) {
           const replyToken = ev.replyToken;
           const userId = ev.source?.userId || 'LINE_USER';
+          const lineTargetId = ev.source?.groupId || ev.source?.roomId || ev.source?.userId || '';
+          const lineSourceType = ev.source?.type || 'user';
           const customerName = await resolveLineDisplayName(ev, token);
           const nextRound = getNextRoundForCustomer(db.slips, currentDraw.id, customerName);
           let replyText = '';
+
+          if (isValidLineTargetId(lineTargetId)) {
+            db.lineContacts = db.lineContacts || {};
+            db.lineContacts[customerName] = {
+              targetId: lineTargetId,
+              userId: ev.source?.userId || '',
+              sourceType: lineSourceType,
+              updatedAt: nowIso
+            };
+          }
 
           if (resolved.rejectedClosed) {
             if (ev.message.type === 'text' && ev.message.text) {
@@ -3499,6 +3657,7 @@ const server = http.createServer(async (req, res) => {
                 id: `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
                 drawId: currentDraw.id,
                 customerName,
+                lineTargetId: isValidLineTargetId(lineTargetId) ? lineTargetId : '',
                 sender: 'customer',
                 type: 'text',
                 text: ev.message.text,
@@ -3527,6 +3686,7 @@ const server = http.createServer(async (req, res) => {
                 id: `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
                 drawId: currentDraw.id,
                 customerName,
+                lineTargetId: isValidLineTargetId(lineTargetId) ? lineTargetId : '',
                 sender: 'customer',
                 type: 'image',
                 imageUrl,
@@ -3690,6 +3850,7 @@ const server = http.createServer(async (req, res) => {
               id: `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
               drawId: currentDraw.id,
               customerName,
+              lineTargetId: isValidLineTargetId(lineTargetId) ? lineTargetId : '',
               sender: 'customer',
               type: 'text',
               text: rawText,
