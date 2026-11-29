@@ -974,8 +974,11 @@
             <button type="button" class="settings-subbtn" data-subtab="sub-line" onclick="switchSettingsSubTab('sub-line')">
               <span>📲 4. เชื่อมต่อ LINE OA</span>
             </button>
-            <button type="button" class="settings-subbtn subnav-btn" data-subtab="sub-audit" onclick="switchSettingsSubtab('sub-audit')">
-              <span>📜 5. บัญชีผู้ใช้ & ประวัติ Log</span>
+            <button type="button" class="settings-subbtn" data-subtab="sub-users" onclick="switchSettingsSubTab('sub-users')">
+              <span>👥 5. จัดการบัญชีผู้ใช้</span>
+            </button>
+            <button type="button" class="settings-subbtn" data-subtab="sub-audit" onclick="switchSettingsSubTab('sub-audit')">
+              <span>📜 6. ประวัติการใช้งาน (Log)</span>
             </button>
           </div>
         </div>
@@ -1144,14 +1147,14 @@
             </div>
           </div>
 
-          <!-- หมวดย่อยที่ 5: จัดการบัญชีผู้ใช้งาน & ประวัติการใช้งานระบบ (Audit Log) -->
-          <div id="sub-audit" class="settings-subpanel">
-            <div class="two-col-grid" style="grid-template-columns: 1fr 1.6fr;">
-              <!-- ซ้าย: จัดการบัญชีผู้ใช้งาน (User Accounts) -->
+          <!-- หมวดย่อยที่ 5: จัดการบัญชีผู้ใช้งาน (User Accounts) -->
+          <div id="sub-users" class="settings-subpanel">
+            <div class="two-col-grid" style="grid-template-columns: minmax(320px, 1.05fr) minmax(300px, 1fr); align-items: start;">
+              <!-- ซ้าย: เพิ่มบัญชีผู้ใช้ใหม่ + เปลี่ยนรหัสผ่านของฉัน -->
               <div class="card">
                 <div class="card-header">
                   <div>
-                    <h3>👥 จัดการบัญชีผู้ใช้งาน (User Accounts)</h3>
+                    <h3>👥 5. จัดการบัญชีผู้ใช้งาน (User Accounts)</h3>
                     <p class="text-muted">สร้างหรือจัดการบัญชีผู้ใช้งานเพื่อระบุตัวตนผู้ทำรายการใน Audit Log</p>
                   </div>
                 </div>
@@ -1202,7 +1205,7 @@
                   <button type="button" class="btn btn-primary" style="width:100%;" onclick="addUserAccount()">+ เพิ่มบัญชีผู้ใช้</button>
                 </div>
 
-                <div class="settings-form" style="background:var(--bg-input);padding:12px;border-radius:10px;border:1px solid var(--border);margin-bottom:14px;">
+                <div class="settings-form" style="background:var(--bg-input);padding:12px;border-radius:10px;border:1px solid var(--border);">
                   <div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">🔑 เปลี่ยนรหัสผ่านของฉัน</div>
                   <div class="form-row-2" style="margin-bottom:8px;">
                     <div>
@@ -1220,34 +1223,43 @@
                   </div>
                   <button type="button" class="btn btn-outline" style="width:100%;" onclick="submitChangePassword()">🔑 บันทึกรหัสผ่านใหม่</button>
                 </div>
-
-                <div id="usersListContainer"></div>
               </div>
 
-              <!-- ขวา: ประวัติการใช้งานระบบ (Audit Log) -->
+              <!-- ขวา: รายชื่อบัญชีผู้ใช้งานทั้งหมด -->
               <div class="card">
                 <div class="card-header">
                   <div>
-                    <h3>📜 ประวัติการใช้งานระบบ (Audit Log — ใครทำอะไร กดอะไร เวลาไหน)</h3>
-                    <p class="text-muted">บันทึกทุกการกระทำในระบบอัตโนมัติ (เข้าสู่ระบบ, เพิ่มโพย, แก้ไขบิล, ตั้งเลขอั้น, ตัดยอดส่งเจ้ามือ)</p>
+                    <h3>📋 รายชื่อบัญชีผู้ใช้ทั้งหมด</h3>
+                    <p class="text-muted">คลิกแก้ไขข้อมูล รูปโปรไฟล์ รหัสผ่าน หรือสิทธิ์ของแต่ละบัญชีได้ทันที</p>
                   </div>
-                  <button type="button" class="btn btn-outline btn-sm" onclick="fetchAppState()">🔄 รีเฟรชประวัติ</button>
                 </div>
-
-                <div class="table-scroll" style="max-height:540px;">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th>วัน-เวลา</th>
-                        <th>ผู้ทำรายการ</th>
-                        <th>ประเภทกิจกรรม</th>
-                        <th>รายละเอียด</th>
-                      </tr>
-                    </thead>
-                    <tbody id="auditLogsTableBody"></tbody>
-                  </table>
-                </div>
+                <div id="usersListContainer"></div>
               </div>
+            </div>
+          </div>
+
+          <!-- หมวดย่อยที่ 6: ประวัติการใช้งานระบบ (Audit Log) -->
+          <div id="sub-audit" class="settings-subpanel card">
+            <div class="card-header">
+              <div>
+                <h3>📜 6. ประวัติการใช้งานระบบ (Audit Log — ใครทำอะไร กดอะไร เวลาไหน)</h3>
+                <p class="text-muted">บันทึกทุกการกระทำในระบบอัตโนมัติ (เข้าสู่ระบบ, เพิ่มโพย, แก้ไขบิล, ตั้งเลขอั้น, ตัดยอดส่งเจ้ามือ)</p>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm" onclick="fetchAppState()">🔄 รีเฟรชประวัติ</button>
+            </div>
+
+            <div class="table-scroll" style="max-height:calc(100vh - 280px);min-height:460px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>วัน-เวลา</th>
+                    <th>ผู้ทำรายการ</th>
+                    <th>ประเภทกิจกรรม</th>
+                    <th>รายละเอียด</th>
+                  </tr>
+                </thead>
+                <tbody id="auditLogsTableBody"></tbody>
+              </table>
             </div>
           </div>
 
