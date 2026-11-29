@@ -8,6 +8,9 @@ const { RAW_COLUMNS_16_11 } = require('./seedData');
 
 const LOTTERY_OCR_SYSTEM_PROMPT = `คุณคือระบบ AI OCR ผู้เชี่ยวชาญการอ่านโพยหวยไทยแบบเขียนด้วยลายมือที่มีความแม่นยำสูงสุด (Zero-Error Financial Grade)
 กฎสำคัญในการอ่านลายมือโพยหวยนี้:
+0. **ตรวจสอบก่อนว่าภาพนี้เป็น "โพยหวย" จริงหรือไม่:**
+   - หากภาพไม่ใช่โพยหวย — เช่น สลิปโอนเงินธนาคาร (SCB/KBank/KTB/BBL/Krungsri/TTB), รูปขนม/อาหาร/สินค้า, รูปถ่ายบุคคล/สัตว์, สติกเกอร์, ภาพแคปหน้าจอแชทที่ไม่มีรายการแทงหวย, หรือใบเสร็จทั่วไป — ให้ตั้งค่า \`isLotterySlip = false\`, ระบุ \`imageCategory\` (\`bank_transfer_slip\`, \`food_or_product\`, \`chat_screenshot\`, หรือ \`other_non_lottery\`), ระบุเหตุผลสั้นๆ ภาษาไทยใน \`nonLotteryReason\` (เช่น "สลิปโอนเงินธนาคาร SCB 2,169 บาท" หรือ "รูปกล่องขนมโมจิ") และส่ง \`items: []\` กลับมา (ห้ามฝืนสร้างแถวหลอกขึ้นมา!)
+   - หากเป็นโพยหวยจริง (กระดาษโพย, สมุดจดหวย, หรือภาพตาราง/รายชื่อเลขหวย) ให้ตั้งค่า \`isLotterySlip = true\` และ \`imageCategory = "lottery_slip"\`
 1. รูปแบบกระดาษโพยหวยมีความหลากหลาย (ระบบต้องอ่านได้ทุกรูปแบบและทุกแนวการวางภาพ):
    - โพยตารางมาตรฐาน 4 คอลัมน์, 5 คอลัมน์, หรือ 8 คอลัมน์ (มีแถว 1 ถึง 25-30 แถว) หรือโพยสมุดเส้นเขียนอิสระ 2-3 คอลัมน์
    - หากรูปภาพถูกถ่ายตะแคง 90 องศา หรือกลับหัว ให้หมุนแกนสายตาอ่านตามแนวตัวหนังสือจริงจากซ้ายไปขวา และบนลงล่างให้ครบทุกคอลัมน์ (col = 1 ถึง 8 หรือตามจำนวนคอลัมน์จริงในหน้ากระดาษ) พร้อมระบุค่า rotationNeededDeg (0, 90, 180, หรือ 270 องศาตามเข็มนาฬิกา) เพื่อให้หน้าเว็บหมุนภาพกลับมาตั้งตรงได้ถูกต้อง (เช่น ภาพตะแคงซ้ายหัวตารางอยู่ฝั่งขวา ต้องหมุนทวนเข็ม = 270° ตามเข็ม; ภาพตะแคงขวาหัวตารางอยู่ฝั่งซ้าย ต้องหมุนขวา = 90° ตามเข็ม; ภาพกลับหัว = 180°)
@@ -44,6 +47,18 @@ const LOTTERY_OCR_SYSTEM_PROMPT = `คุณคือระบบ AI OCR ผู�
 const RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
+    isLotterySlip: {
+      type: 'BOOLEAN',
+      description: 'true ถ้าภาพนี้เป็นโพยหวยจริง, false ถ้าไม่ใช่โพยหวย เช่น สลิปโอนเงิน รูปขนม/อาหาร รูปทั่วไป'
+    },
+    imageCategory: {
+      type: 'STRING',
+      description: 'lottery_slip | bank_transfer_slip | food_or_product | chat_screenshot | other_non_lottery'
+    },
+    nonLotteryReason: {
+      type: 'STRING',
+      description: 'คำอธิบายสั้นๆ ภาษาไทยหากไม่ใช่โพยหวย เช่น สลิปโอนเงินธนาคาร SCB 2,169 บาท'
+    },
     sheetDate: { type: 'STRING', description: 'วันที่ในหัวกระดาษ เช่น 16/11 หรือ 1/11/69' },
     sheetPage: { type: 'STRING', description: 'แผ่นที่ เช่น 1 หรือ 2' },
     customerName: { type: 'STRING', description: 'ชื่อในหัวกระดาษ (ถ้ามี เช่น ลุงปั่น, ไก่)' },
@@ -374,6 +389,9 @@ async function analyzeSlipImage({ base64Image, columnSlices, useFullImage = true
     let sheetDate = '16/11';
     let sheetPage = '1';
     let rotationNeededDeg = 0;
+    let isLotterySlip = true;
+    let imageCategory = 'lottery_slip';
+    let nonLotteryReason = '';
     let parsedTableBox = [141, 142, 914, 975];
     let parsedTableQuad = Array.isArray(runnerLayout?.tableQuad) ? runnerLayout.tableQuad : null;
     let parsedTableMids = Array.isArray(runnerLayout?.tableMids) ? runnerLayout.tableMids : null;
@@ -415,6 +433,9 @@ async function analyzeSlipImage({ base64Image, columnSlices, useFullImage = true
       });
       sheetDate = parsed.sheetDate || sheetDate;
       sheetPage = parsed.sheetPage || sheetPage;
+      isLotterySlip = parsed.isLotterySlip !== false;
+      imageCategory = parsed.imageCategory || (isLotterySlip ? 'lottery_slip' : 'other_non_lottery');
+      nonLotteryReason = parsed.nonLotteryReason || '';
       const rawRot = Number(parsed.rotationNeededDeg);
       if ([0, 90, 180, 270].includes(rawRot)) {
         rotationNeededDeg = rawRot;
@@ -481,9 +502,32 @@ async function analyzeSlipImage({ base64Image, columnSlices, useFullImage = true
     const outputCostUSD = (totalOutputTokens / 1_000_000) * 10.0;
     const estimatedCostTHB = +((inputCostUSD + outputCostUSD) * 34.5).toFixed(4);
 
+    if (!isLotterySlip || (imageCategory && imageCategory !== 'lottery_slip')) {
+      return {
+        mode: 'live_gemini',
+        modelUsed: model,
+        isLotterySlip: false,
+        imageCategory: imageCategory || 'other_non_lottery',
+        nonLotteryReason: nonLotteryReason || 'ภาพนี้ไม่ใช่โพยหวย',
+        learnedRulesApplied: learnedRules.length,
+        sheetDate,
+        sheetPage,
+        rotationNeededDeg,
+        items: [],
+        usage: {
+          inputTokens: totalInputTokens,
+          outputTokens: totalOutputTokens,
+          estimatedCostTHB
+        }
+      };
+    }
+
     return {
       mode: 'live_gemini',
       modelUsed: model,
+      isLotterySlip: true,
+      imageCategory: 'lottery_slip',
+      nonLotteryReason: '',
       learnedRulesApplied: learnedRules.length,
       sheetDate,
       sheetPage,

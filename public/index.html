@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261120_77" />
+  <link rel="stylesheet" href="/styles.css?v=20261120_78" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -709,6 +709,9 @@
               <button class="btn btn-outline btn-sm hidden" id="btnUnverifySlip" onclick="unverifyCurrentSlip()" title="ยกเลิกการยืนยันและดึงตัวเลขของบิลนี้ออกจาก Pool ชั่วคราว">
                 ↩️ ดึงออกจาก Pool
               </button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnDeleteSlip" style="color:var(--danger);border-color:rgba(239,68,68,0.45);" onclick="deleteCurrentSlip()" title="ยกเลิกและลบบิลนี้ออกจากคิว (เช่น รูปขนม สลิปโอนเงิน หรือบิลซ้ำ)">
+                🗑️ ยกเลิก/ลบบิล
+              </button>
             </div>
           </div>
 
@@ -1380,6 +1383,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261120_77"></script>
+  <script src="/app.js?v=20261120_78"></script>
 </body>
 </html>

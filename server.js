@@ -292,6 +292,44 @@ function isAuthorizedAntigravityReq(req) {
   return false;
 }
 
+function detectNonLotteryOcrResult({
+  isLotterySlip,
+  isNotLotterySlip,
+  imageCategory,
+  nonLotteryReason,
+  items
+} = {}) {
+  if (isLotterySlip === false || isNotLotterySlip === true) {
+    return {
+      isNotLottery: true,
+      reason: String(nonLotteryReason || imageCategory || 'ภาพนี้ไม่ใช่โพยหวย').trim()
+    };
+  }
+  const cat = String(imageCategory || '').trim();
+  if (cat && cat !== 'lottery_slip') {
+    return {
+      isNotLottery: true,
+      reason: String(nonLotteryReason || cat).trim()
+    };
+  }
+  const list = Array.isArray(items) ? items : [];
+  if (list.length > 0 && list.every(i => (Number(i.rowTotalMoney) || 0) === 0)) {
+    const markerRe = /ไม่ใช่โพยหวย|สลิปโอนเงิน|ไม่พบตัวเลขโพยหวย|กล่องขนม|รูปอาหาร|ไม่เกี่ยวกับหวย/;
+    const matched = list.find(
+      i => markerRe.test(String(i.colHeader || '')) || markerRe.test(String(i.note || ''))
+    );
+    if (matched) {
+      return {
+        isNotLottery: true,
+        reason: String(
+          nonLotteryReason || matched.colHeader || matched.note || 'ภาพนี้ไม่ใช่โพยหวย'
+        ).trim()
+      };
+    }
+  }
+  return { isNotLottery: false, reason: '' };
+}
+
 function requireAdmin(req, res) {
   const u = getSessionUser(req);
   if (!u || u.role !== 'admin') {
@@ -1520,6 +1558,47 @@ const server = http.createServer(async (req, res) => {
         };
       });
 
+      const nonLotCheck = detectNonLotteryOcrResult({
+        isLotterySlip: body.isLotterySlip,
+        isNotLotterySlip: body.isNotLotterySlip,
+        imageCategory: body.imageCategory,
+        nonLotteryReason: body.nonLotteryReason,
+        items: validatedItems
+      });
+
+      if (nonLotCheck.isNotLottery) {
+        const reason = nonLotCheck.reason || 'ภาพนี้ไม่ใช่โพยหวย';
+        db.slips = (db.slips || []).filter(s => s.id !== slip.id);
+        if (slip.imageUrl) {
+          for (const msg of db.lineChats || []) {
+            if (msg.imageUrl === slip.imageUrl && msg.type === 'image') {
+              msg.text = `ส่งรูปภาพ (กรองออกอัตโนมัติ: ${reason})`;
+            }
+          }
+        }
+        if (antigravityPendingJobs.has(slip.id)) {
+          const pendingJob = antigravityPendingJobs.get(slip.id);
+          pendingJob.status = 'skipped_non_lottery';
+          if (typeof pendingJob.resolve === 'function') {
+            pendingJob.resolve({ skippedNonLottery: true, reason, status: 'skipped_non_lottery' });
+          }
+          antigravityPendingJobs.delete(slip.id);
+        }
+        appendAuditLog(
+          db,
+          'Antigravity AI Agent',
+          'กรองรูปที่ไม่ใช่โพยหวยออกอัตโนมัติ',
+          `ข้ามรูป "${slip.title}" ของ ${slip.customerName} เนื่องจากไม่ใช่โพยหวย (${reason})`
+        );
+        saveDb(db);
+        broadcastSseEvent('state_updated', {
+          source: 'non_lottery_skipped',
+          drawId: slip.drawId,
+          slipId: slip.id
+        });
+        return sendJson(res, 200, { ok: true, skippedNonLottery: true, reason });
+      }
+
       if (body.sheetDate) slip.sheetDate = body.sheetDate;
       if (body.sheetPage) slip.sheetPage = String(body.sheetPage);
       if (body.rotationDeg !== undefined) {
@@ -2384,6 +2463,14 @@ const server = http.createServer(async (req, res) => {
         completedSlip = await Promise.race([jobPromise, pollWaitPromise]);
         antigravityPendingJobs.delete(newSlip.id);
 
+        if (completedSlip && completedSlip.skippedNonLottery) {
+          return sendJson(res, 200, {
+            ok: false,
+            skippedNonLottery: true,
+            error: `ภาพนี้ไม่ใช่โพยหวย (${completedSlip.reason || 'รูปทั่วไป'}) — ระบบข้ามไม่นำเข้าคิวบิลครับ`
+          });
+        }
+
         if (completedSlip && completedSlip.status !== 'pending_antigravity') {
           return sendJson(res, 200, {
             ok: true,
@@ -2407,6 +2494,22 @@ const server = http.createServer(async (req, res) => {
             runnerLayout: db.runnerLayouts?.[customerName] || null
           });
           const latestDb = loadDb();
+          const nonLotFb = detectNonLotteryOcrResult(ocrResult);
+          if (nonLotFb.isNotLottery) {
+            latestDb.slips = (latestDb.slips || []).filter(s => s.id !== newSlip.id);
+            appendAuditLog(
+              latestDb,
+              getActorFromReq(req, body),
+              'กรองรูปที่ไม่ใช่โพยหวยออกอัตโนมัติ',
+              `ข้ามรูปของ "${customerName}" เนื่องจากไม่ใช่โพยหวย (${nonLotFb.reason})`
+            );
+            saveDb(latestDb);
+            return sendJson(res, 200, {
+              ok: false,
+              skippedNonLottery: true,
+              error: `ภาพนี้ไม่ใช่โพยหวย (${nonLotFb.reason}) — ระบบข้ามไม่นำเข้าคิวบิลครับ`
+            });
+          }
           const targetSlip = (latestDb.slips || []).find(s => s.id === newSlip.id);
           if (targetSlip) {
             const items = ocrResult.items || [];
@@ -2447,6 +2550,22 @@ const server = http.createServer(async (req, res) => {
         runnerLayout: db.runnerLayouts?.[customerName] || null,
         allowDemoFallback: !base64Image
       });
+
+      const nonLotDirect = detectNonLotteryOcrResult(ocrResult);
+      if (nonLotDirect.isNotLottery) {
+        appendAuditLog(
+          db,
+          getActorFromReq(req, body),
+          'กรองรูปที่ไม่ใช่โพยหวยออกอัตโนมัติ',
+          `ข้ามรูปของ "${customerName}" เนื่องจากไม่ใช่โพยหวย (${nonLotDirect.reason})`
+        );
+        saveDb(db);
+        return sendJson(res, 200, {
+          ok: false,
+          skippedNonLottery: true,
+          error: `ภาพนี้ไม่ใช่โพยหวย (${nonLotDirect.reason}) — ระบบข้ามไม่นำเข้าคิวบิลครับ`
+        });
+      }
 
       const items = ocrResult.items || [];
       const maxRowInSlip = items.reduce((m, i) => Math.max(m, Number(i.row) || 1), 1);
@@ -3038,23 +3157,26 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // API: Delete a Slip
+    // API: Delete / Cancel a Slip
     if (req.method === 'DELETE' && pathname.startsWith('/api/slips/')) {
-      if (!requireAdmin(req, res)) return;
       const slipId = decodeURIComponent(pathname.replace('/api/slips/', ''));
       const db = loadDb();
       const target = (db.slips || []).find(s => s.id === slipId);
       if (!target) {
         return sendJson(res, 404, { ok: false, error: 'ไม่พบบิลนี้ในระบบ' });
       }
+      // Deleting an already-approved slip stays admin-only; cancelling unapproved/junk slips works for any signed-in staff
+      if (target.humanApproved && !requireAdmin(req, res)) return;
+
       db.slips = db.slips.filter(s => s.id !== slipId);
       if (
         target.imageUrl &&
         target.imageUrl.startsWith('/uploads/') &&
         target.imageUrl !== '/uploads/slip-16-11-page1.jpg'
       ) {
-        const stillUsed = db.slips.some(s => s.imageUrl === target.imageUrl);
-        if (!stillUsed) {
+        const stillUsedInSlips = db.slips.some(s => s.imageUrl === target.imageUrl);
+        const stillUsedInChats = (db.lineChats || []).some(c => c.imageUrl === target.imageUrl);
+        if (!stillUsedInSlips && !stillUsedInChats) {
           const relImg = target.imageUrl.replace(/^\/+/, '');
           const resolvedImg = path.resolve(PUBLIC_DIR, relImg);
           if (resolvedImg.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolvedImg)) {
@@ -3067,10 +3189,15 @@ const server = http.createServer(async (req, res) => {
       appendAuditLog(
         db,
         getActorFromReq(req),
-        'ลบบิลโพย',
+        'ยกเลิก/ลบบิลโพย',
         `ลบบิลของ "${target.customerName}" (${target.title}) ยอด ${(target.totalMoney || 0).toLocaleString()} บาท`
       );
       saveDb(db);
+      broadcastSseEvent('state_updated', {
+        source: 'slip_deleted',
+        drawId: target.drawId || db.currentDrawId,
+        slipId: target.id
+      });
       return sendJson(res, 200, { ok: true });
     }
 
@@ -3433,76 +3560,90 @@ const server = http.createServer(async (req, res) => {
               }
 
               if (ocrResult && ocrResult.mode === 'live_gemini') {
-                const items = (ocrResult.items || []).map(it => ({
-                  ...it,
-                  ocrOriginalNumText: it.ocrOriginalNumText || it.numText || '',
-                  ocrOriginalAmtText: it.ocrOriginalAmtText || it.amtText || '',
-                  box2d: it.box2d || null
-                }));
-                const maxRowInSlip = items.reduce((m, i) => Math.max(m, Number(i.row) || 1), 1);
-                const maxColInSlip = items.reduce((m, i) => Math.max(m, Number(i.col) || 1), 1);
-                const totalMoney = items.reduce((s, i) => s + (i.rowTotalMoney || 0), 0);
-                const reviewCount = items.filter(i => i.needsReview).length;
-
-                const newSlip = {
-                  id: `SLIP-${Date.now().toString().slice(-6)}`,
-                  drawId: currentDraw.id,
-                  roundNumber: nextRound,
-                  title: `รอบที่ ${nextRound} — โพยรูป LINE`,
-                  sheetDate: ocrResult.sheetDate || '16/11',
-                  sheetPage: String(nextRound),
-                  customerName,
-                  customerLineId: userId,
-                  source: 'LINE รูปโพยกระดาษ',
-                  imageUrl,
-                  rotationDeg: Number(ocrResult.rotationNeededDeg) || 0,
-                  tableBox: ocrResult.tableBox || db.runnerLayouts?.[customerName]?.tableBox || null,
-                  tableQuad: ocrResult.tableQuad || db.runnerLayouts?.[customerName]?.tableQuad || null,
-                  tableMids: ocrResult.tableMids || db.runnerLayouts?.[customerName]?.tableMids || null,
-                  colSplits: ocrResult.colSplits || db.runnerLayouts?.[customerName]?.colSplits || null,
-                  columnSubtotals: normalizeColumnSubtotals(ocrResult.columnSubtotals),
-                  rowsPerCol: Number(ocrResult.rowsPerCol) || maxRowInSlip,
-                  isGrid4x30: maxColInSlip <= 4 && Math.max(maxRowInSlip, Number(ocrResult.rowsPerCol) || 0) >= 25,
-                  status: reviewCount > 0 ? 'needs_review' : 'ai_passed',
-                  humanApproved: false,
-                  approvedBy: null,
-                  approvedAt: null,
-                  modelUsed: ocrResult.modelUsed,
-                  ocrMode: ocrResult.mode,
-                  usage: ocrResult.usage,
-                  totalItems: items.filter(i => !i.isEmpty).length,
-                  totalMoney,
-                  reviewCount,
-                  createdAt: nowIso,
-                  items
-                };
-                db.slips.push(newSlip);
-                appendAuditLog(
-                  db,
-                  customerName,
-                  'รับโพยรูปจาก LINE',
-                  `รับโพยรูปของ "${customerName}" (รอบที่ ${nextRound}) จำนวน ${newSlip.totalItems} รายการ ยอด ${totalMoney.toLocaleString()} บาท`
-                );
-
-                const restrictedHits = [];
-                for (const it of items) {
-                  if (it.isEmpty || !it.baseNumber) continue;
-                  const rEval = evaluateNumberRestriction(it.baseNumber, nowIso, currentDraw.restrictedNumbers);
-                  if (rEval.isRestrictedNumber && !rEval.isBeforeCutoff) {
-                    restrictedHits.push(`${it.baseNumber} (${rEval.payoutPercentForThisSlip}%)`);
+                const nonLotWebhook = detectNonLotteryOcrResult(ocrResult);
+                if (nonLotWebhook.isNotLottery) {
+                  const lastChat = db.lineChats[db.lineChats.length - 1];
+                  if (lastChat && lastChat.imageUrl === imageUrl) {
+                    lastChat.text = `ส่งรูปภาพ (ไม่ใช่โพยหวย: ${nonLotWebhook.reason})`;
                   }
+                  appendAuditLog(
+                    db,
+                    customerName,
+                    'กรองรูปที่ไม่ใช่โพยหวยออกอัตโนมัติ',
+                    `ข้ามรูปจาก LINE ของ "${customerName}" เนื่องจากไม่ใช่โพยหวย (${nonLotWebhook.reason})`
+                  );
+                } else {
+                  const items = (ocrResult.items || []).map(it => ({
+                    ...it,
+                    ocrOriginalNumText: it.ocrOriginalNumText || it.numText || '',
+                    ocrOriginalAmtText: it.ocrOriginalAmtText || it.amtText || '',
+                    box2d: it.box2d || null
+                  }));
+                  const maxRowInSlip = items.reduce((m, i) => Math.max(m, Number(i.row) || 1), 1);
+                  const maxColInSlip = items.reduce((m, i) => Math.max(m, Number(i.col) || 1), 1);
+                  const totalMoney = items.reduce((s, i) => s + (i.rowTotalMoney || 0), 0);
+                  const reviewCount = items.filter(i => i.needsReview).length;
+
+                  const newSlip = {
+                    id: `SLIP-${Date.now().toString().slice(-6)}`,
+                    drawId: currentDraw.id,
+                    roundNumber: nextRound,
+                    title: `รอบที่ ${nextRound} — โพยรูป LINE`,
+                    sheetDate: ocrResult.sheetDate || '16/11',
+                    sheetPage: String(nextRound),
+                    customerName,
+                    customerLineId: userId,
+                    source: 'LINE รูปโพยกระดาษ',
+                    imageUrl,
+                    rotationDeg: Number(ocrResult.rotationNeededDeg) || 0,
+                    tableBox: ocrResult.tableBox || db.runnerLayouts?.[customerName]?.tableBox || null,
+                    tableQuad: ocrResult.tableQuad || db.runnerLayouts?.[customerName]?.tableQuad || null,
+                    tableMids: ocrResult.tableMids || db.runnerLayouts?.[customerName]?.tableMids || null,
+                    colSplits: ocrResult.colSplits || db.runnerLayouts?.[customerName]?.colSplits || null,
+                    columnSubtotals: normalizeColumnSubtotals(ocrResult.columnSubtotals),
+                    rowsPerCol: Number(ocrResult.rowsPerCol) || maxRowInSlip,
+                    isGrid4x30: maxColInSlip <= 4 && Math.max(maxRowInSlip, Number(ocrResult.rowsPerCol) || 0) >= 25,
+                    status: reviewCount > 0 ? 'needs_review' : 'ai_passed',
+                    humanApproved: false,
+                    approvedBy: null,
+                    approvedAt: null,
+                    modelUsed: ocrResult.modelUsed,
+                    ocrMode: ocrResult.mode,
+                    usage: ocrResult.usage,
+                    totalItems: items.filter(i => !i.isEmpty).length,
+                    totalMoney,
+                    reviewCount,
+                    createdAt: nowIso,
+                    items
+                  };
+                  db.slips.push(newSlip);
+                  appendAuditLog(
+                    db,
+                    customerName,
+                    'รับโพยรูปจาก LINE',
+                    `รับโพยรูปของ "${customerName}" (รอบที่ ${nextRound}) จำนวน ${newSlip.totalItems} รายการ ยอด ${totalMoney.toLocaleString()} บาท`
+                  );
+
+                  const restrictedHits = [];
+                  for (const it of items) {
+                    if (it.isEmpty || !it.baseNumber) continue;
+                    const rEval = evaluateNumberRestriction(it.baseNumber, nowIso, currentDraw.restrictedNumbers);
+                    if (rEval.isRestrictedNumber && !rEval.isBeforeCutoff) {
+                      restrictedHits.push(`${it.baseNumber} (${rEval.payoutPercentForThisSlip}%)`);
+                    }
+                  }
+                  const uniqueHits = Array.from(new Set(restrictedHits));
+                  const cumTotal = db.slips
+                    .filter(s => s.drawId === currentDraw.id && s.customerName === customerName)
+                    .reduce((sum, s) => sum + (s.totalMoney || 0), 0);
+                  replyText =
+                    `✅ รับโพย ${customerName} — รอบที่ ${nextRound} (${currentDraw.title})\n` +
+                    `📋 อ่านได้ทั้งหมด: ${newSlip.totalItems} รายการ | ยอดรอบนี้: ${totalMoney.toLocaleString()} บาท\n` +
+                    (uniqueHits.length > 0
+                      ? `🔒 เลขอั้นในรอบนี้: ${uniqueHits.join(', ')}\n`
+                      : `🟢 เรทจ่ายรอบนี้: จ่ายเต็ม 100% ทุกรายการ\n`) +
+                    `📊 ยอดสะสมรวม ${nextRound} รอบ = ${cumTotal.toLocaleString()} บาท`;
                 }
-                const uniqueHits = Array.from(new Set(restrictedHits));
-                const cumTotal = db.slips
-                  .filter(s => s.drawId === currentDraw.id && s.customerName === customerName)
-                  .reduce((sum, s) => sum + (s.totalMoney || 0), 0);
-                replyText =
-                  `✅ รับโพย ${customerName} — รอบที่ ${nextRound} (${currentDraw.title})\n` +
-                  `📋 อ่านได้ทั้งหมด: ${newSlip.totalItems} รายการ | ยอดรอบนี้: ${totalMoney.toLocaleString()} บาท\n` +
-                  (uniqueHits.length > 0
-                    ? `🔒 เลขอั้นในรอบนี้: ${uniqueHits.join(', ')}\n`
-                    : `🟢 เรทจ่ายรอบนี้: จ่ายเต็ม 100% ทุกรายการ\n`) +
-                  `📊 ยอดสะสมรวม ${nextRound} รอบ = ${cumTotal.toLocaleString()} บาท`;
               } else {
                 const pendingSlip = {
                   id: `SLIP-${Date.now().toString().slice(-6)}`,

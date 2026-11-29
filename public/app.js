@@ -4414,6 +4414,38 @@ async function unverifyCurrentSlip() {
   }
 }
 
+async function deleteCurrentSlip() {
+  const allInspectableSlips = [...(appState.slips || []), ...(appState.trainingSlips || [])];
+  const slip = allInspectableSlips.find(s => s.id === currentInspectedSlipId);
+  if (!slip) return;
+
+  const amtText = `${(slip.totalMoney || 0).toLocaleString()} บาท`;
+  const confirmed = confirm(
+    `ต้องการยกเลิกและลบบิล "${slip.customerName || '-'}" (${slip.title || slip.id} • ยอด ${amtText}) ออกจากคิวใช่ไหมครับ?`
+  );
+  if (!confirmed) return;
+
+  const btn = document.getElementById('btnDeleteSlip');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch(`/api/slips/${encodeURIComponent(slip.id)}`, {
+      method: 'DELETE'
+    });
+    if (!res.ok) {
+      showToast(`❌ ${await readApiError(res, 'ไม่สามารถลบบิลนี้ได้')}`);
+      return;
+    }
+    currentInspectedSlipId = null;
+    await fetchAppState();
+    renderInspectorSelector();
+    showToast('🗑️ ยกเลิกและลบบิลออกจากคิวเรียบร้อยแล้ว');
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาดในการลบบิล: ${err?.message || err}`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 function toggleLearnedMemoryPanel() {
   const panel = document.getElementById('learnedMemoryPanel');
   if (panel) panel.classList.toggle('hidden');
@@ -5898,6 +5930,12 @@ async function runDirectOcrUpload() {
     });
     const data = await res.json();
     await fetchAppState();
+
+    if (data.skippedNonLottery || !data.slip) {
+      if (data.skippedNonLottery) clearUploadPreviewImage(true);
+      showToast(`🚫 ${data.error || 'ภาพนี้ไม่ใช่โพยหวย — ระบบข้ามไม่นำเข้าคิวบิลครับ'}`);
+      return;
+    }
 
     if (data.slip) {
       clearUploadPreviewImage(true);
