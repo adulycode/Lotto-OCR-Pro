@@ -410,7 +410,43 @@ function toggleSidebarCollapse() {
   shell.classList.toggle('sidebar-collapsed');
 }
 
+let activeTabId = 'tab-dashboard';
+const dirtyTabs = new Set();
+
+function renderActiveTabOnly(tabId) {
+  switch (tabId) {
+    case 'tab-dashboard':
+      renderCustomersInDraw();
+      renderAggregatedTable();
+      break;
+    case 'tab-inspector':
+      renderInspectorSelector();
+      break;
+    case 'tab-restricted':
+      renderRestrictedNumbersTab();
+      break;
+    case 'tab-layoff':
+      renderLayoffBuilder();
+      break;
+    case 'tab-line':
+      renderLineSimulator();
+      break;
+    case 'tab-winners':
+      renderWinnersTab();
+      break;
+    case 'tab-template':
+      renderLearnedRules();
+      populateSettingsForm();
+      renderUsersAndAuditLogs();
+      break;
+    default:
+      renderCustomersInDraw();
+      renderAggregatedTable();
+  }
+}
+
 function switchTab(tabId) {
+  activeTabId = tabId;
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-tab').forEach(b => b.classList.remove('active'));
 
@@ -428,6 +464,11 @@ function switchTab(tabId) {
       fsBtn.classList.remove('btn-primary');
       fsBtn.classList.add('btn-outline');
     }
+  }
+
+  if (dirtyTabs.has(tabId)) {
+    renderActiveTabOnly(tabId);
+    dirtyTabs.delete(tabId);
   }
 }
 
@@ -557,16 +598,12 @@ async function fetchAppState(drawIdParam = '') {
   }
 
   renderHeaderAndKpis();
-  renderCustomersInDraw();
-  renderAggregatedTable();
-  renderRestrictedNumbersTab();
-  renderLayoffBuilder();
-  renderInspectorSelector();
-  renderLearnedRules();
-  renderLineSimulator();
-  renderWinnersTab();
-  populateSettingsForm();
-  renderUsersAndAuditLogs();
+  updateLineUnreadSidebarBadge();
+  for (const tid of ['tab-dashboard', 'tab-inspector', 'tab-restricted', 'tab-layoff', 'tab-line', 'tab-winners', 'tab-template']) {
+    dirtyTabs.add(tid);
+  }
+  renderActiveTabOnly(activeTabId);
+  dirtyTabs.delete(activeTabId);
 
   // If any slip is waiting in queue for Antigravity Agent OCR, poll every 4 seconds automatically
   const hasPendingAg = [...(appState.slips || []), ...(appState.trainingSlips || [])].some(
@@ -956,8 +993,14 @@ function initAiRobotPixelWidget() {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   aiRobotRafStarted = true;
+  let lastDrawMs = 0;
   const tick = t => {
-    drawAiRobot32(ctx, t);
+    if (!document.hidden && !document.getElementById('appShell')?.classList.contains('sidebar-collapsed')) {
+      if (t - lastDrawMs >= 80) {
+        lastDrawMs = t;
+        drawAiRobot32(ctx, t);
+      }
+    }
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -6463,12 +6506,12 @@ function renderWinnersTab() {
                 <div class="text-muted" style="font-size:11.5px;">📌 รอบที่ ${t.roundNumber} (${formatThaiDateTime(t.createdAt)})</div>
               </td>
               <td>
-                <code style="color:var(--primary);font-weight:700;">${t.originalWrite}</code>
+                <code style="color:var(--primary);font-weight:700;">${escapeHtml(t.originalWrite)}</code>
                 <div class="text-muted" style="font-size:11px;">คอลัมน์ ${t.col} • แถวที่ ${t.row}</div>
               </td>
               <td>
-                <span class="number-pill" style="min-width:42px;font-size:13.5px;">${t.winNumber}</span>
-                <span style="margin-left:6px;font-weight:600;">${t.winType}</span>
+                <span class="number-pill" style="min-width:42px;font-size:13.5px;">${escapeHtml(t.winNumber)}</span>
+                <span style="margin-left:6px;font-weight:600;">${escapeHtml(t.winType)}</span>
               </td>
               <td class="num-col" style="font-weight:700;">${t.betAmount.toLocaleString()} ฿</td>
               <td>
@@ -6509,7 +6552,7 @@ function renderWinnersTab() {
               rw => `
           <div class="contributor-item" style="margin-bottom:8px;">
             <div>
-              <strong style="color:var(--text-main);font-size:14.5px;">👤 ${rw.customerName}</strong>
+              <strong style="color:var(--text-main);font-size:14.5px;">👤 ${escapeHtml(rw.customerName)}</strong>
               <div class="text-muted">ถูกรางวัลรวม ${rw.winCount} รายการ</div>
             </div>
             <div style="text-align:right;">
@@ -6533,8 +6576,8 @@ function renderWinnersTab() {
           <div class="contributor-item" style="margin-bottom:8px;">
             <div>
               <span class="badge-100">ใบส่งเจ้ามือ รอบที่ ${c.roundNumber}</span>
-              <strong style="margin-left:6px;">เลข ${c.number} (${c.matchType})</strong>
-              <div class="text-muted" style="margin-top:2px;">ส่งออกให้ ${c.dealerName}: ${c.sentAmount.toLocaleString()} ฿</div>
+              <strong style="margin-left:6px;">เลข ${escapeHtml(c.number)} (${escapeHtml(c.matchType)})</strong>
+              <div class="text-muted" style="margin-top:2px;">ส่งออกให้ ${escapeHtml(c.dealerName)}: ${c.sentAmount.toLocaleString()} ฿</div>
             </div>
             <div style="text-align:right;">
               <div style="font-size:11px;color:var(--text-muted);">เคลมเงินคืนจากเจ้ามือ</div>
@@ -7223,6 +7266,8 @@ function escapeJsArg(str) {
   return String(str ?? '')
     .replace(/\\/g, '\\\\')
     .replace(/'/g, "\\'")
+    .replace(/"/g, '\\u0022')
+    .replace(/&/g, '\\u0026')
     .replace(/\r/g, '\\r')
     .replace(/\n/g, '\\n')
     .replace(/</g, '\\u003c')

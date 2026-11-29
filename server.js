@@ -60,30 +60,55 @@ const PORT = process.env.PORT || 3088;
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const SESSION_SECRET_FILE = path.join(DATA_DIR, '.session_secret');
+const ANTIGRAVITY_KEY_FILE = path.join(DATA_DIR, '.antigravity_key');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const UPLOADS_DIR = path.join(PUBLIC_DIR, 'uploads');
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
-function getSessionSecret() {
-  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) {
-    return process.env.SESSION_SECRET;
+function safeEqualStr(a, b) {
+  const sa = String(a || '');
+  const sb = String(b || '');
+  if (!sa || !sb) return false;
+  const ha = crypto.createHash('sha256').update(sa, 'utf8').digest();
+  const hb = crypto.createHash('sha256').update(sb, 'utf8').digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
+function readOrCreateSecretFile(filePath, envVarName) {
+  if (process.env[envVarName] && process.env[envVarName].length >= 16) {
+    return process.env[envVarName];
   }
   try {
-    if (fs.existsSync(SESSION_SECRET_FILE)) {
-      const existing = fs.readFileSync(SESSION_SECRET_FILE, 'utf8').trim();
+    if (fs.existsSync(filePath)) {
+      const existing = fs.readFileSync(filePath, 'utf8').trim();
       if (existing.length >= 32) return existing;
     }
     const generated = crypto.randomBytes(32).toString('hex');
-    fs.writeFileSync(SESSION_SECRET_FILE, generated, { mode: 0o600 });
+    fs.writeFileSync(filePath, generated, { mode: 0o600 });
     return generated;
   } catch {
-    return crypto.createHash('sha256').update(__dirname + '-lotto-ocr').digest('hex');
+    return crypto.randomBytes(32).toString('hex');
   }
 }
 
-const SESSION_SECRET = getSessionSecret();
+const SESSION_SECRET = readOrCreateSecretFile(SESSION_SECRET_FILE, 'SESSION_SECRET');
+const ANTIGRAVITY_KEY = readOrCreateSecretFile(ANTIGRAVITY_KEY_FILE, 'ANTIGRAVITY_KEY');
+
+function validateImageMagicBytes(buf, declaredMime = '') {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  const isJpeg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a;
+  const isGif = buf.slice(0, 6).toString('ascii') === 'GIF87a' || buf.slice(0, 6).toString('ascii') === 'GIF89a';
+  const isWebp = buf.slice(0, 4).toString('ascii') === 'RIFF' && buf.slice(8, 12).toString('ascii') === 'WEBP';
+  if (isJpeg) return 'jpg';
+  if (isPng) return 'png';
+  if (isWebp) return 'webp';
+  if (isGif) return 'gif';
+  void declaredMime;
+  return null;
+}
 
 function hashPassword(plain) {
   const pw = String(plain || '');
@@ -135,9 +160,12 @@ function saveAvatarDataUrl(userId, dataUrl) {
   if (!buf.length || buf.length > 2 * 1024 * 1024) {
     throw new Error('รูปโปรไฟล์ต้องมีขนาดไม่เกิน 2 MB');
   }
-  const ext = m[1].toLowerCase() === 'jpeg' ? 'jpg' : m[1].toLowerCase();
+  const verifiedExt = validateImageMagicBytes(buf, m[1]);
+  if (!verifiedExt) {
+    throw new Error('เนื้อหาไฟล์รูปโปรไฟล์ไม่ถูกต้อง (ไม่ใช่ไฟล์รูปภาพจริง)');
+  }
   const safeId = String(userId || 'usr').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24) || 'usr';
-  const fileName = `avatar-${safeId}-${Date.now()}.${ext}`;
+  const fileName = `avatar-${safeId}-${Date.now()}.${verifiedExt}`;
   fs.writeFileSync(path.join(UPLOADS_DIR, fileName), buf);
   return `/uploads/${fileName}`;
 }
@@ -160,11 +188,15 @@ function getFreshSessionUser(req, db = null) {
     const found = (data.users || []).find(
       u => u.id === parsed.id || u.username.toLowerCase() === String(parsed.username || '').toLowerCase()
     );
-    if (found) {
-      return { ...resolvePublicUser(found), exp: parsed.exp };
+    if (!found) return null;
+    const curTv = Number(found.tokenVersion) || 1;
+    if ((parsed.tv !== undefined && Number(parsed.tv) !== curTv) || (parsed.tv === undefined && curTv > 1)) {
+      return null;
     }
-  } catch {}
-  return parsed;
+    return { ...resolvePublicUser(found), tv: curTv, exp: parsed.exp };
+  } catch {
+    return null;
+  }
 }
 
 function sanitizeSettings(s = {}) {
@@ -213,6 +245,7 @@ function createSessionToken(user) {
     username: user.username,
     displayName: user.displayName,
     role: user.role === 'admin' ? 'admin' : 'staff',
+    tv: Number(user.tokenVersion) || 1,
     exp: Date.now() + 7 * 24 * 60 * 60 * 1000
   };
   const payloadB64 = Buffer.from(JSON.stringify(payloadObj)).toString('base64url');
@@ -239,43 +272,59 @@ function getSessionUser(req) {
 }
 
 const MAX_LOGIN_ATTEMPTS = 5;
+const MAX_ACCOUNT_LOGIN_ATTEMPTS = 8;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const loginAttempts = new Map();
+const accountLoginAttempts = new Map();
 
 function getClientIp(req) {
-  const cfIp = req.headers['cf-connecting-ip'];
-  if (typeof cfIp === 'string' && cfIp.trim()) {
-    return cfIp.trim();
-  }
   const realIp = req.headers['x-real-ip'];
   if (typeof realIp === 'string' && realIp.trim()) {
     return realIp.trim();
   }
+  const cfIp = req.headers['cf-connecting-ip'];
+  if (typeof cfIp === 'string' && cfIp.trim()) {
+    return cfIp.trim();
+  }
   return req.socket?.remoteAddress || 'unknown';
 }
 
-function isLoginRateLimited(ip) {
+function isMapRateLimited(map, key, maxAttempts) {
+  if (!key) return false;
   const now = Date.now();
-  const entry = loginAttempts.get(ip);
+  const entry = map.get(key);
   if (!entry) return false;
   if (now >= entry.resetAt) {
-    loginAttempts.delete(ip);
+    map.delete(key);
     return false;
   }
-  return entry.count >= MAX_LOGIN_ATTEMPTS;
+  return entry.count >= maxAttempts;
 }
 
-function recordFailedLogin(ip) {
+function recordMapAttempt(map, key) {
+  if (!key) return;
   const now = Date.now();
-  for (const [k, v] of loginAttempts.entries()) {
-    if (now >= v.resetAt) loginAttempts.delete(k);
+  for (const [k, v] of map.entries()) {
+    if (now >= v.resetAt) map.delete(k);
   }
-  const existing = loginAttempts.get(ip);
+  const existing = map.get(key);
   if (!existing || now >= existing.resetAt) {
-    loginAttempts.set(ip, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
+    map.set(key, { count: 1, resetAt: now + LOGIN_WINDOW_MS });
   } else {
     existing.count += 1;
   }
+}
+
+function isLoginRateLimited(ip, username = '') {
+  if (isMapRateLimited(loginAttempts, ip, MAX_LOGIN_ATTEMPTS)) return true;
+  const uname = String(username || '').trim().toLowerCase();
+  return isMapRateLimited(accountLoginAttempts, uname, MAX_ACCOUNT_LOGIN_ATTEMPTS);
+}
+
+function recordFailedLogin(ip, username = '') {
+  recordMapAttempt(loginAttempts, ip);
+  const uname = String(username || '').trim().toLowerCase();
+  if (uname) recordMapAttempt(accountLoginAttempts, uname);
 }
 
 function isDirectLoopback(req) {
@@ -285,9 +334,8 @@ function isDirectLoopback(req) {
 }
 
 function isAuthorizedAntigravityReq(req) {
-  if (getSessionUser(req)) return true;
-  const agKey = process.env.ANTIGRAVITY_KEY || SESSION_SECRET;
-  if (req.headers['x-antigravity-key'] && req.headers['x-antigravity-key'] === agKey) return true;
+  if (getFreshSessionUser(req)) return true;
+  if (req.headers['x-antigravity-key'] && safeEqualStr(req.headers['x-antigravity-key'], ANTIGRAVITY_KEY)) return true;
   if (isDirectLoopback(req)) return true;
   return false;
 }
@@ -324,6 +372,62 @@ function resolveLineTargetIdForCustomer(db, customerName) {
 
 const LINE_QUOTA_CACHE_TTL_MS = 60 * 1000;
 let lineQuotaCache = { tokenPrefix: '', fetchedAt: 0, data: null };
+let lineQuotaInFlight = null;
+
+async function refreshLineQuotaInBackground(token, tokenPrefix) {
+  if (lineQuotaInFlight) return lineQuotaInFlight;
+  lineQuotaInFlight = (async () => {
+    try {
+      const headers = { Authorization: `Bearer ${token}` };
+      const [quotaRes, consumptionRes] = await Promise.all([
+        fetch('https://api.line.me/v2/bot/message/quota', {
+          headers,
+          signal: AbortSignal.timeout(4500)
+        }),
+        fetch('https://api.line.me/v2/bot/message/quota/consumption', {
+          headers,
+          signal: AbortSignal.timeout(4500)
+        })
+      ]);
+      if (!quotaRes.ok || !consumptionRes.ok) {
+        return lineQuotaCache.tokenPrefix === tokenPrefix && lineQuotaCache.data
+          ? lineQuotaCache.data
+          : { available: false, reason: 'fetch_error' };
+      }
+      const quotaJson = await quotaRes.json().catch(() => ({}));
+      const consumptionJson = await consumptionRes.json().catch(() => ({}));
+      const type = String(quotaJson?.type || 'limited');
+      const limit = type === 'limited' ? Number(quotaJson?.value || 0) : null;
+      const used = Number(consumptionJson?.totalUsage || 0);
+      const remaining = limit !== null ? Math.max(0, limit - used) : null;
+      const remainingRatio =
+        limit !== null && limit > 0
+          ? Math.max(0, Math.min(1, remaining / limit))
+          : type === 'none'
+            ? 1
+            : 0;
+      const now = Date.now();
+      const result = {
+        available: true,
+        type,
+        limit,
+        used,
+        remaining,
+        remainingRatio,
+        fetchedAt: now
+      };
+      lineQuotaCache = { tokenPrefix, fetchedAt: now, data: result };
+      return result;
+    } catch {
+      return lineQuotaCache.tokenPrefix === tokenPrefix && lineQuotaCache.data
+        ? lineQuotaCache.data
+        : { available: false, reason: 'fetch_error' };
+    } finally {
+      lineQuotaInFlight = null;
+    }
+  })();
+  return lineQuotaInFlight;
+}
 
 async function getLineQuotaStatus(accessToken) {
   const token = String(accessToken || '').trim();
@@ -332,64 +436,23 @@ async function getLineQuotaStatus(accessToken) {
   }
   const tokenPrefix = token.slice(0, 16);
   const now = Date.now();
-  if (
-    lineQuotaCache.tokenPrefix === tokenPrefix &&
-    lineQuotaCache.data &&
-    now - lineQuotaCache.fetchedAt < LINE_QUOTA_CACHE_TTL_MS
-  ) {
+  const hasCached = lineQuotaCache.tokenPrefix === tokenPrefix && Boolean(lineQuotaCache.data);
+  const isFresh = hasCached && now - lineQuotaCache.fetchedAt < LINE_QUOTA_CACHE_TTL_MS;
+
+  if (isFresh) {
     return lineQuotaCache.data;
   }
-
-  try {
-    const headers = { Authorization: `Bearer ${token}` };
-    const [quotaRes, consumptionRes] = await Promise.all([
-      fetch('https://api.line.me/v2/bot/message/quota', {
-        headers,
-        signal: AbortSignal.timeout(4500)
-      }),
-      fetch('https://api.line.me/v2/bot/message/quota/consumption', {
-        headers,
-        signal: AbortSignal.timeout(4500)
-      })
-    ]);
-
-    if (!quotaRes.ok || !consumptionRes.ok) {
-      if (lineQuotaCache.tokenPrefix === tokenPrefix && lineQuotaCache.data) {
-        return lineQuotaCache.data;
-      }
-      return { available: false, reason: 'fetch_error' };
-    }
-
-    const quotaJson = await quotaRes.json().catch(() => ({}));
-    const consumptionJson = await consumptionRes.json().catch(() => ({}));
-    const type = String(quotaJson?.type || 'limited');
-    const limit = type === 'limited' ? Number(quotaJson?.value || 0) : null;
-    const used = Number(consumptionJson?.totalUsage || 0);
-    const remaining = limit !== null ? Math.max(0, limit - used) : null;
-    const remainingRatio =
-      limit !== null && limit > 0
-        ? Math.max(0, Math.min(1, remaining / limit))
-        : type === 'none'
-          ? 1
-          : 0;
-
-    const result = {
-      available: true,
-      type,
-      limit,
-      used,
-      remaining,
-      remainingRatio,
-      fetchedAt: now
-    };
-    lineQuotaCache = { tokenPrefix, fetchedAt: now, data: result };
-    return result;
-  } catch {
-    if (lineQuotaCache.tokenPrefix === tokenPrefix && lineQuotaCache.data) {
-      return lineQuotaCache.data;
-    }
-    return { available: false, reason: 'fetch_error' };
+  if (hasCached) {
+    refreshLineQuotaInBackground(token, tokenPrefix);
+    return lineQuotaCache.data;
   }
+  // Cold cache: wait up to 1.2s on very first fetch so /api/state stays fast
+  const p = refreshLineQuotaInBackground(token, tokenPrefix);
+  const race = await Promise.race([
+    p,
+    new Promise(resolve => setTimeout(() => resolve({ available: false, reason: 'pending' }), 1200))
+  ]);
+  return race;
 }
 
 function detectNonLotteryOcrResult({
@@ -431,7 +494,7 @@ function detectNonLotteryOcrResult({
 }
 
 function requireAdmin(req, res) {
-  const u = getSessionUser(req);
+  const u = getFreshSessionUser(req);
   if (!u || u.role !== 'admin') {
     sendJson(res, 403, {
       ok: false,
@@ -609,6 +672,109 @@ function resolveTargetDrawForSubmission(db, submittedAtIso, explicitDrawId = '',
   return { draw: targetDraw, rolledOver: false, rejectedClosed: false };
 }
 
+const DEFAULT_LEARNED_RULES = [
+  {
+    id: 'LEARN-1',
+    customerName: 'เจ๊หมวย (สาย A)',
+    roundNumber: 1,
+    field: 'amtText',
+    wrongText: 'n×n',
+    correctText: '11×11',
+    reason: 'เขียนเลข 1 สองตัวติดกันเร็วๆ จนเส้นเชื่อมคล้ายตัว n (คอลัมน์ 2 แถว 25-30)',
+    learnedAt: '2026-11-14T10:15:00.000Z'
+  },
+  {
+    id: 'LEARN-2',
+    customerName: 'เจ๊หมวย (สาย A)',
+    roundNumber: 1,
+    field: 'amtText',
+    wrongText: 'no×no',
+    correctText: '110×110',
+    reason: 'เขียนเลข 110 เร็วๆ จนดูคล้ายคำว่า no (คอลัมน์ 4 แถว 19-26)',
+    learnedAt: '2026-11-14T10:15:00.000Z'
+  },
+  {
+    id: 'LEARN-3',
+    customerName: 'เจ๊หมวย (สาย A)',
+    roundNumber: 1,
+    field: 'amtText',
+    wrongText: '22×n',
+    correctText: '22×11',
+    reason: 'โต๊ด 11 บาทเขียนเหมือนตัว n (คอลัมน์ 3 แถว 23-25)',
+    learnedAt: '2026-11-14T10:15:00.000Z'
+  },
+  {
+    id: 'LEARN-4',
+    customerName: 'เจ๊หมวย (สาย A)',
+    roundNumber: 1,
+    field: 'amtText',
+    wrongText: '55×no',
+    correctText: '55×110',
+    reason: 'ตรง 55 โต๊ด 110 เขียนตัวหลังคล้าย no (คอลัมน์ 3 แถว 28-30)',
+    learnedAt: '2026-11-14T10:15:00.000Z'
+  },
+  {
+    id: 'LEARN-5',
+    customerName: 'เจ๊หมวย (สาย A)',
+    roundNumber: 1,
+    field: 'numText',
+    wrongText: 'n3×3',
+    correctText: '113×3',
+    reason: 'เลขเบิ้ล 113 เขียน 11 ติดกันคล้าย n3 (คอลัมน์ 4 แถว 14)',
+    learnedAt: '2026-11-14T10:15:00.000Z'
+  },
+  {
+    id: 'LEARN-GLOBAL-1',
+    customerName: 'ทุกสาย (Global)',
+    roundNumber: 1,
+    field: 'numText',
+    wrongText: 'A9 / 9A / 2A×2A / A8×2A',
+    correctText: '49 / 94 / 24×24 / 48×24',
+    reason: 'เลข 4 เขียนหัวแหลมปิดคล้ายตัว A หรือสามเหลี่ยม Δ เช่น 2A=24, A8=48, 2AA×3=244×3',
+    learnedAt: '2026-11-14T10:15:00.000Z'
+  },
+  {
+    id: 'LEARN-GLOBAL-2',
+    customerName: 'ทุกสาย (Global)',
+    roundNumber: 1,
+    field: 'amtText',
+    wrongText: '33+30 / 55+50 / 22+20',
+    correctText: '33×30 / 55×50 / 22×20',
+    reason: 'เครื่องหมาย × เขียนลากเร็วคล้ายเครื่องหมาย + ในโพยสมุดเส้น เช่น 33×30, 55×50',
+    learnedAt: '2026-11-14T10:15:00.000Z'
+  },
+  {
+    id: 'LEARN-GLOBAL-3',
+    customerName: 'ทุกสาย (Global)',
+    roundNumber: 1,
+    field: 'amtText',
+    wrongText: '×3=264 / ×3=99 / ×6=132',
+    correctText: 'ชุดกลับ ×3 หรือ ×6 พร้อมยอดรวมหลังเครื่องหมาย =',
+    reason: 'เขียน ×3=ยอดรวม หรือ ×6=ยอดรวม คั่นกลางเส้นแบ่งช่อง เช่น 144×3 = 264',
+    learnedAt: '2026-11-14T10:15:00.000Z'
+  },
+  {
+    id: 'LEARN-GLOBAL-4',
+    customerName: 'ทุกสาย (Global)',
+    roundNumber: 1,
+    field: 'amtText',
+    wrongText: 'ปีกกา } หรือเส้นลากยาว |',
+    correctText: 'คัดลอกยอดเงินให้ทุกแถวในปีกกา',
+    reason: 'ลากเส้นแนวตั้ง | หรือวงเล็บปีกกา } คลุมหลายเลขเพื่อใช้ยอดเงินเดียวกัน',
+    learnedAt: '2026-11-14T10:15:00.000Z'
+  },
+  {
+    id: 'LEARN-GLOBAL-5',
+    customerName: 'ทุกสาย (Global)',
+    roundNumber: 1,
+    field: 'numText',
+    wrongText: 'คอลัมน์ "โต๊ด ห.ท.1" / "ล.บ" / "2 ล่าง"',
+    correctText: 'แยกประเภทตามหัวตารางอัตโนมัติ',
+    reason: 'รองรับกระดาษโพย 2, 4, 5 และ 8 คอลัมน์ พร้อมจำแนกหัวตาราง ห.ท., โต๊ด, ล.บ, 2 ล่าง',
+    learnedAt: '2026-11-14T10:15:00.000Z'
+  }
+];
+
 function buildInitialDb() {
   const defaultSettings = {
     ocrPriorityMode: 'auto_hybrid', // 'auto_hybrid' | 'antigravity_only' | 'api_only'
@@ -720,6 +886,12 @@ function buildInitialDb() {
     parseAndValidateRow({ col: 1, row: 3, numText: '289', amtText: '22×11', confidence: 0.99 }, defaultSettings)
   ];
   const nidR1Total = nidR1Items.reduce((sum, i) => sum + (i.rowTotalMoney || 0), 0);
+  const initialAdminPw =
+    (process.env.ADMIN_INITIAL_PASSWORD && process.env.ADMIN_INITIAL_PASSWORD.trim()) ||
+    crypto.randomBytes(9).toString('base64url');
+  if (!process.env.ADMIN_INITIAL_PASSWORD) {
+    console.warn(`[bootstrap] Initialized fresh admin credentials (@admin password: ${initialAdminPw})`);
+  }
 
   return {
     currentDrawId: 'DRAW-2026-11-16',
@@ -729,23 +901,26 @@ function buildInitialDb() {
       {
         id: 'USR-1',
         username: 'admin',
-        password: hashPassword('1234'),
+        password: hashPassword(initialAdminPw),
         displayName: 'เฮียเจ้าของระบบ (Admin)',
-        role: 'admin'
+        role: 'admin',
+        tokenVersion: 1
       },
       {
         id: 'USR-2',
         username: 'staff1',
-        password: hashPassword('1234'),
+        password: hashPassword(initialAdminPw),
         displayName: 'แอดมินเมย์ (ฝ่ายตรวจโพย)',
-        role: 'staff'
+        role: 'staff',
+        tokenVersion: 1
       },
       {
         id: 'USR-3',
         username: 'staff2',
-        password: hashPassword('1234'),
+        password: hashPassword(initialAdminPw),
         displayName: 'แอดมินบอย (ฝ่ายตัดยอด)',
-        role: 'staff'
+        role: 'staff',
+        tokenVersion: 1
       }
     ],
     auditLogs: [
@@ -778,108 +953,7 @@ function buildInitialDb() {
         timestamp: '2026-11-14T16:00:00.000Z'
       }
     ],
-    learnedRules: [
-      {
-        id: 'LEARN-1',
-        customerName: 'เจ๊หมวย (สาย A)',
-        roundNumber: 1,
-        field: 'amtText',
-        wrongText: 'n×n',
-        correctText: '11×11',
-        reason: 'เขียนเลข 1 สองตัวติดกันเร็วๆ จนเส้นเชื่อมคล้ายตัว n (คอลัมน์ 2 แถว 25-30)',
-        learnedAt: tMuayRound1
-      },
-      {
-        id: 'LEARN-2',
-        customerName: 'เจ๊หมวย (สาย A)',
-        roundNumber: 1,
-        field: 'amtText',
-        wrongText: 'no×no',
-        correctText: '110×110',
-        reason: 'เขียนเลข 110 เร็วๆ จนดูคล้ายคำว่า no (คอลัมน์ 4 แถว 19-26)',
-        learnedAt: tMuayRound1
-      },
-      {
-        id: 'LEARN-3',
-        customerName: 'เจ๊หมวย (สาย A)',
-        roundNumber: 1,
-        field: 'amtText',
-        wrongText: '22×n',
-        correctText: '22×11',
-        reason: 'โต๊ด 11 บาทเขียนเหมือนตัว n (คอลัมน์ 3 แถว 23-25)',
-        learnedAt: tMuayRound1
-      },
-      {
-        id: 'LEARN-4',
-        customerName: 'เจ๊หมวย (สาย A)',
-        roundNumber: 1,
-        field: 'amtText',
-        wrongText: '55×no',
-        correctText: '55×110',
-        reason: 'ตรง 55 โต๊ด 110 เขียนตัวหลังคล้าย no (คอลัมน์ 3 แถว 28-30)',
-        learnedAt: tMuayRound1
-      },
-      {
-        id: 'LEARN-5',
-        customerName: 'เจ๊หมวย (สาย A)',
-        roundNumber: 1,
-        field: 'numText',
-        wrongText: 'n3×3',
-        correctText: '113×3',
-        reason: 'เลขเบิ้ล 113 เขียน 11 ติดกันคล้าย n3 (คอลัมน์ 4 แถว 14)',
-        learnedAt: tMuayRound1
-      },
-      {
-        id: 'LEARN-GLOBAL-1',
-        customerName: 'ทุกสาย (Global)',
-        roundNumber: 1,
-        field: 'numText',
-        wrongText: 'A9 / 9A / 2A×2A / A8×2A',
-        correctText: '49 / 94 / 24×24 / 48×24',
-        reason: 'เลข 4 เขียนหัวแหลมปิดคล้ายตัว A หรือสามเหลี่ยม Δ เช่น 2A=24, A8=48, 2AA×3=244×3',
-        learnedAt: tMuayRound1
-      },
-      {
-        id: 'LEARN-GLOBAL-2',
-        customerName: 'ทุกสาย (Global)',
-        roundNumber: 1,
-        field: 'amtText',
-        wrongText: '33+30 / 55+50 / 22+20',
-        correctText: '33×30 / 55×50 / 22×20',
-        reason: 'เครื่องหมาย × เขียนลากเร็วคล้ายเครื่องหมาย + ในโพยสมุดเส้น เช่น 33×30, 55×50',
-        learnedAt: tMuayRound1
-      },
-      {
-        id: 'LEARN-GLOBAL-3',
-        customerName: 'ทุกสาย (Global)',
-        roundNumber: 1,
-        field: 'amtText',
-        wrongText: '×3=264 / ×3=99 / ×6=132',
-        correctText: 'ชุดกลับ ×3 หรือ ×6 พร้อมยอดรวมหลังเครื่องหมาย =',
-        reason: 'เขียน ×3=ยอดรวม หรือ ×6=ยอดรวม คั่นกลางเส้นแบ่งช่อง เช่น 144×3 = 264',
-        learnedAt: tMuayRound1
-      },
-      {
-        id: 'LEARN-GLOBAL-4',
-        customerName: 'ทุกสาย (Global)',
-        roundNumber: 1,
-        field: 'amtText',
-        wrongText: 'ปีกกา } หรือเส้นลากยาว |',
-        correctText: 'คัดลอกยอดเงินให้ทุกแถวในปีกกา',
-        reason: 'ลากเส้นแนวตั้ง | หรือวงเล็บปีกกา } คลุมหลายเลขเพื่อใช้ยอดเงินเดียวกัน',
-        learnedAt: tMuayRound1
-      },
-      {
-        id: 'LEARN-GLOBAL-5',
-        customerName: 'ทุกสาย (Global)',
-        roundNumber: 1,
-        field: 'numText',
-        wrongText: 'คอลัมน์ "โต๊ด ห.ท.1" / "ล.บ" / "2 ล่าง"',
-        correctText: 'แยกประเภทตามหัวตารางอัตโนมัติ',
-        reason: 'รองรับกระดาษโพย 2, 4, 5 และ 8 คอลัมน์ พร้อมจำแนกหัวตาราง ห.ท., โต๊ด, ล.บ, 2 ล่าง',
-        learnedAt: tMuayRound1
-      }
-    ],
+    learnedRules: DEFAULT_LEARNED_RULES.map(r => ({ ...r })),
     slips: [
       {
         id: 'SLIP-1611-001',
@@ -1131,70 +1205,91 @@ function normalizeSlipVerificationStatus(slip) {
   return slip;
 }
 
+let dbCache = null;
+let lastHeartbeatPersistAt = 0;
+
 function loadDb() {
+  if (dbCache) {
+    return dbCache;
+  }
   if (!fs.existsSync(DB_FILE)) {
     const initial = buildInitialDb();
-    fs.writeFileSync(DB_FILE, JSON.stringify(initial, null, 2), 'utf8');
-    return initial;
+    saveDb(initial);
+    return dbCache;
   }
+
+  let db;
   try {
-    const db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-    if (!Array.isArray(db.draws) || db.draws.length === 0) {
-      const initial = buildInitialDb();
-      fs.writeFileSync(DB_FILE, JSON.stringify(initial, null, 2), 'utf8');
-      return initial;
-    }
-    db.settings = db.settings || {};
-    if (!db.settings.ocrPriorityMode) {
-      db.settings.ocrPriorityMode = 'auto_hybrid';
-    }
-    if (!antigravityLastSeenAt && db.antigravityLastSeenAt) {
-      antigravityLastSeenAt = Number(db.antigravityLastSeenAt) || 0;
-    }
-    if (Array.isArray(db.slips)) {
-      db.slips.forEach(normalizeSlipVerificationStatus);
-    }
-    let needsSave = false;
-    if (Array.isArray(db.users)) {
-      for (const u of db.users) {
-        if (u.password && !String(u.password).startsWith('scrypt:')) {
-          u.password = hashPassword(u.password);
-          needsSave = true;
-        }
+    db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+  } catch (e) {
+    console.error('CRITICAL: Failed to parse db.json:', e.message);
+    try {
+      fs.copyFileSync(DB_FILE, `${DB_FILE}.corrupt.${Date.now()}.bak`);
+    } catch {}
+    const err = new Error('Database read error (refusing to overwrite db.json)');
+    err.statusCode = 500;
+    throw err;
+  }
+
+  if (!db || !Array.isArray(db.draws) || db.draws.length === 0) {
+    const err = new Error('Database integrity check failed (empty draws)');
+    err.statusCode = 500;
+    throw err;
+  }
+
+  db.settings = db.settings || {};
+  if (!db.settings.ocrPriorityMode) {
+    db.settings.ocrPriorityMode = 'auto_hybrid';
+  }
+  if (!antigravityLastSeenAt && db.antigravityLastSeenAt) {
+    antigravityLastSeenAt = Number(db.antigravityLastSeenAt) || 0;
+  }
+  if (Array.isArray(db.slips)) {
+    db.slips.forEach(normalizeSlipVerificationStatus);
+  }
+
+  let needsSave = false;
+  if (Array.isArray(db.users)) {
+    for (const u of db.users) {
+      if (u.password && !String(u.password).startsWith('scrypt:')) {
+        u.password = hashPassword(u.password);
+        needsSave = true;
       }
-    }
-    // Clean up any leftover actorName accidentally saved inside settings previously
-    if (db.settings && 'actorName' in db.settings) {
-      delete db.settings.actorName;
-      needsSave = true;
-    }
-    // Ensure newly seeded global handwriting rules exist in db.learnedRules
-    const initialRules = buildInitialDb().learnedRules || [];
-    db.learnedRules = Array.isArray(db.learnedRules) ? db.learnedRules : [];
-    for (const defRule of initialRules) {
-      const exists = db.learnedRules.some(
-        r => r.id === defRule.id || (r.wrongText === defRule.wrongText && r.customerName === defRule.customerName)
-      );
-      if (!exists) {
-        db.learnedRules.push(defRule);
+      if (!Number.isFinite(Number(u.tokenVersion)) || Number(u.tokenVersion) < 1) {
+        u.tokenVersion = 1;
         needsSave = true;
       }
     }
-    if (needsSave) {
-      saveDb(db);
-    }
-    return db;
-  } catch (e) {
-    const initial = buildInitialDb();
-    saveDb(initial);
-    return initial;
   }
+  // Clean up any leftover actorName accidentally saved inside settings previously
+  if (db.settings && 'actorName' in db.settings) {
+    delete db.settings.actorName;
+    needsSave = true;
+  }
+  // Merge seeded global handwriting rules without invoking buildInitialDb()
+  db.learnedRules = Array.isArray(db.learnedRules) ? db.learnedRules : [];
+  for (const defRule of DEFAULT_LEARNED_RULES) {
+    const exists = db.learnedRules.some(
+      r => r.id === defRule.id || (r.wrongText === defRule.wrongText && r.customerName === defRule.customerName)
+    );
+    if (!exists) {
+      db.learnedRules.push({ ...defRule });
+      needsSave = true;
+    }
+  }
+
+  dbCache = db;
+  if (needsSave) {
+    saveDb(db);
+  }
+  return dbCache;
 }
 
 function saveDb(db) {
   if (antigravityLastSeenAt) {
     db.antigravityLastSeenAt = antigravityLastSeenAt;
   }
+  dbCache = db;
   const tmpFile = `${DB_FILE}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf8');
   fs.renameSync(tmpFile, DB_FILE);
@@ -1291,6 +1386,137 @@ const MIME_TYPES = {
   '.svg': 'image/svg+xml'
 };
 
+const GEMINI_OCR_CONCURRENCY = 2;
+const geminiOcrQueue = [];
+let geminiOcrRunning = 0;
+
+async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
+  try {
+    const db = loadDb();
+    const slip = (db.slips || []).find(s => s.id === slipId);
+    if (!slip || slip.status !== 'pending_antigravity') return;
+    if (!imageAbsPath || !fs.existsSync(imageAbsPath)) return;
+
+    const imgBuf = fs.readFileSync(imageAbsPath);
+    const ocrResult = await analyzeSlipImage({
+      base64Image: imgBuf.toString('base64'),
+      settings: db.settings,
+      learnedRules: db.learnedRules || [],
+      customerName: slip.customerName,
+      runnerLayout: db.runnerLayouts?.[slip.customerName] || null,
+      allowDemoFallback: false
+    });
+
+    const latestDb = loadDb();
+    const targetSlip = (latestDb.slips || []).find(s => s.id === slipId);
+    if (!targetSlip) return;
+
+    if (ocrResult && ocrResult.mode === 'live_gemini') {
+      const nonLotWebhook = detectNonLotteryOcrResult(ocrResult);
+      if (nonLotWebhook.isNotLottery) {
+        latestDb.slips = (latestDb.slips || []).filter(s => s.id !== slipId);
+        if (targetSlip.imageUrl) {
+          for (const msg of latestDb.lineChats || []) {
+            if (msg.imageUrl === targetSlip.imageUrl && msg.type === 'image') {
+              msg.text = `ส่งรูปภาพ (ไม่ใช่โพยหวย: ${nonLotWebhook.reason})`;
+            }
+          }
+        }
+        appendAuditLog(
+          latestDb,
+          targetSlip.customerName,
+          'กรองรูปที่ไม่ใช่โพยหวยออกอัตโนมัติ',
+          `ข้ามรูปจาก LINE ของ "${targetSlip.customerName}" เนื่องจากไม่ใช่โพยหวย (${nonLotWebhook.reason})`
+        );
+        saveDb(latestDb);
+        broadcastSseEvent('state_updated', {
+          source: 'non_lottery_skipped',
+          drawId: targetSlip.drawId,
+          slipId
+        });
+        return;
+      }
+
+      const items = (ocrResult.items || []).map(it => ({
+        ...it,
+        ocrOriginalNumText: it.ocrOriginalNumText || it.numText || '',
+        ocrOriginalAmtText: it.ocrOriginalAmtText || it.amtText || '',
+        box2d: it.box2d || null
+      }));
+      const maxRowInSlip = items.reduce((m, i) => Math.max(m, Number(i.row) || 1), 1);
+      const maxColInSlip = items.reduce((m, i) => Math.max(m, Number(i.col) || 1), 1);
+      const totalMoney = items.reduce((s, i) => s + (i.rowTotalMoney || 0), 0);
+      const reviewCount = items.filter(i => i.needsReview).length;
+
+      targetSlip.items = items;
+      if (ocrResult.sheetDate) targetSlip.sheetDate = ocrResult.sheetDate;
+      targetSlip.rotationDeg = Number(ocrResult.rotationNeededDeg) || targetSlip.rotationDeg || 0;
+      targetSlip.tableBox = ocrResult.tableBox || targetSlip.tableBox || null;
+      targetSlip.tableQuad = ocrResult.tableQuad || targetSlip.tableQuad || null;
+      targetSlip.tableMids = ocrResult.tableMids || targetSlip.tableMids || null;
+      targetSlip.colSplits = ocrResult.colSplits || targetSlip.colSplits || null;
+      targetSlip.columnSubtotals = normalizeColumnSubtotals(ocrResult.columnSubtotals);
+      targetSlip.rowsPerCol = Number(ocrResult.rowsPerCol) || maxRowInSlip;
+      targetSlip.isGrid4x30 = maxColInSlip <= 4 && Math.max(maxRowInSlip, Number(ocrResult.rowsPerCol) || 0) >= 25;
+      targetSlip.status = reviewCount > 0 ? 'needs_review' : 'ai_passed';
+      targetSlip.humanApproved = false;
+      targetSlip.approvedBy = null;
+      targetSlip.approvedAt = null;
+      targetSlip.modelUsed = ocrResult.modelUsed;
+      targetSlip.ocrMode = ocrResult.mode;
+      targetSlip.usage = ocrResult.usage;
+      targetSlip.totalItems = items.filter(i => !i.isEmpty).length;
+      targetSlip.totalMoney = totalMoney;
+      targetSlip.reviewCount = reviewCount;
+
+      appendAuditLog(
+        latestDb,
+        targetSlip.customerName,
+        'รับโพยรูปจาก LINE',
+        `รับโพยรูปของ "${targetSlip.customerName}" (รอบที่ ${targetSlip.roundNumber || 1}) จำนวน ${targetSlip.totalItems} รายการ ยอด ${totalMoney.toLocaleString()} บาท`
+      );
+      saveDb(latestDb);
+      broadcastSseEvent('ocr_completed', {
+        drawId: targetSlip.drawId,
+        slipId: targetSlip.id,
+        customerName: targetSlip.customerName,
+        totalItems: targetSlip.totalItems,
+        totalMoney: targetSlip.totalMoney
+      });
+    }
+  } catch (err) {
+    console.error('Background Gemini OCR error:', err.message);
+    try {
+      const dbErr = loadDb();
+      const targetSlip = (dbErr.slips || []).find(s => s.id === slipId);
+      if (targetSlip && targetSlip.status === 'pending_antigravity') {
+        targetSlip.modelUsed = `อ่านไม่สำเร็จชั่วคราว (${String(err.message || 'กรุณากดอ่านใหม่').slice(0, 80)})`;
+        saveDb(dbErr);
+        broadcastSseEvent('state_updated', { source: 'ocr_error', drawId: targetSlip.drawId, slipId });
+      }
+    } catch {}
+  }
+}
+
+function drainGeminiOcrQueue() {
+  while (geminiOcrRunning < GEMINI_OCR_CONCURRENCY && geminiOcrQueue.length > 0) {
+    const task = geminiOcrQueue.shift();
+    geminiOcrRunning += 1;
+    processBackgroundGeminiOcrTask(task)
+      .catch(() => {})
+      .finally(() => {
+        geminiOcrRunning -= 1;
+        drainGeminiOcrQueue();
+      });
+  }
+}
+
+function enqueueBackgroundGeminiOcr(slipId, imageAbsPath) {
+  if (!slipId || !imageAbsPath) return;
+  geminiOcrQueue.push({ slipId, imageAbsPath });
+  setImmediate(drainGeminiOcrQueue);
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -1312,7 +1538,7 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // Strict Auth Gate for all private /api/* endpoints
+    // Strict Auth Gate + CSRF Origin Verification for all private /api/* endpoints
     const isPublicApi =
       (req.method === 'GET' && pathname === '/api/auth/me') ||
       (req.method === 'POST' && pathname === '/api/auth/login') ||
@@ -1324,8 +1550,26 @@ const server = http.createServer(async (req, res) => {
         if (!isAuthorizedAntigravityReq(req)) {
           return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
         }
-      } else if (!getSessionUser(req)) {
+      } else if (!getFreshSessionUser(req)) {
         return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+      }
+    }
+
+    if (
+      pathname.startsWith('/api/') &&
+      ['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method) &&
+      !pathname.startsWith('/api/line/webhook') &&
+      !pathname.startsWith('/api/antigravity/')
+    ) {
+      const originHeader = req.headers.origin;
+      if (originHeader && req.headers.host) {
+        try {
+          if (new URL(originHeader).host !== req.headers.host) {
+            return sendJson(res, 403, { ok: false, error: 'Forbidden cross-origin request' });
+          }
+        } catch {
+          return sendJson(res, 403, { ok: false, error: 'Invalid Origin header' });
+        }
       }
     }
 
@@ -1355,9 +1599,10 @@ const server = http.createServer(async (req, res) => {
     // API: Get State for the selected Draw Period
     if (req.method === 'GET' && pathname === '/api/state') {
       const db = loadDb();
+      const sessionUser = getFreshSessionUser(req, db);
+      const isAdminUser = sessionUser?.role === 'admin';
       const requestedDrawId = parsedUrl.searchParams.get('drawId') || db.currentDrawId || db.draws[0].id;
       const currentDraw = db.draws.find(d => d.id === requestedDrawId) || db.draws[0];
-      db.currentDrawId = currentDraw.id;
 
       // Sort slips chronologically to ensure roundNumber is sequential per customer
       const rawDrawSlips = db.slips
@@ -1543,9 +1788,9 @@ const server = http.createServer(async (req, res) => {
           hasApiKey: Boolean((db.settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim()),
           pendingQueueCount: (db.slips || []).filter(s => s.status === 'pending_antigravity').length
         },
-        sessionUser: getFreshSessionUser(req, db),
-        users: sanitizeUsers(db.users),
-        auditLogs: (db.auditLogs || []).slice(0, 150),
+        sessionUser,
+        users: isAdminUser ? sanitizeUsers(db.users) : (sessionUser ? [resolvePublicUser(sessionUser)] : []),
+        auditLogs: isAdminUser ? (db.auditLogs || []).slice(0, 150) : [],
         learnedRules: db.learnedRules || [],
         runnerLayouts: db.runnerLayouts || {},
         slips: drawSlips,
@@ -1597,7 +1842,10 @@ const server = http.createServer(async (req, res) => {
       const isPassive = parsedUrl.searchParams.get('passive') === '1';
       if (!isPassive) {
         antigravityLastSeenAt = Date.now();
-        saveDb(db);
+        if (antigravityLastSeenAt - lastHeartbeatPersistAt >= 5 * 60 * 1000) {
+          lastHeartbeatPersistAt = antigravityLastSeenAt;
+          saveDb(db);
+        }
       }
 
       const pendingSlips = (db.slips || [])
@@ -1746,16 +1994,19 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.flattenedImageBase64 === 'string') {
         const mFlat = body.flattenedImageBase64.match(/^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/i);
         if (mFlat) {
-          const ext = mFlat[1].toLowerCase() === 'png' ? 'png' : 'jpg';
-          const fileName = `flattened-${Date.now()}.${ext}`;
-          fs.writeFileSync(path.join(UPLOADS_DIR, fileName), Buffer.from(mFlat[2], 'base64'));
-          if (!slip.isFlattened) {
-            slip.originalImageUrl = slip.originalImageUrl || slip.imageUrl;
-            slip.originalRotationDeg = slip.originalRotationDeg ?? (slip.rotationDeg || 0);
+          const flatBuf = Buffer.from(mFlat[2], 'base64');
+          const verifiedFlatExt = validateImageMagicBytes(flatBuf, mFlat[1]);
+          if (verifiedFlatExt) {
+            const fileName = `flattened-${Date.now()}.${verifiedFlatExt}`;
+            fs.writeFileSync(path.join(UPLOADS_DIR, fileName), flatBuf);
+            if (!slip.isFlattened) {
+              slip.originalImageUrl = slip.originalImageUrl || slip.imageUrl;
+              slip.originalRotationDeg = slip.originalRotationDeg ?? (slip.rotationDeg || 0);
+            }
+            slip.imageUrl = `/uploads/${fileName}`;
+            slip.isFlattened = true;
+            slip.rotationDeg = 0;
           }
-          slip.imageUrl = `/uploads/${fileName}`;
-          slip.isFlattened = true;
-          slip.rotationDeg = 0;
         }
       }
 
@@ -1943,38 +2194,35 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
-    // API: User Authentication (Login with Signed HttpOnly Cookie + IP Brute-Force Protection)
+    // API: User Authentication (Login with Signed HttpOnly Cookie + IP & Account Brute-Force Protection)
     if (req.method === 'POST' && pathname === '/api/auth/login') {
       const clientIp = getClientIp(req);
-      if (isLoginRateLimited(clientIp)) {
+      const body = await parseJsonBody(req);
+      const username = String(body.username || '').trim();
+      const password = String(body.password || '').trim();
+
+      if (isLoginRateLimited(clientIp, username)) {
         return sendJson(res, 429, {
           ok: false,
           error: 'พยายามเข้าสู่ระบบผิดพลาดหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่อีกครั้ง'
         });
       }
 
-      const body = await parseJsonBody(req);
       const db = loadDb();
-      const users = db.users || [
-        { id: 'USR-1', username: 'admin', password: hashPassword('1234'), displayName: 'เฮียเจ้าของระบบ (Admin)', role: 'admin' },
-        { id: 'USR-2', username: 'staff1', password: hashPassword('1234'), displayName: 'แอดมินเมย์ (ฝ่ายตรวจโพย)', role: 'staff' }
-      ];
-      db.users = users;
-
-      const username = String(body.username || '').trim();
-      const password = String(body.password || '').trim();
+      const users = Array.isArray(db.users) ? db.users : [];
       const found = users.find(
         u => u.username.toLowerCase() === username.toLowerCase() && verifyPassword(password, u.password)
       );
 
       if (!found) {
-        recordFailedLogin(clientIp);
+        recordFailedLogin(clientIp, username);
         return sendJson(res, 401, { ok: false, error: 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' });
       }
 
       loginAttempts.delete(clientIp);
+      accountLoginAttempts.delete(username.toLowerCase());
       const publicUser = resolvePublicUser(found);
-      const token = createSessionToken(publicUser);
+      const token = createSessionToken(found);
       const isHttps = req.headers['x-forwarded-proto'] === 'https';
       const cookieVal = `lotto_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${isHttps ? '; Secure' : ''}`;
 
@@ -1986,7 +2234,7 @@ const server = http.createServer(async (req, res) => {
 
     // API: Change Own Password (Authenticated)
     if (req.method === 'POST' && pathname === '/api/auth/change-password') {
-      const sessionUser = getSessionUser(req);
+      const sessionUser = getFreshSessionUser(req);
       if (!sessionUser) {
         return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
       }
@@ -2008,9 +2256,19 @@ const server = http.createServer(async (req, res) => {
       }
 
       user.password = hashPassword(newPassword);
+      user.tokenVersion = (Number(user.tokenVersion) || 1) + 1;
       appendAuditLog(db, user.displayName, 'เปลี่ยนรหัสผ่าน', `เปลี่ยนรหัสผ่านบัญชี @${user.username} เรียบร้อย`);
       saveDb(db);
-      return sendJson(res, 200, { ok: true });
+      const refreshedToken = createSessionToken(user);
+      const isHttps = req.headers['x-forwarded-proto'] === 'https';
+      return sendJson(
+        res,
+        200,
+        { ok: true },
+        {
+          'Set-Cookie': `lotto_session=${refreshedToken}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${isHttps ? '; Secure' : ''}`
+        }
+      );
     }
 
     // API: Manage User Accounts (Add / Edit / Remove Staff or Admin accounts + Avatar)
@@ -2059,7 +2317,8 @@ const server = http.createServer(async (req, res) => {
           role,
           phone,
           note,
-          avatarUrl
+          avatarUrl,
+          tokenVersion: 1
         });
         appendAuditLog(db, actor, 'จัดการบัญชีผู้ใช้', `สร้างบัญชีผู้ใช้ใหม่: ${displayName} (@${username})`);
         saveDb(db);
@@ -2107,6 +2366,7 @@ const server = http.createServer(async (req, res) => {
           target.username = nextUsername;
         }
 
+        let shouldRevokeTarget = false;
         if (isAdmin && body.role !== undefined) {
           const nextRole = body.role === 'admin' ? 'admin' : 'staff';
           if (target.role === 'admin' && nextRole !== 'admin') {
@@ -2115,7 +2375,10 @@ const server = http.createServer(async (req, res) => {
               return sendJson(res, 400, { error: 'ต้องมีบัญชีเจ้าของระบบ (Admin) อย่างน้อย 1 บัญชี' });
             }
           }
-          if (nextRole !== target.role) changes.push(`สิทธิ์: ${nextRole}`);
+          if (nextRole !== target.role) {
+            changes.push(`สิทธิ์: ${nextRole}`);
+            shouldRevokeTarget = true;
+          }
           target.role = nextRole;
         }
 
@@ -2133,6 +2396,10 @@ const server = http.createServer(async (req, res) => {
           }
           target.password = hashPassword(nextPassword);
           changes.push('รีเซ็ตรหัสผ่าน');
+          shouldRevokeTarget = true;
+        }
+        if (shouldRevokeTarget) {
+          target.tokenVersion = (Number(target.tokenVersion) || 1) + 1;
         }
 
         if (body.avatarBase64) {
@@ -2162,7 +2429,7 @@ const server = http.createServer(async (req, res) => {
 
         const extraHeaders = {};
         if (isSelf) {
-          const refreshedToken = createSessionToken(publicTarget);
+          const refreshedToken = createSessionToken(target);
           const isHttps = req.headers['x-forwarded-proto'] === 'https';
           extraHeaders['Set-Cookie'] =
             `lotto_session=${refreshedToken}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${isHttps ? '; Secure' : ''}`;
@@ -2212,10 +2479,15 @@ const server = http.createServer(async (req, res) => {
       const db = loadDb();
 
       if (body.action === 'switch' && body.drawId) {
-        db.currentDrawId = body.drawId;
-        saveDb(db);
-        return sendJson(res, 200, { ok: true, currentDrawId: db.currentDrawId });
+        const sessionUser = getFreshSessionUser(req, db);
+        if (sessionUser?.role === 'admin') {
+          db.currentDrawId = body.drawId;
+          saveDb(db);
+        }
+        return sendJson(res, 200, { ok: true, currentDrawId: body.drawId });
       }
+
+      if (!requireAdmin(req, res)) return;
 
       const title = (body.title || 'งวดใหม่').trim();
       const drawDate = body.drawDate || new Date().toISOString().slice(0, 10);
@@ -2382,6 +2654,7 @@ const server = http.createServer(async (req, res) => {
 
     // API: Manage Restricted Numbers
     if (req.method === 'POST' && pathname === '/api/draws/restrictions') {
+      if (!requireAdmin(req, res)) return;
       const body = await parseJsonBody(req);
       const db = loadDb();
       const draw = db.draws.find(d => d.id === (body.drawId || db.currentDrawId)) || db.draws[0];
@@ -2495,13 +2768,18 @@ const server = http.createServer(async (req, res) => {
       let savedImageUrl = '/uploads/slip-16-11-page1.jpg';
       if (base64Image && base64Image.startsWith('data:image/')) {
         const matches = base64Image.match(/^data:(image\/(\w+));base64,(.+)$/);
-        if (matches) {
-          const ext = matches[2] === 'png' ? 'png' : 'jpg';
-          const fileName = `slip-${Date.now()}.${ext}`;
-          const filePath = path.join(UPLOADS_DIR, fileName);
-          fs.writeFileSync(filePath, Buffer.from(matches[3], 'base64'));
-          savedImageUrl = `/uploads/${fileName}`;
+        if (!matches) {
+          return sendJson(res, 400, { ok: false, error: 'รูปแบบไฟล์รูปภาพไม่ถูกต้อง' });
         }
+        const imgBuf = Buffer.from(matches[3], 'base64');
+        const verifiedExt = validateImageMagicBytes(imgBuf, matches[2]);
+        if (!verifiedExt) {
+          return sendJson(res, 400, { ok: false, error: 'ไฟล์ที่อัปโหลดไม่ใช่รูปภาพจริง (รองรับ JPG, PNG, WebP, GIF)' });
+        }
+        const fileName = `slip-${Date.now()}.${verifiedExt}`;
+        const filePath = path.join(UPLOADS_DIR, fileName);
+        fs.writeFileSync(filePath, imgBuf);
+        savedImageUrl = `/uploads/${fileName}`;
       }
 
       const isTrainingOnly = Boolean(body.isTrainingOnly);
@@ -2787,9 +3065,13 @@ const server = http.createServer(async (req, res) => {
       if (!matches) {
         return sendJson(res, 400, { ok: false, error: 'ไฟล์ภาพที่แปลงแล้วไม่ถูกต้อง' });
       }
-      const ext = matches[1].toLowerCase() === 'png' ? 'png' : 'jpg';
-      const fileName = `flattened-${Date.now()}.${ext}`;
-      fs.writeFileSync(path.join(UPLOADS_DIR, fileName), Buffer.from(matches[2], 'base64'));
+      const flatBuf = Buffer.from(matches[2], 'base64');
+      const verifiedFlatExt = validateImageMagicBytes(flatBuf, matches[1]);
+      if (!verifiedFlatExt) {
+        return sendJson(res, 400, { ok: false, error: 'เนื้อหาไฟล์ภาพที่แปลงแล้วไม่ใช่รูปภาพจริง' });
+      }
+      const fileName = `flattened-${Date.now()}.${verifiedFlatExt}`;
+      fs.writeFileSync(path.join(UPLOADS_DIR, fileName), flatBuf);
 
       if (!slip.isFlattened) {
         slip.originalImageUrl = slip.originalImageUrl || slip.imageUrl;
@@ -3473,12 +3755,17 @@ const server = http.createServer(async (req, res) => {
         let savedImageUrl = '/uploads/slip-16-11-page1.jpg';
         if (base64Image && base64Image.startsWith('data:image/')) {
           const matches = base64Image.match(/^data:(image\/(\w+));base64,(.+)$/);
-          if (matches) {
-            const ext = matches[2] === 'png' ? 'png' : 'jpg';
-            const fileName = `line-slip-${Date.now()}.${ext}`;
-            fs.writeFileSync(path.join(UPLOADS_DIR, fileName), Buffer.from(matches[3], 'base64'));
-            savedImageUrl = `/uploads/${fileName}`;
+          if (!matches) {
+            return sendJson(res, 400, { ok: false, error: 'รูปแบบไฟล์รูปภาพไม่ถูกต้อง' });
           }
+          const imgBuf = Buffer.from(matches[3], 'base64');
+          const verifiedExt = validateImageMagicBytes(imgBuf, matches[2]);
+          if (!verifiedExt) {
+            return sendJson(res, 400, { ok: false, error: 'ไฟล์ที่แนบไม่ใช่รูปภาพจริง' });
+          }
+          const fileName = `line-slip-${Date.now()}.${verifiedExt}`;
+          fs.writeFileSync(path.join(UPLOADS_DIR, fileName), imgBuf);
+          savedImageUrl = `/uploads/${fileName}`;
         }
 
         db.lineChats.push({
@@ -3702,6 +3989,7 @@ const server = http.createServer(async (req, res) => {
       const token = (db.settings.lineChannelAccessToken || process.env.LINE_CHANNEL_ACCESS_TOKEN || '').trim();
       db.lineChats = db.lineChats || [];
       let lastWebhookEvent = null;
+      const bgGeminiTasks = [];
 
       for (const ev of events) {
         if (ev.type === 'message' && ev.message) {
@@ -3744,139 +4032,50 @@ const server = http.createServer(async (req, res) => {
             }
             replyText = resolved.rejectMessage;
           } else if (ev.message.type === 'image' && token) {
-            const imgRes = await fetch(`https://api-data.line.me/v2/bot/message/${ev.message.id}/content`, {
-              headers: { Authorization: `Bearer ${token}` }
-            });
-            if (imgRes.ok) {
+            let imgRes = null;
+            try {
+              imgRes = await fetch(`https://api-data.line.me/v2/bot/message/${ev.message.id}/content`, {
+                headers: { Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(12000)
+              });
+            } catch (fetchErr) {
+              console.error('LINE image fetch error:', fetchErr.message);
+            }
+            const contentLen = Number(imgRes?.headers?.get('content-length') || 0);
+            if (imgRes && imgRes.ok && (!contentLen || contentLen <= 15 * 1024 * 1024)) {
               const arrayBuf = await imgRes.arrayBuffer();
               const buf = Buffer.from(arrayBuf);
-              const fileName = `line-webhook-${Date.now()}.jpg`;
-              fs.writeFileSync(path.join(UPLOADS_DIR, fileName), buf);
-              const imageUrl = `/uploads/${fileName}`;
+              const verifiedExt = buf.length <= 15 * 1024 * 1024 ? validateImageMagicBytes(buf) : null;
+              if (verifiedExt) {
+                const fileName = `line-webhook-${Date.now()}.${verifiedExt}`;
+                const fileAbsPath = path.join(UPLOADS_DIR, fileName);
+                fs.writeFileSync(fileAbsPath, buf);
+                const imageUrl = `/uploads/${fileName}`;
 
-              db.lineChats.push({
-                id: `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                drawId: currentDraw.id,
-                customerName,
-                lineTargetId: isValidLineTargetId(lineTargetId) ? lineTargetId : '',
-                sender: 'customer',
-                type: 'image',
-                imageUrl,
-                text: `ส่งรูปโพย รอบที่ ${nextRound}`,
-                timestamp: nowIso
-              });
-              lastWebhookEvent = {
-                drawId: currentDraw.id,
-                customerName,
-                msgType: 'image',
-                preview: `ส่งรูปโพย รอบที่ ${nextRound}`
-              };
+                db.lineChats.push({
+                  id: `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                  drawId: currentDraw.id,
+                  customerName,
+                  lineTargetId: isValidLineTargetId(lineTargetId) ? lineTargetId : '',
+                  sender: 'customer',
+                  type: 'image',
+                  imageUrl,
+                  text: `ส่งรูปโพย รอบที่ ${nextRound}`,
+                  timestamp: nowIso
+                });
+                lastWebhookEvent = {
+                  drawId: currentDraw.id,
+                  customerName,
+                  msgType: 'image',
+                  preview: `ส่งรูปโพย รอบที่ ${nextRound}`
+                };
 
-              const hasApiKey = Boolean((db.settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim());
-              let ocrResult = null;
-              let ocrErrorMsg = '';
-              if (hasApiKey) {
-                try {
-                  ocrResult = await analyzeSlipImage({
-                    base64Image: buf.toString('base64'),
-                    settings: db.settings,
-                    learnedRules: db.learnedRules || [],
-                    customerName,
-                    runnerLayout: db.runnerLayouts?.[customerName] || null,
-                    allowDemoFallback: false
-                  });
-                } catch (ocrErr) {
-                  ocrErrorMsg = ocrErr.message;
-                  console.error('LINE webhook OCR error:', ocrErr.message);
-                }
-              }
+                const priorityMode = db.settings.ocrPriorityMode || 'auto_hybrid';
+                const hasApiKey = Boolean((db.settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim());
+                const shouldRunGeminiBg =
+                  hasApiKey &&
+                  (priorityMode === 'api_only' || (priorityMode === 'auto_hybrid' && !isAntigravityOnline()));
 
-              if (ocrResult && ocrResult.mode === 'live_gemini') {
-                const nonLotWebhook = detectNonLotteryOcrResult(ocrResult);
-                if (nonLotWebhook.isNotLottery) {
-                  const lastChat = db.lineChats[db.lineChats.length - 1];
-                  if (lastChat && lastChat.imageUrl === imageUrl) {
-                    lastChat.text = `ส่งรูปภาพ (ไม่ใช่โพยหวย: ${nonLotWebhook.reason})`;
-                  }
-                  appendAuditLog(
-                    db,
-                    customerName,
-                    'กรองรูปที่ไม่ใช่โพยหวยออกอัตโนมัติ',
-                    `ข้ามรูปจาก LINE ของ "${customerName}" เนื่องจากไม่ใช่โพยหวย (${nonLotWebhook.reason})`
-                  );
-                } else {
-                  const items = (ocrResult.items || []).map(it => ({
-                    ...it,
-                    ocrOriginalNumText: it.ocrOriginalNumText || it.numText || '',
-                    ocrOriginalAmtText: it.ocrOriginalAmtText || it.amtText || '',
-                    box2d: it.box2d || null
-                  }));
-                  const maxRowInSlip = items.reduce((m, i) => Math.max(m, Number(i.row) || 1), 1);
-                  const maxColInSlip = items.reduce((m, i) => Math.max(m, Number(i.col) || 1), 1);
-                  const totalMoney = items.reduce((s, i) => s + (i.rowTotalMoney || 0), 0);
-                  const reviewCount = items.filter(i => i.needsReview).length;
-
-                  const newSlip = {
-                    id: `SLIP-${Date.now().toString().slice(-6)}`,
-                    drawId: currentDraw.id,
-                    roundNumber: nextRound,
-                    title: `รอบที่ ${nextRound} — โพยรูป LINE`,
-                    sheetDate: ocrResult.sheetDate || '16/11',
-                    sheetPage: String(nextRound),
-                    customerName,
-                    customerLineId: userId,
-                    source: 'LINE รูปโพยกระดาษ',
-                    imageUrl,
-                    rotationDeg: Number(ocrResult.rotationNeededDeg) || 0,
-                    tableBox: ocrResult.tableBox || db.runnerLayouts?.[customerName]?.tableBox || null,
-                    tableQuad: ocrResult.tableQuad || db.runnerLayouts?.[customerName]?.tableQuad || null,
-                    tableMids: ocrResult.tableMids || db.runnerLayouts?.[customerName]?.tableMids || null,
-                    colSplits: ocrResult.colSplits || db.runnerLayouts?.[customerName]?.colSplits || null,
-                    columnSubtotals: normalizeColumnSubtotals(ocrResult.columnSubtotals),
-                    rowsPerCol: Number(ocrResult.rowsPerCol) || maxRowInSlip,
-                    isGrid4x30: maxColInSlip <= 4 && Math.max(maxRowInSlip, Number(ocrResult.rowsPerCol) || 0) >= 25,
-                    status: reviewCount > 0 ? 'needs_review' : 'ai_passed',
-                    humanApproved: false,
-                    approvedBy: null,
-                    approvedAt: null,
-                    modelUsed: ocrResult.modelUsed,
-                    ocrMode: ocrResult.mode,
-                    usage: ocrResult.usage,
-                    totalItems: items.filter(i => !i.isEmpty).length,
-                    totalMoney,
-                    reviewCount,
-                    createdAt: nowIso,
-                    items
-                  };
-                  db.slips.push(newSlip);
-                  appendAuditLog(
-                    db,
-                    customerName,
-                    'รับโพยรูปจาก LINE',
-                    `รับโพยรูปของ "${customerName}" (รอบที่ ${nextRound}) จำนวน ${newSlip.totalItems} รายการ ยอด ${totalMoney.toLocaleString()} บาท`
-                  );
-
-                  const restrictedHits = [];
-                  for (const it of items) {
-                    if (it.isEmpty || !it.baseNumber) continue;
-                    const rEval = evaluateNumberRestriction(it.baseNumber, nowIso, currentDraw.restrictedNumbers);
-                    if (rEval.isRestrictedNumber && !rEval.isBeforeCutoff) {
-                      restrictedHits.push(`${it.baseNumber} (${rEval.payoutPercentForThisSlip}%)`);
-                    }
-                  }
-                  const uniqueHits = Array.from(new Set(restrictedHits));
-                  const cumTotal = db.slips
-                    .filter(s => s.drawId === currentDraw.id && s.customerName === customerName)
-                    .reduce((sum, s) => sum + (s.totalMoney || 0), 0);
-                  replyText =
-                    `✅ รับโพย ${customerName} — รอบที่ ${nextRound} (${currentDraw.title})\n` +
-                    `📋 อ่านได้ทั้งหมด: ${newSlip.totalItems} รายการ | ยอดรอบนี้: ${totalMoney.toLocaleString()} บาท\n` +
-                    (uniqueHits.length > 0
-                      ? `🔒 เลขอั้นในรอบนี้: ${uniqueHits.join(', ')}\n`
-                      : `🟢 เรทจ่ายรอบนี้: จ่ายเต็ม 100% ทุกรายการ\n`) +
-                    `📊 ยอดสะสมรวม ${nextRound} รอบ = ${cumTotal.toLocaleString()} บาท`;
-                }
-              } else {
                 const pendingSlip = {
                   id: `SLIP-${Date.now().toString().slice(-6)}`,
                   drawId: currentDraw.id,
@@ -3894,10 +4093,12 @@ const server = http.createServer(async (req, res) => {
                   humanApproved: false,
                   approvedBy: null,
                   approvedAt: null,
-                  modelUsed: hasApiKey
-                    ? `อ่านไม่สำเร็จชั่วคราว (${ocrErrorMsg || 'กรุณากดอ่านใหม่'})`
-                    : 'รอตั้งค่า Gemini API Key / รอ Antigravity อ่าน',
-                  ocrMode: 'pending_ocr',
+                  modelUsed: shouldRunGeminiBg
+                    ? 'กำลังอ่านโพยด้วย AI...'
+                    : hasApiKey || isAntigravityOnline()
+                      ? 'antigravity-agent (รอคิวอ่าน...)'
+                      : 'รอตั้งค่า Gemini API Key / รอ Antigravity อ่าน',
+                  ocrMode: shouldRunGeminiBg ? 'gemini_background_queue' : 'pending_ocr',
                   totalItems: 0,
                   totalMoney: 0,
                   reviewCount: 0,
@@ -3911,6 +4112,9 @@ const server = http.createServer(async (req, res) => {
                   'รับโพยรูปจาก LINE (รออ่านตัวเลข)',
                   `ได้รับรูปโพยของ "${customerName}" (รอบที่ ${nextRound}) เก็บเข้าระบบรออ่านตัวเลขแล้ว`
                 );
+                if (shouldRunGeminiBg) {
+                  bgGeminiTasks.push({ slipId: pendingSlip.id, imageAbsPath: fileAbsPath });
+                }
                 replyText =
                   `📥 ได้รับรูปโพยของ ${customerName} — รอบที่ ${nextRound} (${currentDraw.title}) แล้วครับ\n` +
                   `⏳ กำลังรอระบบตรวจสอบและอ่านตัวเลข`;
@@ -4026,6 +4230,9 @@ const server = http.createServer(async (req, res) => {
       }
 
       saveDb(db);
+      for (const task of bgGeminiTasks) {
+        enqueueBackgroundGeminiOcr(task.slipId, task.imageAbsPath);
+      }
       if (lastWebhookEvent) {
         broadcastSseEvent('line_message', lastWebhookEvent);
       }
@@ -4117,7 +4324,7 @@ const server = http.createServer(async (req, res) => {
       return res.end('Bad Request');
     }
 
-    const sessionUser = getSessionUser(req);
+    const sessionUser = getFreshSessionUser(req);
     let relPath = decodedPathname === '/' ? 'index.html' : decodedPathname.replace(/^\/+/, '');
     if ((decodedPathname === '/' || relPath === 'index.html') && !sessionUser) {
       relPath = 'login.html';
@@ -4150,20 +4357,51 @@ const server = http.createServer(async (req, res) => {
       return res.end('Not Found');
     }
 
-    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-      const ext = path.extname(filePath).toLowerCase();
-      res.writeHead(200, {
-        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-        'Cache-Control': 'no-cache, no-store, must-revalidate',
-        'Pragma': 'no-cache',
-        'Expires': '0',
-        'X-Content-Type-Options': 'nosniff',
-        'X-Frame-Options': 'SAMEORIGIN',
-        'Referrer-Policy': 'no-referrer',
-        'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-        'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet, noimageindex'
-      });
-      fs.createReadStream(filePath).pipe(res);
+    if (fs.existsSync(filePath)) {
+      const stat = fs.statSync(filePath);
+      if (stat.isFile()) {
+        const ext = path.extname(filePath).toLowerCase();
+        const isHtml = ext === '.html';
+        const isUpload = relPath.startsWith('uploads/');
+        const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+
+        if (!isHtml && req.headers['if-none-match'] === etag) {
+          res.writeHead(304, {
+            'Cache-Control': isUpload || parsedUrl.searchParams.has('v')
+              ? 'private, max-age=86400, immutable'
+              : 'private, max-age=3600',
+            'ETag': etag,
+            'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet, noimageindex'
+          });
+          return res.end();
+        }
+
+        const headers = {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'SAMEORIGIN',
+          'Referrer-Policy': 'no-referrer',
+          'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+          'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet, noimageindex'
+        };
+
+        if (isHtml) {
+          headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
+          headers['Pragma'] = 'no-cache';
+          headers['Expires'] = '0';
+        } else {
+          headers['Cache-Control'] = isUpload || parsedUrl.searchParams.has('v')
+            ? 'private, max-age=86400, immutable'
+            : 'private, max-age=3600';
+          headers['ETag'] = etag;
+        }
+
+        res.writeHead(200, headers);
+        fs.createReadStream(filePath).pipe(res);
+      } else {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+      }
     } else {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not Found');

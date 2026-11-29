@@ -201,7 +201,7 @@ async function detectPaperMeshWithGemini({ base64Image, mimeType = 'image/jpeg',
   }
 
   const cleanBase64 = String(base64Image || '').replace(/^data:image\/\w+;base64,/, '');
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const layoutHint = buildRunnerLayoutPrompt(runnerLayout, customerName);
 
   const promptText = [
@@ -214,7 +214,10 @@ async function detectPaperMeshWithGemini({ base64Image, mimeType = 'image/jpeg',
 
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
     body: JSON.stringify({
       contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: cleanBase64 } }, { text: promptText }] }],
       generationConfig: {
@@ -222,12 +225,14 @@ async function detectPaperMeshWithGemini({ base64Image, mimeType = 'image/jpeg',
         responseMimeType: 'application/json',
         responseSchema: MESH_RESPONSE_SCHEMA
       }
-    })
+    }),
+    signal: AbortSignal.timeout(55000)
   });
 
   if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Gemini Scan Error (${response.status}): ${errText}`);
+    const errJson = await response.json().catch(() => null);
+    const rawMsg = errJson?.error?.message || (await response.text().catch(() => '')) || `HTTP ${response.status}`;
+    throw new Error(`Gemini Scan Error (${response.status}): ${String(rawMsg).slice(0, 180)}`);
   }
   const data = await response.json();
   const textOutput = data?.candidates?.[0]?.content?.parts?.find(p => p.text)?.text;
@@ -324,7 +329,7 @@ function inferCategoryHint(item = {}) {
 }
 
 async function callGeminiVisionAPI({ base64Image, mimeType = 'image/jpeg', apiKey, model = 'gemini-2.5-pro', customPrompt = '', learnedMemoryPrompt = '' }) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   const cleanBase64 = base64Image.replace(/^data:image\/\w+;base64,/, '');
 
@@ -359,13 +364,18 @@ async function callGeminiVisionAPI({ base64Image, mimeType = 'image/jpeg', apiKe
 
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(55000)
   });
 
   if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Gemini API Error (${response.status}): ${errText}`);
+    const errJson = await response.json().catch(() => null);
+    const rawMsg = errJson?.error?.message || (await response.text().catch(() => '')) || `HTTP ${response.status}`;
+    throw new Error(`Gemini API Error (${response.status}): ${String(rawMsg).slice(0, 180)}`);
   }
 
   const data = await response.json();
