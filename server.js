@@ -60,6 +60,7 @@ const PORT = process.env.PORT || 3088;
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
 const RULES_QUIZ_FILE = path.join(DATA_DIR, 'rules-quiz-answers.json');
+const RULES_QUIZ_2_FILE = path.join(DATA_DIR, 'rules-quiz-2-answers.json');
 const SESSION_SECRET_FILE = path.join(DATA_DIR, '.session_secret');
 const ANTIGRAVITY_KEY_FILE = path.join(DATA_DIR, '.antigravity_key');
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -89,20 +90,20 @@ function recordQuizSubmit(ip) {
   }
 }
 
-function loadRulesQuizSubmissions() {
+function loadJsonList(filePath) {
   try {
-    if (!fs.existsSync(RULES_QUIZ_FILE)) return [];
-    const parsed = JSON.parse(fs.readFileSync(RULES_QUIZ_FILE, 'utf8'));
+    if (!fs.existsSync(filePath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 }
 
-function saveRulesQuizSubmissions(list) {
-  const tmpFile = `${RULES_QUIZ_FILE}.${process.pid}.${Date.now()}.tmp`;
+function saveJsonList(filePath, list) {
+  const tmpFile = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(list.slice(0, 50), null, 2), 'utf8');
-  fs.renameSync(tmpFile, RULES_QUIZ_FILE);
+  fs.renameSync(tmpFile, filePath);
 }
 
 function sanitizeQuizValue(v, depth = 0) {
@@ -1601,6 +1602,7 @@ const server = http.createServer(async (req, res) => {
       (req.method === 'POST' && pathname === '/api/auth/login') ||
       (req.method === 'POST' && pathname === '/api/auth/logout') ||
       (req.method === 'POST' && pathname === '/api/public/rules-quiz') ||
+      (req.method === 'POST' && pathname === '/api/public/rules-quiz-2') ||
       (req.method === 'POST' && pathname === '/api/line/webhook');
 
     if (pathname.startsWith('/api/') && !isPublicApi) {
@@ -1631,25 +1633,32 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    const servePublicQuizHtml = htmlFile => {
+      const quizHtmlPath = path.join(PUBLIC_DIR, htmlFile);
+      if (!fs.existsSync(quizHtmlPath)) return false;
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-cache, no-store, must-revalidate',
+        'Pragma': 'no-cache',
+        'Expires': '0',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'SAMEORIGIN',
+        'Referrer-Policy': 'no-referrer',
+        'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet, noimageindex'
+      });
+      fs.createReadStream(quizHtmlPath).pipe(res);
+      return true;
+    };
+
     if (req.method === 'GET' && (pathname === '/q/rules-check' || pathname === '/q/rules-check/')) {
-      const quizHtmlPath = path.join(PUBLIC_DIR, 'rules-quiz.html');
-      if (fs.existsSync(quizHtmlPath)) {
-        res.writeHead(200, {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          'Pragma': 'no-cache',
-          'Expires': '0',
-          'X-Content-Type-Options': 'nosniff',
-          'X-Frame-Options': 'SAMEORIGIN',
-          'Referrer-Policy': 'no-referrer',
-          'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet, noimageindex'
-        });
-        fs.createReadStream(quizHtmlPath).pipe(res);
-        return;
-      }
+      if (servePublicQuizHtml('rules-quiz.html')) return;
     }
 
-    if (req.method === 'POST' && pathname === '/api/public/rules-quiz') {
+    if (req.method === 'GET' && (pathname === '/q/rules-check-2' || pathname === '/q/rules-check-2/')) {
+      if (servePublicQuizHtml('rules-quiz-2.html')) return;
+    }
+
+    const handlePublicQuizSubmit = async (targetFile, auditTitle) => {
       const clientIp = getClientIp(req);
       if (isQuizRateLimited(clientIp)) {
         return sendJson(res, 429, { ok: false, error: 'ส่งแบบสอบถามถี่เกินไป กรุณารอสักครู่แล้วลองใหม่' });
@@ -1672,17 +1681,17 @@ const server = http.createServer(async (req, res) => {
         extraNote,
         summaryText
       };
-      const list = loadRulesQuizSubmissions();
+      const list = loadJsonList(targetFile);
       list.unshift(entry);
-      saveRulesQuizSubmissions(list);
+      saveJsonList(targetFile, list);
 
       try {
         const db = loadDb();
         appendAuditLog(
           db,
           entry.respondentName,
-          'ตอบแบบสอบถามกติกาหวย',
-          `บันทึกคำตอบ 10 ข้อเรียบร้อย (${entry.id})`
+          auditTitle,
+          `บันทึกคำตอบเรียบร้อย (${entry.id})`
         );
         saveDb(db);
         broadcastSseEvent('state_updated', { source: 'rules_quiz' });
@@ -1694,10 +1703,28 @@ const server = http.createServer(async (req, res) => {
         submittedAt: entry.submittedAt,
         summaryText: entry.summaryText
       });
+    };
+
+    if (req.method === 'POST' && pathname === '/api/public/rules-quiz') {
+      return handlePublicQuizSubmit(RULES_QUIZ_FILE, 'ตอบแบบสอบถามกติกาหวย');
+    }
+
+    if (req.method === 'POST' && pathname === '/api/public/rules-quiz-2') {
+      return handlePublicQuizSubmit(RULES_QUIZ_2_FILE, 'ตอบแบบสอบถามกติกาหวย (รอบ 2)');
     }
 
     if (req.method === 'GET' && pathname === '/api/antigravity/rules-quiz') {
-      const list = loadRulesQuizSubmissions();
+      const list = loadJsonList(RULES_QUIZ_FILE);
+      return sendJson(res, 200, {
+        ok: true,
+        count: list.length,
+        latest: list[0] || null,
+        submissions: list
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/antigravity/rules-quiz-2') {
+      const list = loadJsonList(RULES_QUIZ_2_FILE);
       return sendJson(res, 200, {
         ok: true,
         count: list.length,
