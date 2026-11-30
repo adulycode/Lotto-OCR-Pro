@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow, noarchive, nosnippet, noimageindex" />
+  <title>แบบสอบถามตั้งค่ากติการ้าน</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #ea580c;
+      --primary-dark: #c2410c;
+      --primary-soft: #fff7ed;
+      --primary-border: #fdba74;
+      --green: #059669;
+      --green-soft: #ecfdf5;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans Thai", "Sarabun", sans-serif;
+      line-height: 1.5;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .page-wrap {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 14px 12px 96px;
+    }
+    .hero-card {
+      background: linear-gradient(135deg, #ffffff 0%, #fff7ed 100%);
+      border: 1px solid var(--primary-border);
+      border-radius: 16px;
+      padding: 18px 16px;
+      margin-bottom: 14px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+    }
+    .hero-badge {
+      display: inline-block;
+      background: var(--primary);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--text);
+    }
+    .hero-sub {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .progress-sticky {
+      position: sticky;
+      top: 8px;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .progress-text {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .progress-track {
+      flex: 1;
+      height: 8px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #f97316, #10b981);
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+    .q-card {
+      background: var(--card);
+      border: 1.5px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 14px;
+      margin-bottom: 12px;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+      transition: border-color 0.2s ease;
+    }
+    .q-card.is-answered {
+      border-color: #86efac;
+    }
+    .q-card.is-missing {
+      border-color: #ef4444;
+      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.14);
+    }
+    .q-title {
+      font-size: 15.5px;
+      font-weight: 700;
+      margin: 0 0 10px;
+      color: var(--text);
+    }
+    .q-num {
+      display: inline-block;
+      background: #0f172a;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    code.chip-code {
+      background: #f1f5f9;
+      border: 1px solid #cbd5e1;
+      color: #c2410c;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13.5px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 6px;
+    }
+    .opt-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .opt-label {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 12px;
+      border: 1.5px solid var(--border);
+      border-radius: 11px;
+      background: #f8fafc;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      font-size: 14.5px;
+    }
+    .opt-label:hover {
+      border-color: var(--primary-border);
+      background: var(--primary-soft);
+    }
+    .opt-label input[type="radio"] {
+      margin-top: 3px;
+      width: 19px;
+      height: 19px;
+      accent-color: var(--primary);
+      flex-shrink: 0;
+    }
+    .opt-label.selected {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+      font-weight: 600;
+    }
+    .inline-extra {
+      margin-top: 8px;
+      width: 100%;
+      padding: 10px 12px;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 10px;
+      font-size: 14.5px;
+      font-family: inherit;
+      background: #fff;
+      color: var(--text);
+    }
+    .inline-extra:focus, input.text-in:focus, textarea.text-in:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.14);
+    }
+    .rate-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .rate-item label {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    input.text-in, textarea.text-in {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 10px;
+      font-size: 15px;
+      font-family: inherit;
+      background: #fff;
+      color: var(--text);
+    }
+    .sub-q-label {
+      font-size: 14px;
+      font-weight: 700;
+      margin: 10px 0 8px;
+      color: var(--text);
+    }
+    .submit-bar {
+      margin-top: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 14px 18px;
+      border: none;
+      border-radius: 12px;
+      font-size: 16px;
+      font-weight: 800;
+      font-family: inherit;
+      cursor: pointer;
+      transition: transform 0.1s ease, opacity 0.15s ease;
+    }
+    .btn:active { transform: scale(0.99); }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary {
+      background: linear-gradient(135deg, #ea580c, #dc2626);
+      color: #fff;
+      box-shadow: 0 8px 20px rgba(234, 88, 12, 0.25);
+    }
+    .btn-outline {
+      background: #fff;
+      color: var(--text);
+      border: 1.5px solid #cbd5e1;
+    }
+    .err-banner {
+      display: none;
+      background: #fef2f2;
+      border: 1.5px solid #fecaca;
+      color: #b91c1c;
+      padding: 11px 13px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }
+    .err-banner.show { display: block; }
+    .done-card {
+      display: none;
+      background: var(--card);
+      border: 2px solid #86efac;
+      border-radius: 16px;
+      padding: 20px 16px;
+      box-shadow: 0 8px 24px rgba(5, 150, 105, 0.1);
+    }
+    .done-card.show { display: block; }
+    .done-title {
+      margin: 0 0 6px;
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--green);
+    }
+    .summary-pre {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      white-space: pre-wrap;
+      font-size: 13.5px;
+      color: var(--text);
+      margin: 12px 0 16px;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+    .done-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="page-wrap">
+    <div class="hero-card">
+      <span class="hero-badge">แบบสอบถามตั้งค่ากติกาโพย</span>
+      <h1>แบบสอบถามตั้งค่ากติการ้าน (10 ข้อ)</h1>
+      <p class="hero-sub">แตะเลือกคำตอบที่ตรงกับกติกาจริงของร้าน แล้วกดปุ่ม <strong>"ส่งคำตอบเข้าระบบ"</strong> ด้านล่าง — ใช้เวลาไม่ถึง 1 นาทีครับ</p>
+    </div>
+
+    <div id="quizFormWrap">
+      <div class="progress-sticky">
+        <span class="progress-text" id="progressText">ตอบแล้ว 0 / 10 ข้อ</span>
+        <div class="progress-track">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+      </div>
+
+      <div id="errBanner" class="err-banner"></div>
+
+      <form id="rulesQuizForm" novalidate>
+        <!-- ชื่อผู้ตอบ (ไม่บังคับ) -->
+        <div class="q-card is-answered">
+          <div class="q-title">👤 ชื่อผู้ตอบแบบสอบถาม (ไม่บังคับ)</div>
+          <input type="text" id="respondentName" class="text-in" placeholder="เช่น เฮีย / เจ้าของร้าน" maxlength="80" />
+        </div>
+
+        <!-- ข้อ 1 -->
+        <div class="q-card" data-q="q1">
+          <div class="q-title"><span class="q-num">ข้อ 1</span> ใต้หัวข้อ <code class="chip-code">หท</code> (3 ตัว) เช่น <code class="chip-code">904 = 33×30</code> หมายถึงแบบไหน?</div>
+          <div class="opt-list">
+            <label class="opt-label">
+              <input type="radio" name="q1" value="ก" />
+              <span><strong>ก)</strong> แบ่ง 4 ฝั่ง: หัวตรง 16.5 / ท้ายตรง 16.5 / โต๊ดหัว 15 / โต๊ดท้าย 15</span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q1" value="ข" />
+              <span><strong>ข)</strong> 33 = 3 ตัวตรง (บนอย่างเดียว) / 30 = 3 ตัวโต๊ด (ไม่แบ่งหัว-ท้าย)</span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q1" value="ค" />
+              <span><strong>ค)</strong> อื่นๆ (พิมพ์อธิบายด้านล่าง)</span>
+            </label>
+          </div>
+          <input type="text" id="q1Other" class="inline-extra" placeholder="ระบุเพิ่มเติม (ถ้าเลือก ค หรือมีหมายเหตุ)" maxlength="250" style="display:none;" />
+        </div>
+
+        <!-- ข้อ 2 -->
+        <div class="q-card" data-q="q2">
+          <div class="q-title"><span class="q-num">ข้อ 2</span> ถ้าลูกค้าส่งเลข 3 ตัวมา <strong>โดยไม่เขียนคำว่า</strong> <code class="chip-code">หท</code> (เช่น <code class="chip-code">583 = 22×22</code>) ถือเป็นอะไร?</div>
+          <div class="opt-list">
+            <label class="opt-label">
+              <input type="radio" name="q2" value="ก" />
+              <span><strong>ก)</strong> ถือเป็น <strong>หัวท้าย (หท)</strong> เหมือนกันหมดโดยอัตโนมัติ</span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q2" value="ข" />
+              <span><strong>ข)</strong> ถือเป็น <strong>3 ตัวท้าย (บน) อย่างเดียว</strong> (จะเป็นหัวท้ายเฉพาะตอนเขียน หท)</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- ข้อ 3 -->
+        <div class="q-card" data-q="q3">
+          <div class="q-title"><span class="q-num">ข้อ 3</span> ใต้หัวข้อ <code class="chip-code">ลบ</code> (2 ตัว) แบบเขียนยอดเดียว เช่น <code class="chip-code">79 = 110</code> หมายถึงอะไร?</div>
+          <div class="opt-list">
+            <label class="opt-label">
+              <input type="radio" name="q3" value="ก" />
+              <span><strong>ก)</strong> หารครึ่งเป็น <strong>ล่าง 55 + บน 55</strong> (รวมจ่าย 110)</span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q3" value="ข" />
+              <span><strong>ข)</strong> เป็น <strong>ล่าง 110 อย่างเดียว</strong></span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q3" value="ค" />
+              <span><strong>ค)</strong> เป็น <strong>ล่าง 110 + บน 110</strong> (รวมจ่าย 220)</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- ข้อ 4 -->
+        <div class="q-card" data-q="q4">
+          <div class="q-title"><span class="q-num">ข้อ 4</span> ใต้หัวข้อ <code class="chip-code">ลบ</code> (2 ตัว) แบบเขียน 2 ยอด เช่น <code class="chip-code">79 = 44×40</code> ตัวไหนล่าง ตัวไหนบน?</div>
+          <div class="opt-list">
+            <label class="opt-label">
+              <input type="radio" name="q4" value="ก" />
+              <span><strong>ก)</strong> ตัวหน้า = <strong>ล่าง 44</strong> / ตัวหลัง = <strong>บน 40</strong></span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q4" value="ข" />
+              <span><strong>ข)</strong> ตัวหน้า = <strong>บน 44</strong> / ตัวหลัง = <strong>ล่าง 40</strong></span>
+            </label>
+          </div>
+        </div>
+
+        <!-- ข้อ 5 -->
+        <div class="q-card" data-q="q5">
+          <div class="q-title"><span class="q-num">ข้อ 5</span> เลขชุดกลับ <code class="chip-code">×3</code> / <code class="chip-code">×6</code> เช่น <code class="chip-code">229×3 = 66</code> ให้ระบบรวมยอดแบบไหน?</div>
+          <div class="opt-list">
+            <label class="opt-label">
+              <input type="radio" name="q5" value="ก" />
+              <span><strong>ก)</strong> แตกเป็น 3 เลข (<code class="chip-code">229=22</code>, <code class="chip-code">922=22</code>, <code class="chip-code">292=22</code>) บวกรวมกับเลขตรง และแบ่ง <strong>หัว 11 / ท้าย 11</strong></span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q5" value="ข" />
+              <span><strong>ข)</strong> แตกเป็น 3 เลข (<code class="chip-code">229=22</code>, <code class="chip-code">922=22</code>, <code class="chip-code">292=22</code>) แต่เป็น <strong>3 ตัวท้ายอย่างเดียว</strong> (ไม่แบ่งหัว-ท้าย)</span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q5" value="ค" />
+              <span><strong>ค)</strong> ไม่ต้องแตก คงไว้เป็นก้อน <code class="chip-code">229×3 = 66</code> เหมือนหน้าโพย</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- ข้อ 6 -->
+        <div class="q-card" data-q="q6">
+          <div class="q-title"><span class="q-num">ข้อ 6</span> เวลา <strong>ตัดยอดส่งเจ้ามือใหญ่ (เลข 3 ตัว)</strong> ส่งแบบไหน?</div>
+          <div class="opt-list">
+            <label class="opt-label">
+              <input type="radio" name="q6" value="ก" />
+              <span><strong>ก)</strong> ส่งแค่ <strong>2 ช่อง (เต็ง / โต๊ด)</strong> — เจ้ามือรับเป็นหัวท้ายในยอดเดียวกันอยู่แล้ว</span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q6" value="ข" />
+              <span><strong>ข)</strong> ต้องแยกส่ง <strong>4 ช่อง (หัวตรง / ท้ายตรง / โต๊ดหัว / โต๊ดท้าย)</strong> อิสระจากกัน</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- ข้อ 7 -->
+        <div class="q-card" data-q="q7">
+          <div class="q-title"><span class="q-num">ข้อ 7</span> ยอดที่มี <strong>เศษ .5</strong> (เช่น <code class="chip-code">16.5 บาท</code>) ตอนตัดส่งเจ้ามือ?</div>
+          <div class="opt-list">
+            <label class="opt-label">
+              <input type="radio" name="q7" value="ก" />
+              <span><strong>ก)</strong> ส่งมีเศษ <strong>.5</strong> ได้เลย เจ้ามือรับ</span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q7" value="ข" />
+              <span><strong>ข)</strong> ห้ามมีเศษ .5 ต้องส่งเป็นจำนวนเต็มเท่านั้น</span>
+            </label>
+          </div>
+          <input type="text" id="q7Other" class="inline-extra" placeholder="หมายเหตุเรื่องปัดเศษ (ถ้ามี เช่น ปัดขึ้น/ปัดลง/คูณ 2)" maxlength="250" />
+        </div>
+
+        <!-- ข้อ 8 -->
+        <div class="q-card" data-q="q8">
+          <div class="q-title"><span class="q-num">ข้อ 8</span> คำว่า <strong>"หัว"</strong> ใน <code class="chip-code">หท</code> ตรวจผลจากเลขไหนของกองสลาก?</div>
+          <div class="opt-list">
+            <label class="opt-label">
+              <input type="radio" name="q8" value="ก" />
+              <span><strong>ก)</strong> <strong>3 ตัวหน้าของรางวัลที่ 1</strong> (เช่น รางวัลที่ 1 = <code class="chip-code">945583</code> → หัว = 945, ท้าย = 583)</span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q8" value="ข" />
+              <span><strong>ข)</strong> <strong>รางวัลเลขหน้า 3 ตัว</strong> (2 รางวัลของกองสลาก)</span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q8" value="ค" />
+              <span><strong>ค)</strong> อื่นๆ (พิมพ์อธิบายด้านล่าง)</span>
+            </label>
+          </div>
+          <input type="text" id="q8Other" class="inline-extra" placeholder="ระบุที่มาของเลข 3 ตัวหัว (ถ้าเลือก ค)" maxlength="250" style="display:none;" />
+        </div>
+
+        <!-- ข้อ 9 -->
+        <div class="q-card" data-q="q9">
+          <div class="q-title"><span class="q-num">ข้อ 9</span> <strong>เรทจ่ายของร้าน</strong> &amp; วิธีคิดเงินโพยทวีคูณของ <code class="chip-code">11</code></div>
+          <div class="rate-grid">
+            <div class="rate-item">
+              <label for="rate3Straight">3 ตัวตรง (บาทละ)</label>
+              <input type="number" id="rate3Straight" class="text-in" value="500" min="1" max="5000" inputmode="numeric" />
+            </div>
+            <div class="rate-item">
+              <label for="rate3Toad">3 ตัวโต๊ด (บาทละ)</label>
+              <input type="number" id="rate3Toad" class="text-in" value="100" min="1" max="5000" inputmode="numeric" />
+            </div>
+            <div class="rate-item">
+              <label for="rate2Top">2 ตัวบน (บาทละ)</label>
+              <input type="number" id="rate2Top" class="text-in" value="70" min="1" max="1000" inputmode="numeric" />
+            </div>
+            <div class="rate-item">
+              <label for="rate2Bottom">2 ตัวล่าง (บาทละ)</label>
+              <input type="number" id="rate2Bottom" class="text-in" value="70" min="1" max="1000" inputmode="numeric" />
+            </div>
+          </div>
+          <div class="sub-q-label">โพยทวีคูณของ 11 (เช่น ซื้อ <code class="chip-code">11, 22, 33</code>) เวลาถูกคิดเงินรางวัลยังไง?</div>
+          <div class="opt-list">
+            <label class="opt-label">
+              <input type="radio" name="q9Basis" value="ก" />
+              <span><strong>ก)</strong> คูณจากยอดเต็มที่ซื้อ (เช่น ซื้อ 22 → <strong>22 × เรท</strong>)</span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q9Basis" value="ข" />
+              <span><strong>ข)</strong> คิดฐาน 10 (เช่น ซื้อ 11 คิด <strong>10 × เรท</strong>, ซื้อ 22 คิด <strong>20 × เรท</strong>)</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- ข้อ 10 -->
+        <div class="q-card" data-q="q10">
+          <div class="q-title"><span class="q-num">ข้อ 10</span> เวลาประกาศ <strong>เลขอั้น 50%</strong> (เช่น อั้น <code class="chip-code">68</code> หรือ <code class="chip-code">583</code>)</div>
+          <div class="opt-list">
+            <label class="opt-label">
+              <input type="radio" name="q10" value="ก" />
+              <span><strong>ก)</strong> อั้นพร้อมกันหมดทุกฝั่ง (2 ตัวอั้นทั้งบน-ล่าง / 3 ตัวอั้นทั้งตรง-โต๊ด)</span>
+            </label>
+            <label class="opt-label">
+              <input type="radio" name="q10" value="ข" />
+              <span><strong>ข)</strong> มีแยกอั้นเฉพาะบางฝั่ง (เช่น อั้นเฉพาะ 2 ตัวล่าง แต่ 2 ตัวบนจ่ายเต็ม)</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- หมายเหตุเพิ่มเติม -->
+        <div class="q-card is-answered">
+          <div class="q-title">📝 หมายเหตุเพิ่มเติมอื่นๆ (ไม่บังคับ)</div>
+          <textarea id="extraNote" class="text-in" rows="2" placeholder="เช่น กติกาพิเศษเพิ่มเติม หรือข้อความที่ไม่ใช่โพยให้ระบบข้าม..." maxlength="500"></textarea>
+        </div>
+
+        <div class="submit-bar">
+          <button type="submit" id="btnSubmit" class="btn btn-primary">✅ ส่งคำตอบเข้าระบบ</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- หน้าจอยืนยันหลังส่งคำตอบสำเร็จ -->
+    <div id="doneCard" class="done-card">
+      <h2 class="done-title">✅ บันทึกคำตอบเรียบร้อยแล้วครับ!</h2>
+      <p style="margin:0;color:var(--muted);font-size:14px;">ข้อมูลถูกส่งเข้าสู่ระบบแล้ว — ทีมพัฒนาสามารถดึงไปตั้งสูตรคำนวณได้ทันทีครับ 🙏</p>
+      <pre id="summaryPre" class="summary-pre"></pre>
+      <div class="done-actions">
+        <button type="button" class="btn btn-primary" onclick="copySummary()">📋 คัดลอกสรุปคำตอบส่งใน LINE</button>
+        <button type="button" class="btn btn-outline" onclick="reopenEdit()">✏️ แก้ไขคำตอบอีกครั้ง</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const QUESTION_KEYS = ['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8', 'q9Basis', 'q10'];
+
+    function getSelectedValue(name) {
+      const el = document.querySelector(`input[name="${name}"]:checked`);
+      return el ? el.value : '';
+    }
+
+    function updateProgressUi() {
+      let answered = 0;
+      for (const name of QUESTION_KEYS) {
+        const val = getSelectedValue(name);
+        const card = document.querySelector(`.q-card[data-q="${name === 'q9Basis' ? 'q9' : name}"]`);
+        if (card) {
+          card.classList.toggle('is-answered', Boolean(val));
+          if (val) card.classList.remove('is-missing');
+        }
+        if (val) answered += 1;
+      }
+
+      const q1Val = getSelectedValue('q1');
+      const q1Other = document.getElementById('q1Other');
+      if (q1Other) q1Other.style.display = q1Val === 'ค' ? 'block' : 'none';
+
+      const q8Val = getSelectedValue('q8');
+      const q8Other = document.getElementById('q8Other');
+      if (q8Other) q8Other.style.display = q8Val === 'ค' ? 'block' : 'none';
+
+      document.querySelectorAll('.opt-label').forEach(lbl => {
+        const radio = lbl.querySelector('input[type="radio"]');
+        lbl.classList.toggle('selected', Boolean(radio && radio.checked));
+      });
+
+      document.getElementById('progressText').textContent = `ตอบแล้ว ${answered} / 10 ข้อ`;
+      document.getElementById('progressFill').style.width = `${Math.round((answered / 10) * 100)}%`;
+    }
+
+    document.querySelectorAll('input[type="radio"]').forEach(r => {
+      r.addEventListener('change', updateProgressUi);
+    });
+    updateProgressUi();
+
+    function getOptionLabelText(name, val) {
+      const input = document.querySelector(`input[name="${name}"][value="${val}"]`);
+      return input ? input.parentElement.innerText.replace(/\s+/g, ' ').trim() : val;
+    }
+
+    document.getElementById('rulesQuizForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const errBanner = document.getElementById('errBanner');
+      errBanner.classList.remove('show');
+
+      const missing = [];
+      for (let i = 0; i < QUESTION_KEYS.length; i++) {
+        const name = QUESTION_KEYS[i];
+        if (!getSelectedValue(name)) {
+          missing.push(i + 1);
+          const card = document.querySelector(`.q-card[data-q="${name === 'q9Basis' ? 'q9' : name}"]`);
+          card?.classList.add('is-missing');
+        }
+      }
+
+      if (missing.length > 0) {
+        errBanner.textContent = `⚠️ กรุณาเลือกคำตอบให้ครบทุกข้อก่อนส่งครับ (ยังขาดข้อ: ${missing.join(', ')})`;
+        errBanner.classList.add('show');
+        const firstMissing = document.querySelector('.q-card.is-missing');
+        firstMissing?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+
+      const answers = {
+        q1_ht_two_amt: getSelectedValue('q1'),
+        q1_ht_two_amt_label: getOptionLabelText('q1', getSelectedValue('q1')),
+        q1_other: document.getElementById('q1Other').value.trim(),
+        q2_default_3d: getSelectedValue('q2'),
+        q2_default_3d_label: getOptionLabelText('q2', getSelectedValue('q2')),
+        q3_lb_single_amt: getSelectedValue('q3'),
+        q3_lb_single_amt_label: getOptionLabelText('q3', getSelectedValue('q3')),
+        q4_lb_two_amt: getSelectedValue('q4'),
+        q4_lb_two_amt_label: getOptionLabelText('q4', getSelectedValue('q4')),
+        q5_perm_expand: getSelectedValue('q5'),
+        q5_perm_expand_label: getOptionLabelText('q5', getSelectedValue('q5')),
+        q6_dealer_channels: getSelectedValue('q6'),
+        q6_dealer_channels_label: getOptionLabelText('q6', getSelectedValue('q6')),
+        q7_half_baht: getSelectedValue('q7'),
+        q7_half_baht_label: getOptionLabelText('q7', getSelectedValue('q7')),
+        q7_other: document.getElementById('q7Other').value.trim(),
+        q8_head_source: getSelectedValue('q8'),
+        q8_head_source_label: getOptionLabelText('q8', getSelectedValue('q8')),
+        q8_other: document.getElementById('q8Other').value.trim(),
+        q9_rates: {
+          threeStraight: Number(document.getElementById('rate3Straight').value) || 500,
+          threeToad: Number(document.getElementById('rate3Toad').value) || 100,
+          twoTop: Number(document.getElementById('rate2Top').value) || 70,
+          twoBottom: Number(document.getElementById('rate2Bottom').value) || 70
+        },
+        q9_mult11_basis: getSelectedValue('q9Basis'),
+        q9_mult11_basis_label: getOptionLabelText('q9Basis', getSelectedValue('q9Basis')),
+        q10_restricted_scope: getSelectedValue('q10'),
+        q10_restricted_scope_label: getOptionLabelText('q10', getSelectedValue('q10'))
+      };
+
+      const respondentName = document.getElementById('respondentName').value.trim();
+      const extraNote = document.getElementById('extraNote').value.trim();
+      const shortCode = [
+        `1${answers.q1_ht_two_amt}`,
+        `2${answers.q2_default_3d}`,
+        `3${answers.q3_lb_single_amt}`,
+        `4${answers.q4_lb_two_amt}`,
+        `5${answers.q5_perm_expand}`,
+        `6${answers.q6_dealer_channels}`,
+        `7${answers.q7_half_baht}`,
+        `8${answers.q8_head_source}`,
+        `9(${answers.q9_rates.threeStraight}/${answers.q9_rates.threeToad}/${answers.q9_rates.twoTop}/${answers.q9_rates.twoBottom})${answers.q9_mult11_basis}`,
+        `10${answers.q10_restricted_scope}`
+      ].join(' ');
+
+      const summaryText = [
+        `รหัสคำตอบ: ${shortCode}`,
+        respondentName ? `ผู้ตอบ: ${respondentName}` : '',
+        `1. หท 2 ยอด: ${answers.q1_ht_two_amt_label}${answers.q1_other ? ' — ' + answers.q1_other : ''}`,
+        `2. 3 ตัวไม่เขียน หท: ${answers.q2_default_3d_label}`,
+        `3. ลบ 1 ยอด: ${answers.q3_lb_single_amt_label}`,
+        `4. ลบ 2 ยอด: ${answers.q4_lb_two_amt_label}`,
+        `5. ชุดกลับ ×3/×6: ${answers.q5_perm_expand_label}`,
+        `6. ส่งเจ้ามือ 3 ตัว: ${answers.q6_dealer_channels_label}`,
+        `7. เศษ .5: ${answers.q7_half_baht_label}${answers.q7_other ? ' (' + answers.q7_other + ')' : ''}`,
+        `8. ที่มาเลขหัว: ${answers.q8_head_source_label}${answers.q8_other ? ' — ' + answers.q8_other : ''}`,
+        `9. เรทจ่าย: ตรง ${answers.q9_rates.threeStraight} / โต๊ด ${answers.q9_rates.threeToad} / 2บน ${answers.q9_rates.twoTop} / 2ล่าง ${answers.q9_rates.twoBottom} | ทวีคูณ 11: ${answers.q9_mult11_basis_label}`,
+        `10. เลขอั้น 50%: ${answers.q10_restricted_scope_label}`,
+        extraNote ? `หมายเหตุ: ${extraNote}` : ''
+      ].filter(Boolean).join('\n');
+
+      const btn = document.getElementById('btnSubmit');
+      btn.disabled = true;
+      btn.textContent = '⏳ กำลังบันทึกคำตอบ...';
+
+      try {
+        const res = await fetch('/api/public/rules-quiz', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ respondentName, answers, extraNote, summaryText })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'บันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+        }
+        document.getElementById('summaryPre').textContent = summaryText;
+        document.getElementById('quizFormWrap').style.display = 'none';
+        document.getElementById('doneCard').classList.add('show');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } catch (err) {
+        errBanner.textContent = `❌ ${err.message}`;
+        errBanner.classList.add('show');
+        errBanner.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '✅ ส่งคำตอบเข้าระบบ';
+      }
+    });
+
+    async function copySummary() {
+      const txt = document.getElementById('summaryPre').textContent;
+      try {
+        await navigator.clipboard.writeText(txt);
+        alert('คัดลอกสรุปคำตอบเรียบร้อยแล้วครับ!');
+      } catch {
+        alert('กดค้างที่ข้อความด้านบนเพื่อคัดลอกได้เลยครับ');
+      }
+    }
+
+    function reopenEdit() {
+      document.getElementById('doneCard').classList.remove('show');
+      document.getElementById('quizFormWrap').style.display = 'block';
+    }
+  </script>
+</body>
+</html>

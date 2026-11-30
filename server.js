@@ -59,10 +59,67 @@ function computeColumnSubtotalChecks(slip) {
 const PORT = process.env.PORT || 3088;
 const DATA_DIR = path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'db.json');
+const RULES_QUIZ_FILE = path.join(DATA_DIR, 'rules-quiz-answers.json');
 const SESSION_SECRET_FILE = path.join(DATA_DIR, '.session_secret');
 const ANTIGRAVITY_KEY_FILE = path.join(DATA_DIR, '.antigravity_key');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const UPLOADS_DIR = path.join(PUBLIC_DIR, 'uploads');
+
+const rulesQuizSubmitAttempts = new Map();
+const QUIZ_LIMIT_WINDOW_MS = 60 * 60 * 1000;
+const QUIZ_MAX_PER_HOUR = 20;
+
+function isQuizRateLimited(ip) {
+  const now = Date.now();
+  const entry = rulesQuizSubmitAttempts.get(ip);
+  if (!entry || now >= entry.resetAt) return false;
+  return entry.count >= QUIZ_MAX_PER_HOUR;
+}
+
+function recordQuizSubmit(ip) {
+  const now = Date.now();
+  for (const [k, v] of rulesQuizSubmitAttempts.entries()) {
+    if (now >= v.resetAt) rulesQuizSubmitAttempts.delete(k);
+  }
+  const existing = rulesQuizSubmitAttempts.get(ip);
+  if (!existing || now >= existing.resetAt) {
+    rulesQuizSubmitAttempts.set(ip, { count: 1, resetAt: now + QUIZ_LIMIT_WINDOW_MS });
+  } else {
+    existing.count += 1;
+  }
+}
+
+function loadRulesQuizSubmissions() {
+  try {
+    if (!fs.existsSync(RULES_QUIZ_FILE)) return [];
+    const parsed = JSON.parse(fs.readFileSync(RULES_QUIZ_FILE, 'utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRulesQuizSubmissions(list) {
+  const tmpFile = `${RULES_QUIZ_FILE}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpFile, JSON.stringify(list.slice(0, 50), null, 2), 'utf8');
+  fs.renameSync(tmpFile, RULES_QUIZ_FILE);
+}
+
+function sanitizeQuizValue(v, depth = 0) {
+  if (depth > 3) return null;
+  if (typeof v === 'string') return v.trim().slice(0, 500);
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (typeof v === 'boolean') return v;
+  if (Array.isArray(v)) return v.slice(0, 20).map(item => sanitizeQuizValue(item, depth + 1));
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const [k, val] of Object.entries(v).slice(0, 40)) {
+      out[String(k).slice(0, 80)] = sanitizeQuizValue(val, depth + 1);
+    }
+    return out;
+  }
+  return null;
+}
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -1543,6 +1600,7 @@ const server = http.createServer(async (req, res) => {
       (req.method === 'GET' && pathname === '/api/auth/me') ||
       (req.method === 'POST' && pathname === '/api/auth/login') ||
       (req.method === 'POST' && pathname === '/api/auth/logout') ||
+      (req.method === 'POST' && pathname === '/api/public/rules-quiz') ||
       (req.method === 'POST' && pathname === '/api/line/webhook');
 
     if (pathname.startsWith('/api/') && !isPublicApi) {
@@ -1571,6 +1629,81 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 403, { ok: false, error: 'Invalid Origin header' });
         }
       }
+    }
+
+    if (req.method === 'GET' && (pathname === '/q/rules-check' || pathname === '/q/rules-check/')) {
+      const quizHtmlPath = path.join(PUBLIC_DIR, 'rules-quiz.html');
+      if (fs.existsSync(quizHtmlPath)) {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'Pragma': 'no-cache',
+          'Expires': '0',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'SAMEORIGIN',
+          'Referrer-Policy': 'no-referrer',
+          'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet, noimageindex'
+        });
+        fs.createReadStream(quizHtmlPath).pipe(res);
+        return;
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/public/rules-quiz') {
+      const clientIp = getClientIp(req);
+      if (isQuizRateLimited(clientIp)) {
+        return sendJson(res, 429, { ok: false, error: 'ส่งแบบสอบถามถี่เกินไป กรุณารอสักครู่แล้วลองใหม่' });
+      }
+      const body = await parseJsonBody(req);
+      if (!body || typeof body !== 'object' || !body.answers || typeof body.answers !== 'object') {
+        return sendJson(res, 400, { ok: false, error: 'ข้อมูลคำตอบไม่ถูกต้อง' });
+      }
+      recordQuizSubmit(clientIp);
+      const respondentName = String(body.respondentName || '').trim().slice(0, 80);
+      const extraNote = String(body.extraNote || '').trim().slice(0, 500);
+      const summaryText = String(body.summaryText || '').trim().slice(0, 3000);
+      const answers = sanitizeQuizValue(body.answers);
+
+      const entry = {
+        id: `QUIZ-${Date.now()}`,
+        submittedAt: new Date().toISOString(),
+        respondentName: respondentName || 'เจ้าของร้าน',
+        answers,
+        extraNote,
+        summaryText
+      };
+      const list = loadRulesQuizSubmissions();
+      list.unshift(entry);
+      saveRulesQuizSubmissions(list);
+
+      try {
+        const db = loadDb();
+        appendAuditLog(
+          db,
+          entry.respondentName,
+          'ตอบแบบสอบถามกติกาหวย',
+          `บันทึกคำตอบ 10 ข้อเรียบร้อย (${entry.id})`
+        );
+        saveDb(db);
+        broadcastSseEvent('state_updated', { source: 'rules_quiz' });
+      } catch {}
+
+      return sendJson(res, 200, {
+        ok: true,
+        id: entry.id,
+        submittedAt: entry.submittedAt,
+        summaryText: entry.summaryText
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/antigravity/rules-quiz') {
+      const list = loadRulesQuizSubmissions();
+      return sendJson(res, 200, {
+        ok: true,
+        count: list.length,
+        latest: list[0] || null,
+        submissions: list
+      });
     }
 
     // API: Real-Time Server-Sent Events Stream (SSE)
