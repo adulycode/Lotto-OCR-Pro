@@ -267,13 +267,13 @@ function sanitizeSettings(s = {}) {
   return {
     ocrPriorityMode: s.ocrPriorityMode || 'auto_hybrid',
     geminiModel: s.geminiModel || 'gemini-2.5-pro',
-    permutationMode: s.permutationMode || 'expand',
+    permutationMode: s.permutationMode || 'keep_raw',
     useColumnSlicing: Boolean(s.useColumnSlicing),
     checkMultiplesOf11: s.checkMultiplesOf11 !== false,
     drawCutoffTime: s.drawCutoffTime || '14:30',
     nextDrawOpenTime: s.nextDrawOpenTime || '17:00',
     afterCutoffAction: s.afterCutoffAction || 'reject_until_open',
-    payoutRates: s.payoutRates || { threeStraight: 500, threeToad: 100, twoTop: 70, twoBottom: 70 },
+    payoutRates: s.payoutRates || { threeStraight: 550, threeToad: 110, twoTop: 65, twoBottom: 65 },
     riskLimits: s.riskLimits || { threeStraight: 100, threeToad: 100, threePerm: 132, twoTop: 30, twoBottom: 100 },
     hasGeminiApiKey: Boolean(effectiveGeminiKey),
     geminiApiKeyMasked: effectiveGeminiKey
@@ -838,12 +838,18 @@ function buildInitialDb() {
     ocrPriorityMode: 'auto_hybrid', // 'auto_hybrid' | 'antigravity_only' | 'api_only'
     geminiModel: 'gemini-2.5-pro',
     geminiApiKey: '',
-    permutationMode: 'expand',
+    permutationMode: 'keep_raw',
     useColumnSlicing: false,
     checkMultiplesOf11: true,
     drawCutoffTime: '14:30',        // เวลาปิดรับโพยในวันหวยออก (เช่น 14:30 น.)
     nextDrawOpenTime: '17:00',      // เวลาเริ่มตัดเข้าเป็นงวดถัดไปอัตโนมัติ (เช่น หลัง 17:00 น. ของวันหวยออก)
     afterCutoffAction: 'reject_until_open', // 'reject_until_open' = ปิดรับช่วงหวยออก แล้วเปิดรับงวดใหม่ตามเวลา, 'auto_next_draw' = ปัดเข้างวดหน้าทันที
+    payoutRates: {
+      threeStraight: 550,
+      threeToad: 110,
+      twoTop: 65,
+      twoBottom: 65
+    },
     riskLimits: {
       threeStraight: 100,
       threeToad: 100,
@@ -1356,6 +1362,9 @@ function saveDb(db) {
 function recalculateSlipItems(slip, settings) {
   if (slip.status === 'pending_antigravity') return slip;
   const newItems = (slip.items || []).map(it => {
+    const hadExplicitReview =
+      Boolean(it.needsReview) &&
+      (!Array.isArray(it.warnings) || it.warnings.length === 0 || Boolean(it.note));
     const parsed = parseAndValidateRow(
       {
         col: it.col || 1,
@@ -1365,7 +1374,7 @@ function recalculateSlipItems(slip, settings) {
         amtText: it.amtText || '',
         categoryHint: it.categoryHint || '3_top',
         note: it.note || '',
-        needsReview: Boolean(it.needsReview),
+        needsReview: hadExplicitReview,
         confidence: it.confidence ?? 0.99
       },
       settings
@@ -1373,16 +1382,17 @@ function recalculateSlipItems(slip, settings) {
     return {
       ...parsed,
       colHeader: it.colHeader || parsed.colHeader || '',
-      categoryHint: it.categoryHint || parsed.categoryHint || '3_top',
+      categoryHint: parsed.categoryHint || it.categoryHint || '3_top',
       box2d: it.box2d || null,
-      ocrOriginalNumText: it.ocrOriginalNumText || parsed.numText,
-      ocrOriginalAmtText: it.ocrOriginalAmtText || parsed.amtText
+      ocrOriginalNumText: it.ocrOriginalNumText || it.numText || parsed.numText,
+      ocrOriginalAmtText: it.ocrOriginalAmtText || it.amtText || parsed.amtText
     };
   });
   slip.items = newItems;
   slip.totalItems = newItems.filter(i => !i.isEmpty).length;
-  slip.totalMoney = newItems.reduce((s, i) => s + (i.rowTotalMoney || 0), 0);
+  slip.totalMoney = Math.round(newItems.reduce((s, i) => s + (i.rowTotalMoney || 0), 0) * 100) / 100;
   slip.reviewCount = newItems.filter(i => i.needsReview).length;
+  normalizeSlipVerificationStatus(slip);
   return slip;
 }
 
@@ -1606,7 +1616,7 @@ const server = http.createServer(async (req, res) => {
       (req.method === 'POST' && pathname === '/api/line/webhook');
 
     if (pathname.startsWith('/api/') && !isPublicApi) {
-      if (pathname.startsWith('/api/antigravity/')) {
+      if (pathname.startsWith('/api/antigravity/') || pathname === '/api/slips/recalculate-all') {
         if (!isAuthorizedAntigravityReq(req)) {
           return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
         }
@@ -1844,20 +1854,21 @@ const server = http.createServer(async (req, res) => {
         };
       });
 
+      const round2 = v => Math.round((Number(v) || 0) * 100) / 100;
       const drawLayoffs = (db.layoffs || []).filter(l => (l.drawId || currentDraw.id) === currentDraw.id);
       const approvedDrawSlips = drawSlips.filter(s => Boolean(s.humanApproved) && s.status !== 'pending_antigravity');
       const unapprovedDrawSlips = drawSlips.filter(s => !s.humanApproved || s.status === 'pending_antigravity');
-      const unapprovedMoney = unapprovedDrawSlips.reduce((sum, s) => sum + (s.totalMoney || 0), 0);
-      const totalAllSlipsMoney = drawSlips.reduce((sum, s) => sum + (s.totalMoney || 0), 0);
+      const unapprovedMoney = round2(unapprovedDrawSlips.reduce((sum, s) => sum + (s.totalMoney || 0), 0));
+      const totalAllSlipsMoney = round2(drawSlips.reduce((sum, s) => sum + (s.totalMoney || 0), 0));
 
       // Condition: บิลต้องได้รับการยืนยันการตรวจ OCR (humanApproved) ก่อนจึงจะนำตัวเลขเข้า Pool
       const aggregated = aggregateSlips(approvedDrawSlips, db.settings, currentDraw.restrictedNumbers, drawLayoffs);
       const winnerCheck = checkDrawWinners(approvedDrawSlips, currentDraw, db.settings, drawLayoffs);
-      const totalGrandMoney = approvedDrawSlips.reduce((sum, s) => sum + (s.totalMoney || 0), 0);
-      const totalFull100Money = aggregated.reduce((sum, a) => sum + (a.fullPayout100Amt || 0), 0);
-      const totalHalf50Money = aggregated.reduce((sum, a) => sum + (a.halfPayout50Amt || 0), 0);
-      const totalSentToDealerMoney = aggregated.reduce((sum, a) => sum + (a.alreadySentAmt || 0), 0);
-      const totalKeptByUsMoney = aggregated.reduce((sum, a) => sum + Math.max(0, (a.totalAmt || 0) - (a.alreadySentAmt || 0)), 0);
+      const totalGrandMoney = round2(approvedDrawSlips.reduce((sum, s) => sum + (s.totalMoney || 0), 0));
+      const totalFull100Money = round2(aggregated.reduce((sum, a) => sum + (a.fullPayout100Amt || 0), 0));
+      const totalHalf50Money = round2(aggregated.reduce((sum, a) => sum + (a.halfPayout50Amt || 0), 0));
+      const totalSentToDealerMoney = round2(aggregated.reduce((sum, a) => sum + (a.alreadySentAmt || 0), 0));
+      const totalKeptByUsMoney = round2(aggregated.reduce((sum, a) => sum + Math.max(0, (a.totalAmt || 0) - (a.alreadySentAmt || 0)), 0));
       const totalNewPendingMoney = totalKeptByUsMoney;
       const pendingNumbersCount = aggregated.filter(a => (a.totalAmt || 0) - (a.alreadySentAmt || 0) > 0).length;
 
@@ -2053,9 +2064,10 @@ const server = http.createServer(async (req, res) => {
         let categoryHint = String(item.categoryHint || '').trim();
         if (!categoryHint) {
           if (/โต๊ด/.test(header)) categoryHint = '3_toad';
-          else if (/ล[\.\-\s]?บ|ล่าง[\.\-\s]?บน/.test(header)) categoryHint = '2_bottom_top';
-          else if (/2\s*ล่าง|^ล่าง$/.test(header)) categoryHint = '2_bottom';
-          else if (/2\s*บน/.test(header)) categoryHint = '2_top';
+          else if (/บ[\.\-\s]?ล|บน[\.\-\s]?ล่าง/.test(header)) categoryHint = '2_top_bottom';
+          else if (/ล[\.\-\s]?บ|ล่าง[\.\-\s]?บน|ลบ/.test(header)) categoryHint = '2_bottom_top';
+          else if (/^(?:2\s*(?:ตัว)?)?\s*ล่าง$/.test(header)) categoryHint = '2_bottom';
+          else if (/^(?:2\s*(?:ตัว)?)?\s*บน$/.test(header)) categoryHint = '2_top';
           else categoryHint = '3_top';
         }
         const parsedRow = parseAndValidateRow(
@@ -2075,7 +2087,7 @@ const server = http.createServer(async (req, res) => {
         return {
           ...parsedRow,
           colHeader: item.colHeader || parsedRow.colHeader || '',
-          categoryHint,
+          categoryHint: parsedRow.categoryHint || categoryHint,
           box2d: Array.isArray(rawIt.box2d) && rawIt.box2d.length === 4 ? rawIt.box2d : null,
           ocrOriginalNumText: parsedRow.numText,
           ocrOriginalAmtText: parsedRow.amtText
@@ -2732,6 +2744,7 @@ const server = http.createServer(async (req, res) => {
             if (json?.status === true && resDate === drawDate && firstPrize.length === 6 && twoBottom.length === 2) {
               gloData = {
                 firstPrize,
+                threeHead: firstPrize.slice(0, 3),
                 threeTop: firstPrize.slice(-3),
                 twoTop: firstPrize.slice(-2),
                 twoBottom,
@@ -2770,13 +2783,15 @@ const server = http.createServer(async (req, res) => {
           });
         }
         const firstPrize = String(body.firstPrize || '').replace(/[^\d]/g, '').slice(0, 6);
+        let threeHead = String(body.threeHead || '').replace(/[^\d]/g, '').slice(0, 3);
+        if (!threeHead && firstPrize.length === 6) threeHead = firstPrize.slice(0, 3);
         let threeTop = String(body.threeTop || '').replace(/[^\d]/g, '').slice(0, 3);
         if (!threeTop && firstPrize.length === 6) threeTop = firstPrize.slice(-3);
         let twoTop = String(body.twoTop || '').replace(/[^\d]/g, '').slice(0, 2);
         if (!twoTop && threeTop.length >= 2) twoTop = threeTop.slice(-2);
         const twoBottom = String(body.twoBottom || '').replace(/[^\d]/g, '').slice(0, 2);
 
-        if (firstPrize.length !== 6 && threeTop.length !== 3 && twoTop.length !== 2 && twoBottom.length !== 2) {
+        if (firstPrize.length !== 6 && threeHead.length !== 3 && threeTop.length !== 3 && twoTop.length !== 2 && twoBottom.length !== 2) {
           return sendJson(res, 400, {
             ok: false,
             error: 'กรุณากรอกเลขรางวัลให้ถูกต้องก่อนกดคำนวณ'
@@ -2785,6 +2800,7 @@ const server = http.createServer(async (req, res) => {
 
         draw.winningResult = {
           firstPrize,
+          threeHead,
           threeTop,
           twoTop,
           twoBottom,
@@ -2905,7 +2921,7 @@ const server = http.createServer(async (req, res) => {
         db,
         getActorFromReq(req, body),
         'แก้ไขการตั้งค่าระบบ',
-        `บันทึกการตั้งค่า (โหมดชุดกลับ: ${s.permutationMode || 'expand'}, โหมด OCR: ${s.ocrPriorityMode || 'auto_hybrid'})`
+        `บันทึกการตั้งค่า (โหมดชุดกลับ: ${s.permutationMode || 'keep_raw'}, โหมด OCR: ${s.ocrPriorityMode || 'auto_hybrid'})`
       );
       saveDb(db);
       return sendJson(res, 200, { ok: true, settings: sanitizeSettings(db.settings) });
@@ -3535,6 +3551,103 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, slip });
     }
 
+    // API: Recalculate All Slips Under Updated Lottery Rules (Admin or x-antigravity-key)
+    if (req.method === 'POST' && pathname === '/api/slips/recalculate-all') {
+      const sessionUser = getFreshSessionUser(req);
+      const hasValidAgKey = Boolean(
+        req.headers['x-antigravity-key'] &&
+        safeEqualStr(req.headers['x-antigravity-key'], ANTIGRAVITY_KEY)
+      );
+      if ((!sessionUser || sessionUser.role !== 'admin') && !hasValidAgKey) {
+        return sendJson(res, 403, {
+          ok: false,
+          error: 'เฉพาะผู้ดูแลระบบ (Admin) หรือ Antigravity Key ที่ถูกต้องเท่านั้นที่สั่งคำนวณใหม่ทั้งหมดได้'
+        });
+      }
+
+      const body = await parseJsonBody(req);
+      const db = loadDb();
+      db.settings = db.settings || {};
+
+      if (typeof body.permutationMode === 'string' && ['keep_raw', 'expand'].includes(body.permutationMode)) {
+        db.settings.permutationMode = body.permutationMode;
+      }
+      if (body.payoutRates && typeof body.payoutRates === 'object') {
+        db.settings.payoutRates = {
+          ...(db.settings.payoutRates || {}),
+          ...body.payoutRates
+        };
+      }
+
+      const activeDrawId = body.drawId || db.currentDrawId;
+      const summarizeDraw = drawId => {
+        const round2 = v => Math.round((Number(v) || 0) * 100) / 100;
+        const slips = (db.slips || []).filter(s => s.drawId === drawId && s.status !== 'cancelled' && !s.isTrainingOnly);
+        const patternCounts = {};
+        let totalMoney = 0;
+        let approvedCount = 0;
+        let reviewCount = 0;
+        for (const s of slips) {
+          totalMoney = round2(totalMoney + (Number(s.totalMoney) || 0));
+          if (s.humanApproved) approvedCount += 1;
+          reviewCount += Number(s.reviewCount) || 0;
+          for (const it of s.items || []) {
+            if (it.isEmpty) continue;
+            const pt = it.patternType || 'unknown';
+            patternCounts[pt] = (patternCounts[pt] || 0) + 1;
+          }
+        }
+        return {
+          slipCount: slips.length,
+          approvedCount,
+          reviewCount,
+          totalMoney,
+          patternCounts
+        };
+      };
+
+      const before = summarizeDraw(activeDrawId);
+      const beforeSigMap = new Map();
+      for (const sl of db.slips || []) {
+        beforeSigMap.set(
+          sl.id,
+          (sl.items || []).map(it => `${it.baseNumber}|${it.patternType}|${it.straightAmt}|${it.toadAmt}|${it.bottomAmt}|${it.permTotalAmt}`)
+        );
+      }
+
+      for (const sl of db.slips || []) {
+        recalculateSlipItems(sl, db.settings);
+      }
+
+      let changedItemsCount = 0;
+      for (const sl of db.slips || []) {
+        const oldSigs = beforeSigMap.get(sl.id) || [];
+        (sl.items || []).forEach((it, idx) => {
+          const newSig = `${it.baseNumber}|${it.patternType}|${it.straightAmt}|${it.toadAmt}|${it.bottomAmt}|${it.permTotalAmt}`;
+          if (oldSigs[idx] !== newSig) changedItemsCount += 1;
+        });
+      }
+
+      const after = summarizeDraw(activeDrawId);
+      appendAuditLog(
+        db,
+        getActorFromReq(req, body),
+        'คำนวณบิลทั้งหมดใหม่ตามกติกา',
+        `คำนวณบิลใหม่ทั้งหมด (${db.slips.length} บิล, อัปเดตรายการ ${changedItemsCount} แถว, งวด ${activeDrawId}: ${after.slipCount} บิล ยอดรวม ${after.totalMoney.toLocaleString()} บาท)`
+      );
+      saveDb(db);
+      broadcastSseEvent('state_updated', { source: 'recalculate_all', drawId: activeDrawId });
+
+      return sendJson(res, 200, {
+        ok: true,
+        settings: sanitizeSettings(db.settings),
+        activeDrawId,
+        before,
+        after,
+        changedItemsCount
+      });
+    }
+
     // API: Update / Verify a Slip & Auto-Learn Handwriting Corrections!
     if (req.method === 'PUT' && pathname.startsWith('/api/slips/')) {
       const slipId = decodeURIComponent(pathname.replace('/api/slips/', ''));
@@ -3649,7 +3762,7 @@ const server = http.createServer(async (req, res) => {
           return {
             ...parsed,
             colHeader: it.colHeader || prev?.colHeader || parsed.colHeader || '',
-            categoryHint: it.categoryHint || prev?.categoryHint || parsed.categoryHint || '3_top',
+            categoryHint: parsed.categoryHint || it.categoryHint || prev?.categoryHint || '3_top',
             box2d: prev?.box2d || it.box2d || null,
             ocrOriginalNumText: newNum,
             ocrOriginalAmtText: newAmt
@@ -3658,7 +3771,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       slip.totalItems = slip.items.filter(i => !i.isEmpty).length;
-      slip.totalMoney = slip.items.reduce((s, i) => s + (i.rowTotalMoney || 0), 0);
+      slip.totalMoney = Math.round(slip.items.reduce((s, i) => s + (i.rowTotalMoney || 0), 0) * 100) / 100;
       slip.reviewCount = slip.items.filter(i => i.needsReview).length;
 
       const actorName = getActorFromReq(req, body);
@@ -4408,21 +4521,22 @@ const server = http.createServer(async (req, res) => {
       const roundNumber = existingInDraw.length + 1;
 
       const dealerName = (body.dealerName || 'เจ้ามือสายใหญ่ #1').trim();
+      const round2 = v => Math.round((Number(v) || 0) * 100) / 100;
       const items = (body.items || [])
         .map(it => ({
           number: String(it.number || '').trim(),
           betChannel: String(it.betChannel || '').trim(),
           channelLabel: String(it.channelLabel || '').trim(),
-          sendTotal: Math.max(0, Number(it.sendTotal) || 0),
-          keepTotal: Math.max(0, Number(it.keepTotal) || 0),
+          sendTotal: round2(Math.max(0, Number(it.sendTotal) || 0)),
+          keepTotal: round2(Math.max(0, Number(it.keepTotal) || 0)),
           isRestricted: Boolean(it.isRestricted),
           payoutPercent: Number(it.payoutPercent) || 100,
           typeDesc: it.typeDesc || ''
         }))
         .filter(it => it.number && it.sendTotal > 0);
 
-      const totalLayoffMoney = items.reduce((s, i) => s + i.sendTotal, 0);
-      const totalKeptMoney = items.reduce((s, i) => s + i.keepTotal, 0);
+      const totalLayoffMoney = round2(items.reduce((s, i) => s + i.sendTotal, 0));
+      const totalKeptMoney = round2(items.reduce((s, i) => s + i.keepTotal, 0));
 
       const newLayoff = {
         id: `LAYOFF-${Date.now().toString().slice(-6)}`,

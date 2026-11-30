@@ -770,7 +770,7 @@ function renderHeaderAndKpis() {
     }
   });
 
-  const isExpand = settings.permutationMode !== 'keep_raw';
+  const isExpand = settings.permutationMode === 'expand';
   document.getElementById('btnModeExpand')?.classList.toggle('active', isExpand);
   document.getElementById('btnModeRaw')?.classList.toggle('active', !isExpand);
 
@@ -1603,7 +1603,7 @@ function renderAggregatedTable() {
         : (item.permMult || (item.digitCount === 2 ? 2 : 6));
 
       const customerNames = Array.from(new Set(item.contributors.map(c => c.customerName))).join(', ');
-      const isExpandMode = appState.settings?.permutationMode !== 'keep_raw';
+      const isExpandMode = appState.settings?.permutationMode === 'expand';
       const hasPermDoors = isExpandMode && Array.isArray(item.permBreakdown) && item.permBreakdown.length > 0 && item.threePermRawAmt > 0;
       const isPermExpanded = expandedPermDropdownKeys.has(item.key);
       const avgDoorVal = hasPermDoors ? +(item.threePermRawAmt / item.permBreakdown.length).toFixed(2) : 0;
@@ -2173,12 +2173,12 @@ function quickFillLayoffRow(key, maxRemaining) {
 
 function onInlineLayoffInput(key, rawVal, maxRemaining, inputEl) {
   const trimmed = String(rawVal ?? '').trim();
-  const maxRem = Math.max(0, Number(maxRemaining) || 0);
+  const maxRem = Math.round(Math.max(0, Number(maxRemaining) || 0) * 100) / 100;
   if (trimmed === '' || Number(trimmed) <= 0 || Number.isNaN(Number(trimmed))) {
     selectedLayoffKeys.delete(key);
     delete customLayoffAmounts[key];
   } else {
-    let numVal = Math.round(Number(trimmed));
+    let numVal = Math.round(Number(trimmed) * 100) / 100;
     if (numVal > maxRem) {
       numVal = maxRem;
       if (inputEl) inputEl.value = String(numVal);
@@ -2195,11 +2195,11 @@ function onInlineLayoffInput(key, rawVal, maxRemaining, inputEl) {
 }
 
 function computeDefaultSendForNewPending(row, mode) {
-  const newAmt = row.remainingAmt ?? row.newPendingAmt ?? 0;
+  const newAmt = Math.round((row.remainingAmt ?? row.newPendingAmt ?? 0) * 100) / 100;
   if (newAmt <= 0) return 0;
 
   if (mode === 'split_half') {
-    return Math.round(newAmt / 2);
+    return Math.round((newAmt / 2) * 2) / 2;
   }
   return newAmt;
 }
@@ -2252,9 +2252,9 @@ function updateLayoffLiveSummaryOnly(changedKey, maxRem, inputEl) {
     const keepCell = document.getElementById(`layoffKeepCell_${safeId}`);
     const isSel = selectedLayoffKeys.has(changedKey);
     const sendVal = isSel
-      ? Math.min(maxRem, Math.max(0, Number(customLayoffAmounts[changedKey]) || 0))
+      ? Math.round(Math.min(maxRem, Math.max(0, Number(customLayoffAmounts[changedKey]) || 0)) * 100) / 100
       : 0;
-    const keepAfter = Math.max(0, maxRem - sendVal);
+    const keepAfter = Math.round(Math.max(0, maxRem - sendVal) * 100) / 100;
     if (tr) tr.classList.toggle('selected-row', isSel && sendVal > 0);
     if (chk) chk.checked = isSel;
     if (inputEl) inputEl.classList.toggle('has-value', sendVal > 0);
@@ -2273,9 +2273,9 @@ function updateLayoffLiveSummaryOnly(changedKey, maxRem, inputEl) {
     if (!selectedLayoffKeys.has(row.key) || !row.hasNewPending) continue;
     const sendAmt = getEffectiveSendForRow(row, mode);
     if (sendAmt <= 0) continue;
-    const keepAmt = Math.max(0, row.remainingAmt - sendAmt);
-    totalSendThisRound += sendAmt;
-    totalKeepSelected += keepAmt;
+    const keepAmt = Math.round(Math.max(0, row.remainingAmt - sendAmt) * 100) / 100;
+    totalSendThisRound = Math.round((totalSendThisRound + sendAmt) * 100) / 100;
+    totalKeepSelected = Math.round((totalKeepSelected + keepAmt) * 100) / 100;
     activeRows.push({
       key: row.key,
       number: row.number,
@@ -2416,7 +2416,7 @@ function renderLayoffBuilder() {
         .map(row => {
           const isChecked = selectedLayoffKeys.has(row.key) && row.hasNewPending;
           const sendVal = isChecked ? getEffectiveSendForRow(row, mode) : 0;
-          const keepAfter = Math.max(0, (row.remainingAmt || 0) - sendVal);
+          const keepAfter = Math.round(Math.max(0, (row.remainingAmt || 0) - sendVal) * 100) / 100;
           const safeId = safeLayoffDomId(row.key);
           const jsKey = escapeJsArg(row.key);
           const payoutPct = row.restrictedRule?.payoutPercent || 50;
@@ -2437,7 +2437,7 @@ function renderLayoffBuilder() {
                   class="cell-input layoff-inline-input ${sendVal > 0 ? 'has-value' : ''}"
                   min="0"
                   max="${row.remainingAmt}"
-                  step="1"
+                  step="0.5"
                   value="${isChecked ? sendVal : ''}"
                   placeholder="0"
                   oninput="onInlineLayoffInput('${jsKey}', this.value, ${row.remainingAmt}, this)"
@@ -2603,7 +2603,7 @@ function buildCurrentRoundLayoffRows() {
     if (!selectedLayoffKeys.has(row.key) || !row.hasNewPending) continue;
     const newAmt = row.remainingAmt || 0;
     const sendTotal = getEffectiveSendForRow(row, mode);
-    const keepTotal = Math.max(0, newAmt - sendTotal);
+    const keepTotal = Math.round(Math.max(0, newAmt - sendTotal) * 100) / 100;
     rows.push({
       number: row.number,
       digitCount: row.digitCount,
@@ -6338,6 +6338,8 @@ async function runDirectOcrUpload() {
 function onFirstPrizeInput(val) {
   const clean = String(val || '').replace(/[^\d]/g, '').slice(0, 6);
   if (clean.length === 6) {
+    const hEl = document.getElementById('winThreeHeadInput');
+    if (hEl) hEl.value = clean.slice(0, 3);
     document.getElementById('winThreeTopInput').value = clean.slice(-3);
     document.getElementById('winTwoTopInput').value = clean.slice(-2);
   }
@@ -6388,6 +6390,7 @@ async function clearWinningResult() {
 
 async function saveManualWinningResult() {
   const firstPrize = document.getElementById('winFirstPrizeInput').value.trim();
+  const threeHead = document.getElementById('winThreeHeadInput')?.value.trim() || '';
   const threeTop = document.getElementById('winThreeTopInput').value.trim();
   const twoTop = document.getElementById('winTwoTopInput').value.trim();
   const twoBottom = document.getElementById('winTwoBottomInput').value.trim();
@@ -6399,6 +6402,7 @@ async function saveManualWinningResult() {
       drawId: appState.currentDrawId,
       action: 'manual',
       firstPrize,
+      threeHead,
       threeTop,
       twoTop,
       twoBottom
@@ -6427,11 +6431,16 @@ function renderWinnersTab() {
   const hasResult = Boolean(win.hasWinningResult);
 
   const fpEl = document.getElementById('winFirstPrizeInput');
+  const thEl = document.getElementById('winThreeHeadInput');
   const ttEl = document.getElementById('winThreeTopInput');
   const t2El = document.getElementById('winTwoTopInput');
   const b2El = document.getElementById('winTwoBottomInput');
   if (fpEl) {
     fpEl.value = hasResult ? (win.firstPrize || '') : '';
+    if (thEl) {
+      thEl.value = hasResult ? (win.threeHead || '') : '';
+      thEl.disabled = isFuture;
+    }
     ttEl.value = hasResult ? (win.threeTop || '') : '';
     t2El.value = hasResult ? (win.twoTop || '') : '';
     b2El.value = hasResult ? (win.twoBottom || '') : '';
@@ -6469,12 +6478,13 @@ function renderWinnersTab() {
     } else if (!hasResult) {
       srcEl.textContent = `ยังไม่มีผลรางวัลงวดนี้ (${drawTitle}) — กดดึงผลจริงจากกองสลากหรือกรอกเลขรางวัลเมื่อออกผลแล้ว`;
     } else {
-      srcEl.textContent = `${win.source || 'ผลรางวัลจริง'} • 3 ตัวบน: ${win.threeTop || '-'} (โต๊ด: ${(win.threeTopPerms || []).join(', ')}) • 2 ตัวบน: ${win.twoTop || '-'} • 2 ตัวล่าง: ${win.twoBottom || '-'}`;
+      srcEl.textContent = `${win.source || 'ผลรางวัลจริง'} • 3 ตัวหัว: ${win.threeHead || '-'} (โต๊ด: ${(win.threeHeadPerms || []).join(', ')}) • 3 ตัวท้าย: ${win.threeTop || '-'} (โต๊ด: ${(win.threeTopPerms || []).join(', ')}) • 2 ตัวบน: ${win.twoTop || '-'} • 2 ตัวล่าง: ${win.twoBottom || '-'}`;
     }
   }
 
   const kpiCnt = document.getElementById('winKpiTicketCount');
   if (kpiCnt) {
+    const rates = wc.payoutRates || appState.settings?.payoutRates || { threeStraight: 550, threeToad: 110, twoTop: 65, twoBottom: 65 };
     kpiCnt.textContent = `${tickets.length} รายการ`;
     document.getElementById('winKpiRunnerCount').textContent = `จากเด็กโพย ${runners.length} คน`;
     document.getElementById('winKpiTotalPayout').textContent = `${(fin.totalCustomerPayout || 0).toLocaleString()} ฿`;
@@ -6484,6 +6494,10 @@ function renderWinnersTab() {
         : `ไม่มีรายการที่ติดหัก 50%`;
     document.getElementById('winKpiDealerRecovery').textContent = `${(fin.totalDealerRecovery || 0).toLocaleString()} ฿`;
     document.getElementById('winKpiNetOutPocket').textContent = `${(fin.netOutOfPocketPayout || 0).toLocaleString()} ฿`;
+    const ratesEl = document.getElementById('winKpiTierRates');
+    if (ratesEl) {
+      ratesEl.textContent = `เรทจ่าย: 3 ตัวตรง×${rates.threeStraight ?? 550} (หท 50/50) | โต๊ด×${rates.threeToad ?? 110} | 2 ตัวบน×${rates.twoTop ?? 65} ล่าง×${rates.twoBottom ?? 65}`;
+    }
   }
 
   const tbody = document.getElementById('winningTicketsTableBody');
@@ -6627,7 +6641,7 @@ function exportWinnersExcel() {
       <table style="border-collapse:collapse;width:100%;">
         <tr>
           <td colspan="9" style="font-size:15pt;font-weight:bold;background:#1e293b;color:#ffffff;padding:10px;text-align:center;">
-            สรุปรายชื่อผู้ถูกรางวัล — ${escapeHtml(drawTitle)} (3 ตัวบน: ${win.threeTop} | 2 ตัวล่าง: ${win.twoBottom})
+            สรุปรายชื่อผู้ถูกรางวัล — ${escapeHtml(drawTitle)} (3 ตัวหัว: ${win.threeHead || '-'} | 3 ตัวท้าย: ${win.threeTop || '-'} | 2 ตัวบน: ${win.twoTop || '-'} | 2 ตัวล่าง: ${win.twoBottom || '-'})
           </td>
         </tr>
         <tr style="background:#334155;color:#ffffff;font-weight:bold;">
@@ -7150,8 +7164,15 @@ function populateSettingsForm() {
     document.getElementById('settingOcrPriorityMode').value = s.ocrPriorityMode || 'auto_hybrid';
   }
   document.getElementById('settingGeminiModel').value = s.geminiModel || 'gemini-2.5-pro';
-  document.getElementById('settingPermMode').value = s.permutationMode || 'expand';
+  document.getElementById('settingPermMode').value = s.permutationMode || 'keep_raw';
   document.getElementById('settingCheck11').checked = s.checkMultiplesOf11 !== false;
+  const rates = s.payoutRates || {};
+  if (document.getElementById('settingRate3Straight')) {
+    document.getElementById('settingRate3Straight').value = rates.threeStraight ?? 550;
+    document.getElementById('settingRate3Toad').value = rates.threeToad ?? 110;
+    document.getElementById('settingRate2Top').value = rates.twoTop ?? 65;
+    document.getElementById('settingRate2Bottom').value = rates.twoBottom ?? 65;
+  }
   if (document.getElementById('settingDrawCutoffTime')) {
     document.getElementById('settingDrawCutoffTime').value = s.drawCutoffTime || '14:30';
     document.getElementById('settingNextDrawOpenTime').value = s.nextDrawOpenTime || '17:00';
@@ -7212,6 +7233,12 @@ async function saveSettingsFromForm() {
     geminiModel: document.getElementById('settingGeminiModel').value,
     permutationMode: document.getElementById('settingPermMode').value,
     checkMultiplesOf11: document.getElementById('settingCheck11').checked,
+    payoutRates: {
+      threeStraight: Math.max(1, Number(document.getElementById('settingRate3Straight')?.value) || 550),
+      threeToad: Math.max(1, Number(document.getElementById('settingRate3Toad')?.value) || 110),
+      twoTop: Math.max(1, Number(document.getElementById('settingRate2Top')?.value) || 65),
+      twoBottom: Math.max(1, Number(document.getElementById('settingRate2Bottom')?.value) || 65)
+    },
     drawCutoffTime: document.getElementById('settingDrawCutoffTime')?.value || '14:30',
     nextDrawOpenTime: document.getElementById('settingNextDrawOpenTime')?.value || '17:00',
     afterCutoffAction: document.getElementById('settingAfterCutoffAction')?.value || 'reject_until_open'

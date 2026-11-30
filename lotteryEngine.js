@@ -1,5 +1,9 @@
 // Core Lottery Parsing, 4-Layer Mathematical Validation, Time-Based Restricted Numbers (100% vs 50%) & Aggregation Engine
 
+function roundMoney(v) {
+  return Math.round((Number(v) || 0) * 100) / 100;
+}
+
 function normalizeHandwritingAmount(raw) {
   if (!raw) return '';
   let s = String(raw).trim();
@@ -53,7 +57,7 @@ function parseAndValidateRow({ col = 1, row = 1, colHeader = '', numText = '', a
   let cleanAmt = normalizeHandwritingAmount(amtText);
 
   // If cleanNum contains an inline "=total" expression (e.g., "922×3=99" or "236×6=132" or "514=33×30"), split it into cleanNum and cleanAmt
-  const inlineEqMatch = cleanNum.match(/^(\d{2,3}(?:×\d+)?)[=:](\d+(?:×\d+)?)$/);
+  const inlineEqMatch = cleanNum.match(/^(\d{2,3}(?:×\d+)?)[=:](\d+(?:\.\d+)?(?:×\d+(?:\.\d+)?)?)$/);
   if (inlineEqMatch) {
     cleanNum = inlineEqMatch[1];
     if (!cleanAmt || cleanAmt === inlineEqMatch[2] || cleanAmt === `=${inlineEqMatch[2]}`) {
@@ -62,7 +66,7 @@ function parseAndValidateRow({ col = 1, row = 1, colHeader = '', numText = '', a
   }
 
   // If cleanAmt starts with "×3=264" or "×6=132" (where the permutation multiplier was written inside the amount box across the column divider)
-  const amtPermMatch = cleanAmt.match(/^×(\d+)[=:]?(\d+)$/);
+  const amtPermMatch = cleanAmt.match(/^×(\d+)[=:]?(\d+(?:\.\d+)?)$/);
   if (amtPermMatch) {
     if (!/×\d+$/.test(cleanNum)) {
       cleanNum = `${cleanNum}×${amtPermMatch[1]}`;
@@ -127,9 +131,9 @@ function parseAndValidateRow({ col = 1, row = 1, colHeader = '', numText = '', a
   let patternLabel = '';
   let rowTotalMoney = 0;
 
-  const amtMatch = cleanAmt.match(/^(\d+)(?:×(\d+))?$/);
-  const amt1 = amtMatch ? parseInt(amtMatch[1], 10) : 0;
-  const amt2 = amtMatch && amtMatch[2] !== undefined ? parseInt(amtMatch[2], 10) : null;
+  const amtMatch = cleanAmt.match(/^(\d+(?:\.\d+)?)(?:×(\d+(?:\.\d+)?))?$/);
+  const amt1 = amtMatch ? roundMoney(parseFloat(amtMatch[1])) : 0;
+  const amt2 = amtMatch && amtMatch[2] !== undefined ? roundMoney(parseFloat(amtMatch[2])) : null;
 
   if (!amtMatch) {
     warnings.push(`รูปแบบยอดเงิน "${amtText}" อ่านไม่ชัดเจน`);
@@ -176,6 +180,18 @@ function parseAndValidateRow({ col = 1, row = 1, colHeader = '', numText = '', a
     }
   } else if (isTwoDigit) {
     const perms = getUniquePermutations2(baseNumber);
+    const trimmedHeader = String(colHeader || '').trim();
+    const isExplicitTopFirst =
+      categoryHint === '2_top_bottom' ||
+      categoryHint === '2_top_bottom_split' ||
+      /บ[\.\-\s]?ล|บน[\.\-\s]?ล่าง/.test(trimmedHeader);
+    const isExplicitTwoTop =
+      categoryHint === '2_top' ||
+      (/^(?:2\s*(?:ตัว)?)?\s*บน$/.test(trimmedHeader) && !/ล่าง|ล[\.\-\s]?บ|บ[\.\-\s]?ล/.test(trimmedHeader));
+    const isExplicitTwoBottom =
+      categoryHint === '2_bottom' ||
+      (/^(?:2\s*(?:ตัว)?)?\s*ล่าง$/.test(trimmedHeader) && !/บน|ล[\.\-\s]?บ|บ[\.\-\s]?ล/.test(trimmedHeader));
+
     if (permMult === 2) {
       patternType = '2_perm_2';
       patternLabel = '2 ตัวชุดกลับ (×2)';
@@ -188,48 +204,47 @@ function parseAndValidateRow({ col = 1, row = 1, colHeader = '', numText = '', a
         warnings.push(`ยอดเงิน ${permTotalAmt} บาท หาร 2 ประตูไม่ลงตัว`);
       }
     } else if (amt2 !== null) {
-      if (categoryHint === '2_bottom_top' || categoryHint === '2_bottom_top_split' || /ล[\.\-\s]?บ|ล่าง[\.\-\s]?บน/.test(colHeader)) {
-        patternType = '2_top_bottom';
-        patternLabel = '2 ตัว (ล่าง×บน)';
-        bottomAmt = amt1;
-        straightAmt = amt2;
-        rowTotalMoney = amt1 + amt2;
-      } else {
+      if (isExplicitTopFirst) {
         patternType = '2_top_bottom';
         patternLabel = '2 ตัว (บน×ล่าง)';
         straightAmt = amt1;
         bottomAmt = amt2;
-        rowTotalMoney = amt1 + amt2;
-      }
-    } else if ((categoryHint === '2_bottom_top_split' || categoryHint === '2_top_bottom_split') && amt1 > 0) {
-      const isBottomFirst = categoryHint === '2_bottom_top_split';
-      if (amt1 % 2 === 0) {
-        const half = amt1 / 2;
-        bottomAmt = half;
-        straightAmt = half;
-        rowTotalMoney = amt1;
-        cleanAmt = `${half}×${half}`;
-        categoryHint = isBottomFirst ? '2_bottom_top' : '2_top_bottom';
+        rowTotalMoney = roundMoney(amt1 + amt2);
+        categoryHint = '2_top_bottom';
       } else {
-        const half = +(amt1 / 2).toFixed(2);
-        bottomAmt = half;
-        straightAmt = half;
-        rowTotalMoney = amt1;
-        cleanAmt = `${half}×${half}`;
-        warnings.push(`ยอด ${amt1} บาท ในหมวด${isBottomFirst ? 'ล่างบน (ลบ)' : 'บนล่าง (บล)'} หาร 2 ไม่ลงตัว (${half}×${half}) กรุณาตรวจสอบ`);
+        patternType = '2_top_bottom';
+        patternLabel = '2 ตัว (ล่าง×บน)';
+        bottomAmt = amt1;
+        straightAmt = amt2;
+        rowTotalMoney = roundMoney(amt1 + amt2);
+        categoryHint = '2_bottom_top';
       }
-      patternType = '2_top_bottom';
-      patternLabel = isBottomFirst ? '2 ตัว (ล่าง×บน)' : '2 ตัว (บน×ล่าง)';
-    } else if (categoryHint === '2_bottom' || categoryHint === '2_bottom_top' || /ล่าง|ล[\.\-\s]?บ/.test(colHeader)) {
-      patternType = '2_bottom';
-      patternLabel = '2 ตัวล่าง';
-      bottomAmt = amt1;
-      rowTotalMoney = amt1;
-    } else {
+    } else if (isExplicitTwoTop) {
       patternType = '2_top';
       patternLabel = '2 ตัวบน';
       straightAmt = amt1;
       rowTotalMoney = amt1;
+      categoryHint = '2_top';
+    } else if (isExplicitTwoBottom) {
+      patternType = '2_bottom';
+      patternLabel = '2 ตัวล่าง';
+      bottomAmt = amt1;
+      rowTotalMoney = amt1;
+      categoryHint = '2_bottom';
+    } else {
+      const half = roundMoney(amt1 / 2);
+      bottomAmt = half;
+      straightAmt = half;
+      rowTotalMoney = roundMoney(amt1);
+      if (amt1 > 0) {
+        cleanAmt = `${half}×${half}`;
+      }
+      if (Math.abs(half * 2 - Math.round(half * 2)) > 0.001) {
+        warnings.push(`ยอด ${amt1} บาท ในหมวด${isExplicitTopFirst ? 'บนล่าง (บล)' : 'ล่างบน (ลบ)'} หาร 2 แล้วมีเศษ (${half}×${half}) กรุณาตรวจสอบ`);
+      }
+      patternType = '2_top_bottom';
+      patternLabel = isExplicitTopFirst ? '2 ตัว (บน×ล่าง)' : '2 ตัว (ล่าง×บน)';
+      categoryHint = isExplicitTopFirst ? '2_top_bottom' : '2_bottom_top';
     }
   } else {
     patternType = 'invalid';
@@ -240,7 +255,11 @@ function parseAndValidateRow({ col = 1, row = 1, colHeader = '', numText = '', a
   const enforceEleven = settings.checkMultiplesOf11 !== false;
   if (enforceEleven && rowTotalMoney > 0) {
     const checkUnit = (val, label) => {
-      if (val > 0 && val % 11 !== 0 && val % 12 !== 0 && val % 10 !== 0 && val % 5 !== 0 && val % 2 !== 0) {
+      if (val <= 0) return;
+      const effectiveVal = Number.isInteger(val)
+        ? val
+        : (Math.abs(val * 2 - Math.round(val * 2)) < 0.001 ? Math.round(val * 2) : val);
+      if (effectiveVal % 11 !== 0 && effectiveVal % 12 !== 0 && effectiveVal % 10 !== 0 && effectiveVal % 5 !== 0 && effectiveVal % 2 !== 0) {
         warnings.push(`ยอด ${label} (${val} บาท) ไม่ใช่ทวีคูณของ 11, 12, 10 หรือ 5 บาท กรุณาเช็ครูปต้นฉบับ`);
       }
     };
@@ -314,6 +333,9 @@ function parseFreeTextMessage(text, settings = {}) {
     if (/^(?:2\s*)?(?:บ\.?ล\.?|บ[\-\s]?ล\.?|บน[\-\s]?ล่าง)$/.test(compact)) {
       return { categoryHint: '2_top_bottom_split', colHeader: 'บ.ล.' };
     }
+    if (/^2\s*(?:ตัว)?\s*บน$/.test(compact)) {
+      return { categoryHint: '2_top', colHeader: '2 บน' };
+    }
     if (/^(?:(?:3|2)\s*(?:ตัว)?\s*)?(?:ห\.?ท\.?(?:\s*ที่)?\s*\d*|ห[\-\s]?ท\.?\d*|หัว[\-\s]?ท้าย(?:\s*ที่)?\s*\d*|บน)$/.test(compact)) {
       return { categoryHint: '3_top', colHeader: 'ห.ท.' };
     }
@@ -381,6 +403,9 @@ function parseFreeTextMessage(text, settings = {}) {
     } else if (/หัว[\-\s]?ท้าย|ห[\.\-\s]?ท\.?\d*/.test(line) || /(?:^|\s)หท\d*(?=\s|$|\d)/.test(line)) {
       lineCategoryHint = '3_top';
       lineColHeader = 'ห.ท.';
+    } else if (/2\s*(?:ตัว)?\s*บน/.test(line) && !/ล่าง/.test(line)) {
+      lineCategoryHint = '2_top';
+      lineColHeader = '2 บน';
     } else if (/ล่าง/.test(line) && !/บน/.test(line)) {
       lineCategoryHint = '2_bottom';
       lineColHeader = '2 ล่าง';
@@ -399,7 +424,7 @@ function parseFreeTextMessage(text, settings = {}) {
     if (parts.length >= 2) {
       const numText = parts[0];
       const amtText = parts[1];
-      if (/^\d{2,3}(?:[xX×\*][236])?$/.test(numText) && /^\d+(?:[xX×\*+]\d+)?$/.test(amtText)) {
+      if (/^\d{2,3}(?:[xX×\*][236])?$/.test(numText) && /^\d+(?:\.\d+)?(?:[xX×\*+]\d+(?:\.\d+)?)?$/.test(amtText)) {
         items.push(
           parseAndValidateRow(
             {
@@ -462,7 +487,7 @@ function evaluateNumberRestriction(number, slipCreatedAt, restrictedList = []) {
  * AND calculates Incremental Layoff Ledger (ส่งเจ้ามือไปแล้ว / เก็บไว้ที่เราแล้ว / ยอดเข้ามาใหม่รอดำเนินการ).
  */
 function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = []) {
-  const permutationMode = settings.permutationMode || 'expand';
+  const permutationMode = settings.permutationMode || 'keep_raw';
   const limits = settings.riskLimits || {
     threeStraight: 100,
     threeToad: 100,
@@ -660,8 +685,8 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
               : getUniquePermutations3(item.baseNumber);
           const eachAmt = +(item.permTotalAmt / perms.length).toFixed(2);
 
-          entry.threePermRawAmt += item.permTotalAmt;
-          entry.totalAmt += item.permTotalAmt;
+          entry.threePermRawAmt = roundMoney(entry.threePermRawAmt + item.permTotalAmt);
+          entry.totalAmt = roundMoney(entry.totalAmt + item.permTotalAmt);
           entry.permMult = item.permMult;
           entry.permDoors = perms;
           entry.permAvgPerDoor = +((entry.permAvgPerDoor || 0) + eachAmt).toFixed(2);
@@ -677,14 +702,14 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
           );
         } else {
           if (item.straightAmt > 0) {
-            entry.threeStraightAmt += item.straightAmt;
-            entry.threeStraightDirectAmt += item.straightAmt;
-            entry.totalAmt += item.straightAmt;
+            entry.threeStraightAmt = roundMoney(entry.threeStraightAmt + item.straightAmt);
+            entry.threeStraightDirectAmt = roundMoney(entry.threeStraightDirectAmt + item.straightAmt);
+            entry.totalAmt = roundMoney(entry.totalAmt + item.straightAmt);
             addContribution(entry, slip, item, item.straightAmt, '3 ตัวบน (ตรง)', '3 ตัวบน (ตรง)', 'threeStraightAmt');
           }
           if (item.toadAmt > 0) {
-            entry.threeToadAmt += item.toadAmt;
-            entry.totalAmt += item.toadAmt;
+            entry.threeToadAmt = roundMoney(entry.threeToadAmt + item.toadAmt);
+            entry.totalAmt = roundMoney(entry.totalAmt + item.toadAmt);
             addContribution(entry, slip, item, item.toadAmt, '3 ตัวโต๊ด', '3 ตัวโต๊ด', 'threeToadAmt');
           }
         }
@@ -693,21 +718,21 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
         if (item.permMult === 2 && item.permTotalAmt > 0) {
           const perms = getUniquePermutations2(item.baseNumber);
           const eachAmt = +(item.permTotalAmt / perms.length).toFixed(2);
-          entry.threePermRawAmt += item.permTotalAmt;
-          entry.totalAmt += item.permTotalAmt;
+          entry.threePermRawAmt = roundMoney(entry.threePermRawAmt + item.permTotalAmt);
+          entry.totalAmt = roundMoney(entry.totalAmt + item.permTotalAmt);
           entry.permMult = 2;
           entry.permDoors = perms;
           entry.permAvgPerDoor = +((entry.permAvgPerDoor || 0) + eachAmt).toFixed(2);
           addContribution(entry, slip, item, item.permTotalAmt, `2 ตัวชุดกลับ ×2 (เฉลี่ยประตูละ ${eachAmt}฿)`, '2 ตัวชุดกลับ', 'threePermRawAmt');
         } else {
           if (item.straightAmt > 0) {
-            entry.twoTopAmt += item.straightAmt;
-            entry.totalAmt += item.straightAmt;
+            entry.twoTopAmt = roundMoney(entry.twoTopAmt + item.straightAmt);
+            entry.totalAmt = roundMoney(entry.totalAmt + item.straightAmt);
             addContribution(entry, slip, item, item.straightAmt, '2 ตัวบน', '2 ตัวบน', 'twoTopAmt');
           }
           if (item.bottomAmt > 0) {
-            entry.twoBottomAmt += item.bottomAmt;
-            entry.totalAmt += item.bottomAmt;
+            entry.twoBottomAmt = roundMoney(entry.twoBottomAmt + item.bottomAmt);
+            entry.totalAmt = roundMoney(entry.totalAmt + item.bottomAmt);
             addContribution(entry, slip, item, item.bottomAmt, '2 ตัวล่าง', '2 ตัวล่าง', 'twoBottomAmt');
           }
         }
@@ -716,14 +741,17 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
   }
 
   const results = Array.from(map.values()).map(r => {
-    const excessThreeStraight = Math.max(0, r.threeStraightAmt - (limits.threeStraight || 100));
-    const excessThreeToad = Math.max(0, r.threeToadAmt - (limits.threeToad || 100));
-    const excessThreePerm = Math.max(0, r.threePermRawAmt - (limits.threePerm || 132));
-    const excessTwoTop = Math.max(0, r.twoTopAmt - (limits.twoTop || 30));
-    const excessTwoBottom = Math.max(0, r.twoBottomAmt - (limits.twoBottom || 100));
+    r.fullPayout100Amt = roundMoney(r.fullPayout100Amt);
+    r.halfPayout50Amt = roundMoney(r.halfPayout50Amt);
+    const excessThreeStraight = roundMoney(Math.max(0, r.threeStraightAmt - (limits.threeStraight || 100)));
+    const excessThreeToad = roundMoney(Math.max(0, r.threeToadAmt - (limits.threeToad || 100)));
+    const excessThreePerm = roundMoney(Math.max(0, r.threePermRawAmt - (limits.threePerm || 132)));
+    const excessTwoTop = roundMoney(Math.max(0, r.twoTopAmt - (limits.twoTop || 30)));
+    const excessTwoBottom = roundMoney(Math.max(0, r.twoBottomAmt - (limits.twoBottom || 100)));
 
-    const totalExcess =
-      excessThreeStraight + excessThreeToad + excessThreePerm + excessTwoTop + excessTwoBottom;
+    const totalExcess = roundMoney(
+      excessThreeStraight + excessThreeToad + excessThreePerm + excessTwoTop + excessTwoBottom
+    );
 
     const uniqueCustomers = new Set(r.contributors.map(c => c.customerName)).size;
     // Count distinct slip rows (so "287 = 110×110" written on 1 line is counted as 1 entry, not 2!)
@@ -737,8 +765,8 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
       roundsByChannel: {},
       legacyMixedSentAmt: 0
     };
-    const alreadySentAmt = alloc.sentToDealerAmt;
-    const remainingAtUs = Math.max(0, r.totalAmt - alreadySentAmt);
+    const alreadySentAmt = roundMoney(alloc.sentToDealerAmt);
+    const remainingAtUs = roundMoney(Math.max(0, r.totalAmt - alreadySentAmt));
     const alreadyKeptAmt = remainingAtUs;
     const alreadyHandledAmt = alreadySentAmt;
     const newPendingAmt = remainingAtUs;
@@ -820,8 +848,8 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
     }
 
     const channels = channelStates.map(c => {
-      const chSent = Math.min(c.receivedAmt, c.directCapped + c.legacyExtra);
-      const chRemaining = Math.max(0, c.receivedAmt - chSent);
+      const chSent = roundMoney(Math.min(c.receivedAmt, c.directCapped + c.legacyExtra));
+      const chRemaining = roundMoney(Math.max(0, c.receivedAmt - chSent));
       const cp = (r.channelPayouts && r.channelPayouts[c.betChannel]) || { full100: 0, half50: 0 };
       return {
         key: `${r.key}_${c.betChannel}`,
@@ -837,8 +865,8 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
         hasNewPending: chRemaining > 0,
         isRestricted: r.isRestricted,
         restrictedRule: r.restrictedRule,
-        fullPayout100Amt: cp.full100 || 0,
-        halfPayout50Amt: cp.half50 || 0,
+        fullPayout100Amt: roundMoney(cp.full100 || 0),
+        halfPayout50Amt: roundMoney(cp.half50 || 0),
         roundsSent: (alloc.roundsByChannel && alloc.roundsByChannel[c.betChannel]) || []
       };
     });
@@ -905,21 +933,24 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
 
   const cleanDigits = (val, maxLen) => String(val || '').replace(/[^\d]/g, '').slice(0, maxLen);
   const firstPrize = isFutureDraw ? '' : cleanDigits(rawWin?.firstPrize, 6);
+  const threeHead = isFutureDraw ? '' : (cleanDigits(rawWin?.threeHead, 3) || (firstPrize.length === 6 ? firstPrize.slice(0, 3) : ''));
   const threeTop = isFutureDraw ? '' : (cleanDigits(rawWin?.threeTop, 3) || (firstPrize.length === 6 ? firstPrize.slice(-3) : ''));
   const twoTop = isFutureDraw ? '' : (cleanDigits(rawWin?.twoTop, 2) || (threeTop.length === 3 ? threeTop.slice(-2) : ''));
   const twoBottom = isFutureDraw ? '' : cleanDigits(rawWin?.twoBottom, 2);
   const hasWinningResult = Boolean(
     !isFutureDraw &&
-    (firstPrize.length === 6 || threeTop.length === 3 || twoTop.length === 2 || twoBottom.length === 2)
+    (firstPrize.length === 6 || threeHead.length === 3 || threeTop.length === 3 || twoTop.length === 2 || twoBottom.length === 2)
   );
 
-  const rates = settings.payoutRates || {
-    threeStraight: 500, // 3 ตัวตรง บาทละ 500
-    threeToad: 100,     // 3 ตัวโต๊ด บาทละ 100
-    twoTop: 70,         // 2 ตัวบน บาทละ 70
-    twoBottom: 70       // 2 ตัวล่าง บาทละ 70
+  const rates = {
+    threeStraight: 550, // 3 ตัวตรง (หท) บาทละ 550
+    threeToad: 110,     // 3 ตัวโต๊ด บาทละ 110
+    twoTop: 65,         // 2 ตัวบน บาทละ 65
+    twoBottom: 65,      // 2 ตัวล่าง บาทละ 65
+    ...(settings.payoutRates || {})
   };
 
+  const threeHeadPerms = threeHead.length === 3 ? getUniquePermutations3(threeHead) : [];
   const threeTopPerms = threeTop.length === 3 ? getUniquePermutations3(threeTop) : [];
   const restrictedList = currentDraw.restrictedNumbers || [];
 
@@ -932,7 +963,7 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
 
   for (const slip of slips) {
     if (slip.status === 'cancelled' || slip.isTrainingOnly) continue;
-    totalSalesInDraw += slip.totalMoney || 0;
+    totalSalesInDraw = roundMoney(totalSalesInDraw + (slip.totalMoney || 0));
     if (!hasWinningResult) continue;
 
     for (const item of slip.items || []) {
@@ -941,74 +972,139 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
       const dCount = item.baseNumber.length;
       const hitsInRow = [];
 
-      if (dCount === 3 && threeTop.length === 3) {
-        const isExactThreeTop = item.baseNumber === threeTop;
-        const isPermOfThreeTop = threeTopPerms.includes(item.baseNumber);
+      if (dCount === 3 && (threeHead.length === 3 || threeTop.length === 3)) {
+        const isExactHead = threeHead.length === 3 && item.baseNumber === threeHead;
+        const isPermHead = threeHead.length === 3 && threeHeadPerms.includes(item.baseNumber);
+        const isExactTail = threeTop.length === 3 && item.baseNumber === threeTop;
+        const isPermTail = threeTop.length === 3 && threeTopPerms.includes(item.baseNumber);
 
         if (item.permMult && item.permTotalAmt > 0) {
-          // เลขชุดกลับ ×6 หรือ ×3: ถ้าหนึ่งในประตูตรงกับ threeTop จะถูกรางวัล 3 ตัวตรงในยอดต่อประตู
-          if (isPermOfThreeTop) {
-            const perms = item.permutations?.length ? item.permutations : getUniquePermutations3(item.baseNumber);
-            const perDoor = +(item.permTotalAmt / perms.length).toFixed(2);
+          // เลขชุดกลับ ×6 หรือ ×3 (หท 50/50): แบ่งยอดต่อประตูเป็น 2 ฝั่ง (หัว 50% / ท้าย 50%) แล้วตรวจแยกฝั่ง
+          const perms = item.permutations?.length ? item.permutations : getUniquePermutations3(item.baseNumber);
+          const perDoorHalf = roundMoney((item.permTotalAmt / perms.length) / 2);
+          if (isPermHead) {
             hitsInRow.push({
-              winType: `3 ตัวบน (แตกจากชุดกลับ ×${item.permMult})`,
+              winType: `3 ตัวหัว (ชุดกลับ ×${item.permMult})`,
+              winNumber: threeHead,
+              checkNums: [threeHead, item.baseNumber],
+              betAmount: perDoorHalf,
+              baseRate: rates.threeStraight
+            });
+          }
+          if (isPermTail) {
+            hitsInRow.push({
+              winType: `3 ตัวท้าย (ชุดกลับ ×${item.permMult})`,
               winNumber: threeTop,
-              betAmount: perDoor,
+              checkNums: [threeTop, item.baseNumber],
+              betAmount: perDoorHalf,
               baseRate: rates.threeStraight
             });
           }
         } else {
-          if (item.straightAmt > 0 && isExactThreeTop) {
-            hitsInRow.push({
-              winType: '3 ตัวบน (ตรง)',
-              winNumber: threeTop,
-              betAmount: item.straightAmt,
-              baseRate: rates.threeStraight
-            });
+          if (item.straightAmt > 0) {
+            const halfStraight = roundMoney(item.straightAmt / 2);
+            if (isExactHead) {
+              hitsInRow.push({
+                winType: '3 ตัวหัว (ตรง)',
+                winNumber: threeHead,
+                checkNums: [threeHead],
+                betAmount: halfStraight,
+                baseRate: rates.threeStraight
+              });
+            }
+            if (isExactTail) {
+              hitsInRow.push({
+                winType: '3 ตัวท้าย (ตรง)',
+                winNumber: threeTop,
+                checkNums: [threeTop],
+                betAmount: halfStraight,
+                baseRate: rates.threeStraight
+              });
+            }
           }
-          if (item.toadAmt > 0 && isPermOfThreeTop) {
-            hitsInRow.push({
-              winType: '3 ตัวโต๊ด',
-              winNumber: item.baseNumber,
-              betAmount: item.toadAmt,
-              baseRate: rates.threeToad
-            });
+          if (item.toadAmt > 0) {
+            const halfToad = roundMoney(item.toadAmt / 2);
+            if (isPermHead) {
+              hitsInRow.push({
+                winType: '3 ตัวโต๊ดหัว',
+                winNumber: threeHead,
+                checkNums: [threeHead, item.baseNumber],
+                betAmount: halfToad,
+                baseRate: rates.threeToad
+              });
+            }
+            if (isPermTail) {
+              hitsInRow.push({
+                winType: '3 ตัวโต๊ดท้าย',
+                winNumber: threeTop,
+                checkNums: [threeTop, item.baseNumber],
+                betAmount: halfToad,
+                baseRate: rates.threeToad
+              });
+            }
           }
         }
       } else if (dCount === 2) {
         if (item.permMult === 2 && item.permTotalAmt > 0) {
           const perms2 = getUniquePermutations2(item.baseNumber);
-          const perDoor2 = +(item.permTotalAmt / perms2.length).toFixed(2);
-          if (twoTop && perms2.includes(twoTop)) {
-            hitsInRow.push({
-              winType: '2 ตัวบน (จากชุดกลับ ×2)',
-              winNumber: twoTop,
-              betAmount: perDoor2,
-              baseRate: rates.twoTop
-            });
+          const perDoor2 = item.permTotalAmt / perms2.length;
+          if (item.categoryHint === '2_bottom') {
+            if (twoBottom && perms2.includes(twoBottom)) {
+              hitsInRow.push({
+                winType: '2 ตัวล่าง (ชุดกลับ ×2)',
+                winNumber: twoBottom,
+                checkNums: [twoBottom, item.baseNumber],
+                betAmount: roundMoney(perDoor2),
+                baseRate: rates.twoBottom
+              });
+            }
+          } else if (item.categoryHint === '2_top') {
+            if (twoTop && perms2.includes(twoTop)) {
+              hitsInRow.push({
+                winType: '2 ตัวบน (ชุดกลับ ×2)',
+                winNumber: twoTop,
+                checkNums: [twoTop, item.baseNumber],
+                betAmount: roundMoney(perDoor2),
+                baseRate: rates.twoTop
+              });
+            }
+          } else {
+            const halfPerDoor2 = roundMoney(perDoor2 / 2);
+            if (twoBottom && perms2.includes(twoBottom)) {
+              hitsInRow.push({
+                winType: '2 ตัวล่าง (ลบ ชุดกลับ ×2)',
+                winNumber: twoBottom,
+                checkNums: [twoBottom, item.baseNumber],
+                betAmount: halfPerDoor2,
+                baseRate: rates.twoBottom
+              });
+            }
+            if (twoTop && perms2.includes(twoTop)) {
+              hitsInRow.push({
+                winType: '2 ตัวบน (ลบ ชุดกลับ ×2)',
+                winNumber: twoTop,
+                checkNums: [twoTop, item.baseNumber],
+                betAmount: halfPerDoor2,
+                baseRate: rates.twoTop
+              });
+            }
           }
         } else {
           if (item.straightAmt > 0 && twoTop && item.baseNumber === twoTop) {
             hitsInRow.push({
               winType: '2 ตัวบน',
               winNumber: twoTop,
-              betAmount: item.straightAmt,
+              checkNums: [twoTop],
+              betAmount: roundMoney(item.straightAmt),
               baseRate: rates.twoTop
             });
           }
-          // สำหรับโพยที่เขียนเลข 2 ตัวเดี่ยวๆ เช่น "21 = 22" ให้ตรวจทั้งกรณีตรงกับ 2 ตัวบน หรือ 2 ตัวล่าง
           if (item.bottomAmt > 0 && twoBottom && item.baseNumber === twoBottom) {
             hitsInRow.push({
               winType: '2 ตัวล่าง',
               winNumber: twoBottom,
-              betAmount: item.bottomAmt,
-              baseRate: rates.twoBottom
-            });
-          } else if (item.straightAmt > 0 && item.bottomAmt === 0 && twoBottom && item.baseNumber === twoBottom && item.baseNumber !== twoTop) {
-            hitsInRow.push({
-              winType: '2 ตัว (ตรงเลขท้าย 2 ตัว)',
-              winNumber: twoBottom,
-              betAmount: item.straightAmt,
+              checkNums: [twoBottom],
+              betAmount: roundMoney(item.bottomAmt),
               baseRate: rates.twoBottom
             });
           }
@@ -1016,15 +1112,21 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
       }
 
       for (const h of hitsInRow) {
-        const evalRes = evaluateNumberRestriction(h.winNumber, slip.createdAt, restrictedList);
-        const payoutPercent = evalRes.payoutPercentForThisSlip;
+        const numsToCheck = Array.from(new Set(h.checkNums && h.checkNums.length ? h.checkNums : [h.winNumber]));
+        let payoutPercent = 100;
+        for (const chkNum of numsToCheck) {
+          const evalRes = evaluateNumberRestriction(chkNum, slip.createdAt, restrictedList);
+          if (evalRes.payoutPercentForThisSlip < payoutPercent) {
+            payoutPercent = evalRes.payoutPercentForThisSlip;
+          }
+        }
         const effectiveRate = +(h.baseRate * (payoutPercent / 100)).toFixed(2);
-        const fullPrizeIf100 = Math.round(h.betAmount * h.baseRate);
-        const actualPrize = Math.round(h.betAmount * effectiveRate);
-        const savedAmt = Math.max(0, fullPrizeIf100 - actualPrize);
+        const fullPrizeIf100 = roundMoney(h.betAmount * h.baseRate);
+        const actualPrize = roundMoney(h.betAmount * effectiveRate);
+        const savedAmt = roundMoney(Math.max(0, fullPrizeIf100 - actualPrize));
 
-        totalCustomerPayout += actualPrize;
-        totalSavedBy50Cutoff += savedAmt;
+        totalCustomerPayout = roundMoney(totalCustomerPayout + actualPrize);
+        totalSavedBy50Cutoff = roundMoney(totalSavedBy50Cutoff + savedAmt);
 
         const ticket = {
           slipId: slip.id,
@@ -1058,107 +1160,134 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
         }
         const rw = runnerWinMap.get(slip.customerName);
         rw.winCount += 1;
-        rw.totalPrize += actualPrize;
+        rw.totalPrize = roundMoney(rw.totalPrize + actualPrize);
         rw.tickets.push(ticket);
       }
     }
   }
 
   // Check how much prize money we recover from the main dealer (from numbers we laid off!)
+  // For 3-digit layoffs, the main dealer also takes Head-Tail (50/50 split) in the same amount.
   let totalDealerRecovery = 0;
   const dealerClaims = [];
 
   for (const lf of hasWinningResult ? (layoffs || []) : []) {
     for (const it of lf.items || []) {
       const num = String(it.number || '').trim();
-      const sendAmt = Number(it.sendTotal) || 0;
+      const sendAmt = roundMoney(Number(it.sendTotal) || 0);
       if (!num || sendAmt <= 0) continue;
 
-      let claimRate = 0;
-      let matchType = '';
+      const claimHits = [];
       const ch = String(it.betChannel || '').trim();
+      const halfSend = roundMoney(sendAmt / 2);
 
       if (ch === 'three_straight') {
+        if (num.length === 3 && threeHead.length === 3 && num === threeHead) {
+          claimHits.push({ sentAmount: halfSend, claimRate: rates.threeStraight, matchType: '3 ตัวหัว (เต็ง)', checkNums: [threeHead] });
+        }
         if (num.length === 3 && threeTop.length === 3 && num === threeTop) {
-          claimRate = rates.threeStraight;
-          matchType = '3 ตัวบน (เต็ง)';
+          claimHits.push({ sentAmount: halfSend, claimRate: rates.threeStraight, matchType: '3 ตัวท้าย (เต็ง)', checkNums: [threeTop] });
         }
       } else if (ch === 'three_toad') {
+        if (num.length === 3 && threeHead.length === 3 && threeHeadPerms.includes(num)) {
+          claimHits.push({ sentAmount: halfSend, claimRate: rates.threeToad, matchType: '3 ตัวโต๊ดหัว', checkNums: [threeHead, num] });
+        }
         if (num.length === 3 && threeTop.length === 3 && threeTopPerms.includes(num)) {
-          claimRate = rates.threeToad;
-          matchType = '3 ตัวโต๊ด';
+          claimHits.push({ sentAmount: halfSend, claimRate: rates.threeToad, matchType: '3 ตัวโต๊ดท้าย', checkNums: [threeTop, num] });
         }
       } else if (ch === 'three_perm') {
+        const doorCount = getUniquePermutations3(num).length || 6;
+        const perDoorHalf = roundMoney(halfSend / doorCount);
+        if (num.length === 3 && threeHead.length === 3 && threeHeadPerms.includes(num)) {
+          claimHits.push({ sentAmount: perDoorHalf, claimRate: rates.threeStraight, matchType: '3 ตัวหัว (ชุดกลับ)', checkNums: [threeHead, num] });
+        }
         if (num.length === 3 && threeTop.length === 3 && threeTopPerms.includes(num)) {
-          const doorCount = getUniquePermutations3(num).length || 6;
-          claimRate = rates.threeStraight / doorCount;
-          matchType = '3 ตัวชุดกลับ';
+          claimHits.push({ sentAmount: perDoorHalf, claimRate: rates.threeStraight, matchType: '3 ตัวท้าย (ชุดกลับ)', checkNums: [threeTop, num] });
         }
       } else if (ch === 'two_top') {
         if (num.length === 2 && twoTop.length === 2 && num === twoTop) {
-          claimRate = rates.twoTop;
-          matchType = '2 ตัวบน';
+          claimHits.push({ sentAmount: sendAmt, claimRate: rates.twoTop, matchType: '2 ตัวบน', checkNums: [twoTop] });
         }
       } else if (ch === 'two_bottom') {
         if (num.length === 2 && twoBottom.length === 2 && num === twoBottom) {
-          claimRate = rates.twoBottom;
-          matchType = '2 ตัวล่าง';
+          claimHits.push({ sentAmount: sendAmt, claimRate: rates.twoBottom, matchType: '2 ตัวล่าง', checkNums: [twoBottom] });
         }
       } else if (ch === 'two_perm') {
-        if (num.length === 2 && twoTop.length === 2 && getUniquePermutations2(num).includes(twoTop)) {
-          const doorCount = getUniquePermutations2(num).length || 2;
-          claimRate = rates.twoTop / doorCount;
-          matchType = '2 ตัวชุดกลับ';
+        const perms2 = getUniquePermutations2(num);
+        const doorCount = perms2.length || 2;
+        const halfDoor = roundMoney((sendAmt / doorCount) / 2);
+        if (num.length === 2 && twoTop.length === 2 && perms2.includes(twoTop)) {
+          claimHits.push({ sentAmount: halfDoor, claimRate: rates.twoTop, matchType: '2 ตัวบน (ชุดกลับ)', checkNums: [twoTop, num] });
         }
-      } else if (num.length === 3 && threeTop.length === 3) {
-        if (num === threeTop) {
-          // If it was sent as straight+toad (e.g. 583), estimate half straight + half toad or straight rate
-          if (String(it.typeDesc).includes('โต๊ด')) {
-            claimRate = (rates.threeStraight + rates.threeToad) / 2;
-            matchType = '3 ตัวบน+โต๊ด';
-          } else {
-            claimRate = rates.threeStraight;
-            matchType = '3 ตัวบน';
+        if (num.length === 2 && twoBottom.length === 2 && perms2.includes(twoBottom)) {
+          claimHits.push({ sentAmount: halfDoor, claimRate: rates.twoBottom, matchType: '2 ตัวล่าง (ชุดกลับ)', checkNums: [twoBottom, num] });
+        }
+      } else if (num.length === 3 && (threeHead.length === 3 || threeTop.length === 3)) {
+        const hasToadDesc = String(it.typeDesc).includes('โต๊ด');
+        if (threeHead.length === 3) {
+          if (num === threeHead) {
+            claimHits.push({
+              sentAmount: halfSend,
+              claimRate: hasToadDesc ? (rates.threeStraight + rates.threeToad) / 2 : rates.threeStraight,
+              matchType: hasToadDesc ? '3 ตัวหัว (บน+โต๊ด)' : '3 ตัวหัว',
+              checkNums: [threeHead]
+            });
+          } else if (threeHeadPerms.includes(num) && hasToadDesc) {
+            claimHits.push({ sentAmount: halfSend, claimRate: rates.threeToad, matchType: '3 ตัวโต๊ดหัว', checkNums: [threeHead, num] });
           }
-        } else if (threeTopPerms.includes(num) && String(it.typeDesc).includes('โต๊ด')) {
-          claimRate = rates.threeToad;
-          matchType = '3 ตัวโต๊ด';
+        }
+        if (threeTop.length === 3) {
+          if (num === threeTop) {
+            claimHits.push({
+              sentAmount: halfSend,
+              claimRate: hasToadDesc ? (rates.threeStraight + rates.threeToad) / 2 : rates.threeStraight,
+              matchType: hasToadDesc ? '3 ตัวท้าย (บน+โต๊ด)' : '3 ตัวท้าย',
+              checkNums: [threeTop]
+            });
+          } else if (threeTopPerms.includes(num) && hasToadDesc) {
+            claimHits.push({ sentAmount: halfSend, claimRate: rates.threeToad, matchType: '3 ตัวโต๊ดท้าย', checkNums: [threeTop, num] });
+          }
         }
       } else if (num.length === 2) {
-        if (num === twoTop || num === twoBottom) {
-          claimRate = rates.twoTop;
-          matchType = '2 ตัว';
+        if (num === twoTop) {
+          claimHits.push({ sentAmount: sendAmt, claimRate: rates.twoTop, matchType: '2 ตัวบน', checkNums: [twoTop] });
+        } else if (num === twoBottom) {
+          claimHits.push({ sentAmount: sendAmt, claimRate: rates.twoBottom, matchType: '2 ตัวล่าง', checkNums: [twoBottom] });
         }
       }
 
-      if (claimRate > 0) {
-        const claimPrize = Math.round(sendAmt * claimRate);
-        totalDealerRecovery += claimPrize;
+      for (const chHit of claimHits) {
+        const payoutPct = Number(it.payoutPercent) || 100;
+        const effectiveClaimRate = +(chHit.claimRate * (payoutPct / 100)).toFixed(2);
+        const claimPrize = roundMoney(chHit.sentAmount * effectiveClaimRate);
+        totalDealerRecovery = roundMoney(totalDealerRecovery + claimPrize);
         dealerClaims.push({
           layoffId: lf.id,
           roundNumber: lf.roundNumber || 1,
           dealerName: lf.dealerName,
           number: num,
-          matchType,
-          sentAmount: sendAmt,
-          claimRate,
+          matchType: chHit.matchType,
+          sentAmount: chHit.sentAmount,
+          claimRate: effectiveClaimRate,
           claimPrize
         });
       }
     }
   }
 
-  const totalSentToDealerCost = (layoffs || []).reduce((sum, l) => sum + (Number(l.totalLayoffMoney) || 0), 0);
-  const netSalesRetained = totalSalesInDraw - totalSentToDealerCost;
-  const netOutOfPocketPayout = Math.max(0, totalCustomerPayout - totalDealerRecovery);
-  const netProfitOrLoss = netSalesRetained - (totalCustomerPayout - totalDealerRecovery);
+  const totalSentToDealerCost = roundMoney((layoffs || []).reduce((sum, l) => sum + (Number(l.totalLayoffMoney) || 0), 0));
+  const netSalesRetained = roundMoney(totalSalesInDraw - totalSentToDealerCost);
+  const netOutOfPocketPayout = roundMoney(Math.max(0, totalCustomerPayout - totalDealerRecovery));
+  const netProfitOrLoss = roundMoney(netSalesRetained - (totalCustomerPayout - totalDealerRecovery));
 
   return {
     winningResult: {
       firstPrize,
+      threeHead,
       threeTop,
       twoTop,
       twoBottom,
+      threeHeadPerms,
       threeTopPerms,
       drawDate,
       isFutureDraw,

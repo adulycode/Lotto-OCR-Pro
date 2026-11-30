@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261120_83" />
+  <link rel="stylesheet" href="/styles.css?v=20261130_85" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -849,13 +849,17 @@
 
         <div id="winDrawStatusBanner" class="validation-banner warn hidden" style="margin-bottom:12px;"></div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));gap:12px;align-items:end;background:var(--bg-input);padding:14px;border-radius:10px;border:1px solid var(--border);">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:12px;align-items:end;background:var(--bg-input);padding:14px;border-radius:10px;border:1px solid var(--border);">
           <div>
             <label class="small-label">รางวัลที่ 1 (6 หลัก):</label>
             <input type="text" id="winFirstPrizeInput" class="input" style="font-family:var(--font-mono);font-size:17px;font-weight:700;color:var(--gold);text-align:center;" maxlength="6" placeholder="------" oninput="onFirstPrizeInput(this.value)" />
           </div>
           <div>
-            <label class="small-label">3 ตัวบน / ท้ายรางวัลที่ 1:</label>
+            <label class="small-label">3 ตัวหัว (หน้า ร.1):</label>
+            <input type="text" id="winThreeHeadInput" class="input" style="font-family:var(--font-mono);font-size:17px;font-weight:700;color:var(--info);text-align:center;" maxlength="3" placeholder="---" />
+          </div>
+          <div>
+            <label class="small-label">3 ตัวท้าย (ท้าย ร.1):</label>
             <input type="text" id="winThreeTopInput" class="input" style="font-family:var(--font-mono);font-size:17px;font-weight:700;color:var(--info);text-align:center;" maxlength="3" placeholder="---" />
           </div>
           <div>
@@ -894,7 +898,7 @@
         <div class="kpi-card">
           <div class="kpi-title">📊 สรุปยอดจ่ายเองสุทธิ (หลังหักเคลมเจ้ามือ)</div>
           <div class="kpi-value text-success" id="winKpiNetOutPocket">0 ฿</div>
-          <div class="kpi-sub" id="winKpiTierRates">เรทจ่าย: 3 ตัวตรง×500 | โต๊ด×100 | 2 ตัว×70</div>
+          <div class="kpi-sub" id="winKpiTierRates">เรทจ่าย: 3 ตัวตรง×550 (หท 50/50) | โต๊ด×110 | 2 ตัว×65</div>
         </div>
       </div>
 
@@ -1000,8 +1004,8 @@
               <div class="form-group">
                 <label>วิธีจัดการเลขชุดกลับ (เช่น 072×6 = 66 หรือ 979×3 = 66):</label>
                 <select id="settingPermMode" class="input">
-                  <option value="expand">แบบที่ 1: แยกเลขกระจายทุกประตูอัตโนมัติ (072×6=66 แตกเป็น 6 หาง หางละ 11 บาท)</option>
-                  <option value="keep_raw">แบบที่ 2: คงตามหน้าโพย (ไม่แยกหาง)</option>
+                  <option value="keep_raw">แบบที่ 1: คงตามหน้าโพย (แยกบรรทัดตามเลขที่เขียน ไม่แตกหาง — ค่าเริ่มต้นของร้าน)</option>
+                  <option value="expand">แบบที่ 2: แยกเลขกระจายทุกประตูอัตโนมัติ (072×6=66 แตกเป็น 6 หาง หางละ 11 บาท)</option>
                 </select>
               </div>
 
@@ -1010,6 +1014,27 @@
                   <input type="checkbox" id="settingCheck11" checked style="width:16px;height:16px;" />
                   <span>เปิดระบบตรวจสอบกฎพหูคูณของ 11, 10 และ 5 บาท (แจ้งเตือนเมื่อพบยอดเงินแปลกปลอม)</span>
                 </label>
+              </div>
+
+              <hr class="divider" style="margin:16px 0;border-color:var(--border);" />
+              <h4 style="margin-bottom:10px;color:var(--gold);">💰 อัตราจ่ายรางวัล (บาทละ — คูณตรงหลังแบ่ง หท/ลบ 50/50)</h4>
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label>3 ตัวตรง (หท จ่ายบาทละ):</label>
+                  <input type="number" id="settingRate3Straight" class="input" min="1" step="1" value="550" />
+                </div>
+                <div class="form-group">
+                  <label>3 ตัวโต๊ด (บาทละ):</label>
+                  <input type="number" id="settingRate3Toad" class="input" min="1" step="1" value="110" />
+                </div>
+                <div class="form-group">
+                  <label>2 ตัวบน (บาทละ):</label>
+                  <input type="number" id="settingRate2Top" class="input" min="1" step="1" value="65" />
+                </div>
+                <div class="form-group">
+                  <label>2 ตัวล่าง (บาทละ):</label>
+                  <input type="number" id="settingRate2Bottom" class="input" min="1" step="1" value="65" />
+                </div>
               </div>
 
               <hr class="divider" style="margin:16px 0;border-color:var(--border);" />
@@ -1435,6 +1460,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261120_84"></script>
+  <script src="/app.js?v=20261130_85"></script>
 </body>
 </html>
