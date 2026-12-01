@@ -1566,8 +1566,6 @@ function renderAggregatedTable() {
     list = list.filter(item => (item.alreadySentAmt || 0) > 0);
   } else if (currentAggFilter === 'kept_us') {
     list = list.filter(item => (item.netKeptAmt ?? Math.max(0, item.totalAmt - (item.alreadySentAmt || 0))) > 0);
-  } else if (currentAggFilter === 'multi_hit') {
-    list = list.filter(item => item.hitCount > 1);
   } else if (currentAggFilter === 'restricted') {
     list = list.filter(item => item.isRestricted);
   } else if (currentAggFilter === 'digit_2') {
