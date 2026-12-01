@@ -270,8 +270,13 @@ function sanitizeSettings(s = {}) {
   const lineSecret = String(s.lineChannelSecret || '').trim();
 
   return {
-    ocrPriorityMode: s.ocrPriorityMode || 'auto_hybrid',
-    geminiModel: s.geminiModel || 'gemini-2.5-pro',
+    ocrPriorityMode: s.ocrPriorityMode || 'api_primary',
+    geminiModel:
+      s.geminiModel === 'gemini-2.5-pro'
+        ? 'gemini-3.1-pro-preview'
+        : s.geminiModel === 'gemini-2.5-flash'
+          ? 'gemini-3-flash-preview'
+          : (s.geminiModel || 'gemini-3.1-pro-preview'),
     permutationMode: s.permutationMode || 'keep_raw',
     useColumnSlicing: Boolean(s.useColumnSlicing),
     checkMultiplesOf11: s.checkMultiplesOf11 !== false,
@@ -604,12 +609,45 @@ async function resolveLineDisplayName(ev, token) {
   return fallback;
 }
 
-// Dual-Mode Hybrid OCR Priority State (Antigravity Agent Online Priority + Gemini API Key Offline Fallback)
+// Dual-Mode Hybrid OCR Priority State (Gemini API Primary + Antigravity Agent Backup / Hybrid)
 let antigravityLastSeenAt = 0;
 let antigravityPendingJobs = new Map();
+let geminiApiExhaustedUntil = 0;
+let lastGeminiError = '';
 
 function isAntigravityOnline() {
   return Boolean(antigravityLastSeenAt && Date.now() - antigravityLastSeenAt < 420_000);
+}
+
+function isGeminiApiQuotaCoolingDown() {
+  return Boolean(geminiApiExhaustedUntil && Date.now() < geminiApiExhaustedUntil);
+}
+
+function isPendingOcrStatus(status) {
+  return status === 'pending_antigravity' || status === 'pending_gemini';
+}
+
+function resolveActiveAiEngine(db) {
+  const mode = db?.settings?.ocrPriorityMode || 'api_primary';
+  const hasKey = Boolean((db?.settings?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim());
+  const agOnline = isAntigravityOnline();
+  const apiCooling = isGeminiApiQuotaCoolingDown();
+
+  if (mode === 'antigravity_only') {
+    return agOnline ? 'antigravity_primary' : 'offline';
+  }
+  if (mode === 'api_only') {
+    return hasKey && !apiCooling ? 'gemini_api' : 'offline';
+  }
+  if (mode === 'api_primary') {
+    if (hasKey && !apiCooling) return 'gemini_api';
+    if (agOnline) return 'antigravity_backup';
+    return 'offline';
+  }
+  // auto_hybrid
+  if (agOnline) return 'antigravity_primary';
+  if (hasKey && !apiCooling) return 'gemini_api';
+  return 'offline';
 }
 
 // Real-Time Server-Sent Events (SSE) Clients + 25s Nginx Keepalive Heartbeat
@@ -840,8 +878,8 @@ const DEFAULT_LEARNED_RULES = [
 
 function buildInitialDb() {
   const defaultSettings = {
-    ocrPriorityMode: 'auto_hybrid', // 'auto_hybrid' | 'antigravity_only' | 'api_only'
-    geminiModel: 'gemini-2.5-pro',
+    ocrPriorityMode: 'api_primary', // 'api_primary' | 'auto_hybrid' | 'antigravity_only' | 'api_only'
+    geminiModel: 'gemini-3.1-pro-preview',
     geminiApiKey: '',
     permutationMode: 'keep_raw',
     useColumnSlicing: false,
@@ -1252,7 +1290,7 @@ function buildInitialDb() {
 }
 
 function normalizeSlipVerificationStatus(slip) {
-  if (slip.status === 'pending_antigravity') {
+  if (isPendingOcrStatus(slip.status)) {
     slip.humanApproved = false;
     return slip;
   }
@@ -1307,8 +1345,17 @@ function loadDb() {
   }
 
   db.settings = db.settings || {};
+  let needsSave = false;
   if (!db.settings.ocrPriorityMode) {
-    db.settings.ocrPriorityMode = 'auto_hybrid';
+    db.settings.ocrPriorityMode = 'api_primary';
+    needsSave = true;
+  }
+  if (!db.settings.geminiModel || db.settings.geminiModel === 'gemini-2.5-pro') {
+    db.settings.geminiModel = 'gemini-3.1-pro-preview';
+    needsSave = true;
+  } else if (db.settings.geminiModel === 'gemini-2.5-flash') {
+    db.settings.geminiModel = 'gemini-3-flash-preview';
+    needsSave = true;
   }
   if (!antigravityLastSeenAt && db.antigravityLastSeenAt) {
     antigravityLastSeenAt = Number(db.antigravityLastSeenAt) || 0;
@@ -1317,7 +1364,6 @@ function loadDb() {
     db.slips.forEach(normalizeSlipVerificationStatus);
   }
 
-  let needsSave = false;
   if (Array.isArray(db.users)) {
     for (const u of db.users) {
       if (u.password && !String(u.password).startsWith('scrypt:')) {
@@ -1365,7 +1411,7 @@ function saveDb(db) {
 }
 
 function recalculateSlipItems(slip, settings) {
-  if (slip.status === 'pending_antigravity') return slip;
+  if (isPendingOcrStatus(slip.status)) return slip;
   const newItems = (slip.items || []).map(it => {
     const hadExplicitReview =
       Boolean(it.needsReview) &&
@@ -1467,7 +1513,7 @@ async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
   try {
     const db = loadDb();
     const slip = (db.slips || []).find(s => s.id === slipId);
-    if (!slip || slip.status !== 'pending_antigravity') return;
+    if (!slip || (!isPendingOcrStatus(slip.status) && slip.ocrMode !== 'gemini_background_queue')) return;
     if (!imageAbsPath || !fs.existsSync(imageAbsPath)) return;
 
     const imgBuf = fs.readFileSync(imageAbsPath);
@@ -1485,6 +1531,9 @@ async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
     if (!targetSlip) return;
 
     if (ocrResult && ocrResult.mode === 'live_gemini') {
+      geminiApiExhaustedUntil = 0;
+      lastGeminiError = '';
+
       const nonLotWebhook = detectNonLotteryOcrResult(ocrResult);
       if (nonLotWebhook.isNotLottery) {
         latestDb.slips = (latestDb.slips || []).filter(s => s.id !== slipId);
@@ -1518,7 +1567,7 @@ async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
       }));
       const maxRowInSlip = items.reduce((m, i) => Math.max(m, Number(i.row) || 1), 1);
       const maxColInSlip = items.reduce((m, i) => Math.max(m, Number(i.col) || 1), 1);
-      const totalMoney = items.reduce((s, i) => s + (i.rowTotalMoney || 0), 0);
+      const totalMoney = Math.round(items.reduce((s, i) => s + (i.rowTotalMoney || 0), 0) * 100) / 100;
       const reviewCount = items.filter(i => i.needsReview).length;
 
       targetSlip.items = items;
@@ -1545,8 +1594,8 @@ async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
       appendAuditLog(
         latestDb,
         targetSlip.customerName,
-        'รับโพยรูปจาก LINE',
-        `รับโพยรูปของ "${targetSlip.customerName}" (รอบที่ ${targetSlip.roundNumber || 1}) จำนวน ${targetSlip.totalItems} รายการ ยอด ${totalMoney.toLocaleString()} บาท`
+        'รับโพยรูปจาก LINE (Gemini API)',
+        `อ่านโพยรูปของ "${targetSlip.customerName}" (รอบที่ ${targetSlip.roundNumber || 1}) ด้วย ${ocrResult.modelUsed} จำนวน ${targetSlip.totalItems} รายการ ยอด ${totalMoney.toLocaleString()} บาท`
       );
       saveDb(latestDb);
       broadcastSseEvent('ocr_completed', {
@@ -1558,14 +1607,34 @@ async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
       });
     }
   } catch (err) {
-    console.error('Background Gemini OCR error:', err.message);
+    const errMsg = String(err?.message || 'API Error').slice(0, 140);
+    lastGeminiError = errMsg;
+    if (/429|quota|RESOURCE_EXHAUSTED|rate.?limit|billing|exceeded/i.test(errMsg)) {
+      geminiApiExhaustedUntil = Date.now() + 30 * 60 * 1000;
+    }
+    console.error('Background Gemini OCR error:', errMsg);
     try {
       const dbErr = loadDb();
       const targetSlip = (dbErr.slips || []).find(s => s.id === slipId);
-      if (targetSlip && targetSlip.status === 'pending_antigravity') {
-        targetSlip.modelUsed = `อ่านไม่สำเร็จชั่วคราว (${String(err.message || 'กรุณากดอ่านใหม่').slice(0, 80)})`;
+      const priorityMode = dbErr.settings?.ocrPriorityMode || 'api_primary';
+      if (targetSlip && isPendingOcrStatus(targetSlip.status)) {
+        if (priorityMode === 'api_primary' || priorityMode === 'auto_hybrid') {
+          targetSlip.status = 'pending_antigravity';
+          targetSlip.ocrMode = 'antigravity_backup';
+          targetSlip.modelUsed = 'antigravity-agent (Backup หลัง API เต็ม/ขัดข้อง)';
+          appendAuditLog(
+            dbErr,
+            'ระบบสลับ AI อัตโนมัติ',
+            'สลับใช้ Antigravity Backup',
+            `ส่งบิล ${targetSlip.id} ("${targetSlip.customerName}") ให้ Antigravity อ่านแทนเนื่องจาก Gemini API ขัดข้อง/โควต้าเต็ม (${errMsg.slice(0, 80)})`
+          );
+        } else {
+          targetSlip.status = 'needs_review';
+          targetSlip.ocrMode = 'gemini_error';
+          targetSlip.modelUsed = `Gemini API ขัดข้อง (${errMsg.slice(0, 60)})`;
+        }
         saveDb(dbErr);
-        broadcastSseEvent('state_updated', { source: 'ocr_error', drawId: targetSlip.drawId, slipId });
+        broadcastSseEvent('state_updated', { source: 'ocr_fallback', drawId: targetSlip.drawId, slipId });
       }
     } catch {}
   }
@@ -1849,8 +1918,8 @@ const server = http.createServer(async (req, res) => {
           approvedBy: s.approvedBy || null,
           approvedAt: s.approvedAt || null,
           status:
-            s.status === 'pending_antigravity'
-              ? 'pending_antigravity'
+            isPendingOcrStatus(s.status)
+              ? s.status
               : (s.reviewCount || 0) > 0
                 ? 'needs_review'
                 : s.humanApproved
@@ -1861,8 +1930,8 @@ const server = http.createServer(async (req, res) => {
 
       const round2 = v => Math.round((Number(v) || 0) * 100) / 100;
       const drawLayoffs = (db.layoffs || []).filter(l => (l.drawId || currentDraw.id) === currentDraw.id);
-      const approvedDrawSlips = drawSlips.filter(s => Boolean(s.humanApproved) && s.status !== 'pending_antigravity');
-      const unapprovedDrawSlips = drawSlips.filter(s => !s.humanApproved || s.status === 'pending_antigravity');
+      const approvedDrawSlips = drawSlips.filter(s => Boolean(s.humanApproved) && !isPendingOcrStatus(s.status));
+      const unapprovedDrawSlips = drawSlips.filter(s => !s.humanApproved || isPendingOcrStatus(s.status));
       const unapprovedMoney = round2(unapprovedDrawSlips.reduce((sum, s) => sum + (s.totalMoney || 0), 0));
       const totalAllSlipsMoney = round2(drawSlips.reduce((sum, s) => sum + (s.totalMoney || 0), 0));
 
@@ -1960,9 +2029,15 @@ const server = http.createServer(async (req, res) => {
         antigravityStatus: {
           online: isAntigravityOnline(),
           lastSeenAt: antigravityLastSeenAt ? new Date(antigravityLastSeenAt).toISOString() : null,
-          priorityMode: db.settings.ocrPriorityMode || 'auto_hybrid',
+          priorityMode: db.settings.ocrPriorityMode || 'api_primary',
+          activeEngine: resolveActiveAiEngine(db),
+          geminiApiExhausted: isGeminiApiQuotaCoolingDown(),
+          geminiExhaustedUntil: isGeminiApiQuotaCoolingDown() ? new Date(geminiApiExhaustedUntil).toISOString() : null,
+          lastGeminiError,
           hasApiKey: Boolean((db.settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim()),
-          pendingQueueCount: (db.slips || []).filter(s => s.status === 'pending_antigravity').length
+          pendingQueueCount: (db.slips || []).filter(s => isPendingOcrStatus(s.status)).length,
+          pendingGeminiCount: (db.slips || []).filter(s => s.status === 'pending_gemini').length,
+          pendingAntigravityCount: (db.slips || []).filter(s => s.status === 'pending_antigravity').length
         },
         sessionUser,
         users: isAdminUser ? sanitizeUsers(db.users) : (sessionUser ? [resolvePublicUser(sessionUser)] : []),
@@ -2000,9 +2075,9 @@ const server = http.createServer(async (req, res) => {
           learnedRulesCount: (db.learnedRules || []).length,
           overLimitCount: aggregated.filter(a => a.isOverLimit).length,
           pendingReviewSlips: drawSlips.filter(s => (s.reviewCount || 0) > 0 && !s.humanApproved).length,
-          aiPassedSlips: drawSlips.filter(s => (s.reviewCount || 0) === 0 && !s.humanApproved && s.status !== 'pending_antigravity').length,
+          aiPassedSlips: drawSlips.filter(s => (s.reviewCount || 0) === 0 && !s.humanApproved && !isPendingOcrStatus(s.status)).length,
           humanVerifiedSlips: drawSlips.filter(s => (s.reviewCount || 0) === 0 && s.humanApproved).length,
-          pendingAntigravitySlips: drawSlips.filter(s => s.status === 'pending_antigravity').length,
+          pendingAntigravitySlips: drawSlips.filter(s => isPendingOcrStatus(s.status)).length,
           unreadLineMessagesCount,
           unreadLineSendersCount: unreadSendersSet.size
         }
@@ -2041,7 +2116,8 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         online: isAntigravityOnline(),
         lastSeenAt: antigravityLastSeenAt ? new Date(antigravityLastSeenAt).toISOString() : null,
-        priorityMode: db.settings.ocrPriorityMode || 'auto_hybrid',
+        priorityMode: db.settings.ocrPriorityMode || 'api_primary',
+        activeEngine: resolveActiveAiEngine(db),
         pendingCount: pendingSlips.length,
         pendingSlips,
         queue: pendingSlips,
@@ -3109,11 +3185,17 @@ const server = http.createServer(async (req, res) => {
       }
 
       const isTrainingOnly = Boolean(body.isTrainingOnly);
-      const priorityMode = db.settings.ocrPriorityMode || 'auto_hybrid';
+      const priorityMode = db.settings.ocrPriorityMode || 'api_primary';
       const agOnline = isAntigravityOnline();
       const hasApiKey = Boolean((db.settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim());
+      const apiAvailable = hasApiKey && !isGeminiApiQuotaCoolingDown();
+      const shouldQueueAntigravityDirect =
+        priorityMode === 'antigravity_only' ||
+        (priorityMode === 'auto_hybrid' && agOnline) ||
+        (priorityMode === 'api_primary' && !apiAvailable) ||
+        (Boolean(base64Image) && !hasApiKey && priorityMode !== 'api_only');
 
-      if ((priorityMode === 'antigravity_only') || (priorityMode === 'auto_hybrid' && agOnline) || (Boolean(base64Image) && !hasApiKey)) {
+      if (shouldQueueAntigravityDirect) {
         const newSlip = {
           id: `${isTrainingOnly ? 'TRAIN' : 'SLIP'}-${Date.now().toString().slice(-6)}`,
           drawId: isTrainingOnly ? 'TRAINING_ARCHIVE' : currentDraw.id,
@@ -3261,15 +3343,73 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const ocrResult = await analyzeSlipImage({
-        base64Image: base64Image || fs.readFileSync(path.join(UPLOADS_DIR, 'slip-16-11-page1.jpg')).toString('base64'),
-        columnSlices,
-        settings: db.settings,
-        learnedRules: db.learnedRules || [],
-        customerName,
-        runnerLayout: db.runnerLayouts?.[customerName] || null,
-        allowDemoFallback: !base64Image
-      });
+      let ocrResult;
+      try {
+        ocrResult = await analyzeSlipImage({
+          base64Image: base64Image || fs.readFileSync(path.join(UPLOADS_DIR, 'slip-16-11-page1.jpg')).toString('base64'),
+          columnSlices,
+          settings: db.settings,
+          learnedRules: db.learnedRules || [],
+          customerName,
+          runnerLayout: db.runnerLayouts?.[customerName] || null,
+          allowDemoFallback: !base64Image
+        });
+        if (ocrResult && ocrResult.mode === 'live_gemini') {
+          geminiApiExhaustedUntil = 0;
+          lastGeminiError = '';
+        }
+      } catch (ocrErr) {
+        const errMsg = String(ocrErr?.message || 'Gemini API Error').slice(0, 140);
+        lastGeminiError = errMsg;
+        if (/429|quota|RESOURCE_EXHAUSTED|rate.?limit|billing|exceeded/i.test(errMsg)) {
+          geminiApiExhaustedUntil = Date.now() + 30 * 60 * 1000;
+        }
+        if ((priorityMode === 'api_primary' || priorityMode === 'auto_hybrid') && isAntigravityOnline()) {
+          const fallbackSlip = {
+            id: `${isTrainingOnly ? 'TRAIN' : 'SLIP'}-${Date.now().toString().slice(-6)}`,
+            drawId: isTrainingOnly ? 'TRAINING_ARCHIVE' : currentDraw.id,
+            isTrainingOnly,
+            roundNumber: isTrainingOnly ? 0 : nextRound,
+            title: isTrainingOnly ? `[โพยเก่าฝึกสอน AI] ${title}` : title,
+            sheetDate: '16/11',
+            sheetPage: String(nextRound),
+            customerName,
+            customerLineId: body.customerLineId || `U_${Date.now().toString().slice(-5)}`,
+            source: isTrainingOnly ? 'โหมดฝึกสอนจากโพยเก่า' : (body.source || 'อัปโหลดรูปโพย (Antigravity Backup)'),
+            imageUrl: savedImageUrl,
+            rotationDeg: 0,
+            isGrid4x30: true,
+            status: 'pending_antigravity',
+            humanApproved: false,
+            approvedBy: null,
+            approvedAt: null,
+            modelUsed: 'antigravity-agent (Backup หลัง API เต็ม/ขัดข้อง)',
+            ocrMode: 'antigravity_backup',
+            usage: { inputTokens: 0, outputTokens: 0, estimatedCostTHB: 0 },
+            totalItems: 0,
+            totalMoney: 0,
+            reviewCount: 0,
+            createdAt: submittedAt,
+            items: []
+          };
+          db.slips.push(fallbackSlip);
+          appendAuditLog(
+            db,
+            getActorFromReq(req, body),
+            'สลับใช้ Antigravity Backup',
+            `ส่งบิล ${fallbackSlip.id} ให้ Antigravity อ่านแทนเนื่องจาก Gemini API ขัดข้อง (${errMsg.slice(0, 80)})`
+          );
+          saveDb(db);
+          broadcastSseEvent('state_updated', { source: 'ocr_fallback', drawId: fallbackSlip.drawId, slipId: fallbackSlip.id });
+          return sendJson(res, 200, {
+            ok: true,
+            queuedForAntigravity: true,
+            fallbackToBackup: true,
+            slip: fallbackSlip
+          });
+        }
+        return sendJson(res, 502, { ok: false, error: `Gemini API ขัดข้อง: ${errMsg}` });
+      }
 
       const nonLotDirect = detectNonLotteryOcrResult(ocrResult);
       if (nonLotDirect.isNotLottery) {
@@ -3722,6 +3862,12 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.permutationMode === 'string' && ['keep_raw', 'expand'].includes(body.permutationMode)) {
         db.settings.permutationMode = body.permutationMode;
       }
+      if (typeof body.ocrPriorityMode === 'string' && ['api_primary', 'auto_hybrid', 'antigravity_only', 'api_only'].includes(body.ocrPriorityMode)) {
+        db.settings.ocrPriorityMode = body.ocrPriorityMode;
+      }
+      if (typeof body.geminiModel === 'string' && body.geminiModel.trim()) {
+        db.settings.geminiModel = body.geminiModel.trim();
+      }
       if (body.payoutRates && typeof body.payoutRates === 'object') {
         db.settings.payoutRates = {
           ...(db.settings.payoutRates || {}),
@@ -3758,32 +3904,38 @@ const server = http.createServer(async (req, res) => {
 
       const before = summarizeDraw(activeDrawId);
       const beforeSigMap = new Map();
-      for (const sl of db.slips || []) {
-        beforeSigMap.set(
-          sl.id,
-          (sl.items || []).map(it => `${it.baseNumber}|${it.patternType}|${it.straightAmt}|${it.toadAmt}|${it.bottomAmt}|${it.permTotalAmt}`)
-        );
-      }
+      if (!body.skipRecalc) {
+        for (const sl of db.slips || []) {
+          beforeSigMap.set(
+            sl.id,
+            (sl.items || []).map(it => `${it.baseNumber}|${it.patternType}|${it.straightAmt}|${it.toadAmt}|${it.bottomAmt}|${it.permTotalAmt}`)
+          );
+        }
 
-      for (const sl of db.slips || []) {
-        recalculateSlipItems(sl, db.settings);
+        for (const sl of db.slips || []) {
+          recalculateSlipItems(sl, db.settings);
+        }
       }
 
       let changedItemsCount = 0;
-      for (const sl of db.slips || []) {
-        const oldSigs = beforeSigMap.get(sl.id) || [];
-        (sl.items || []).forEach((it, idx) => {
-          const newSig = `${it.baseNumber}|${it.patternType}|${it.straightAmt}|${it.toadAmt}|${it.bottomAmt}|${it.permTotalAmt}`;
-          if (oldSigs[idx] !== newSig) changedItemsCount += 1;
-        });
+      if (!body.skipRecalc) {
+        for (const sl of db.slips || []) {
+          const oldSigs = beforeSigMap.get(sl.id) || [];
+          (sl.items || []).forEach((it, idx) => {
+            const newSig = `${it.baseNumber}|${it.patternType}|${it.straightAmt}|${it.toadAmt}|${it.bottomAmt}|${it.permTotalAmt}`;
+            if (oldSigs[idx] !== newSig) changedItemsCount += 1;
+          });
+        }
       }
 
       const after = summarizeDraw(activeDrawId);
       appendAuditLog(
         db,
         getActorFromReq(req, body),
-        'คำนวณบิลทั้งหมดใหม่ตามกติกา',
-        `คำนวณบิลใหม่ทั้งหมด (${db.slips.length} บิล, อัปเดตรายการ ${changedItemsCount} แถว, งวด ${activeDrawId}: ${after.slipCount} บิล ยอดรวม ${after.totalMoney.toLocaleString()} บาท)`
+        body.skipRecalc ? 'อัปเดตโหมด AI OCR' : 'คำนวณบิลทั้งหมดใหม่ตามกติกา',
+        body.skipRecalc
+          ? `ปรับโหมด OCR: ${db.settings.ocrPriorityMode || '-'} / โมเดล: ${db.settings.geminiModel || '-'}`
+          : `คำนวณบิลใหม่ทั้งหมด (${db.slips.length} บิล, อัปเดตรายการ ${changedItemsCount} แถว, งวด ${activeDrawId}: ${after.slipCount} บิล ยอดรวม ${after.totalMoney.toLocaleString()} บาท)`
       );
       saveDb(db);
       broadcastSseEvent('state_updated', { source: 'recalculate_all', drawId: activeDrawId });
@@ -4493,11 +4645,13 @@ const server = http.createServer(async (req, res) => {
                   preview: `ส่งรูปโพย รอบที่ ${nextRound}`
                 };
 
-                const priorityMode = db.settings.ocrPriorityMode || 'auto_hybrid';
+                const priorityMode = db.settings.ocrPriorityMode || 'api_primary';
                 const hasApiKey = Boolean((db.settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim());
+                const apiAvailable = hasApiKey && !isGeminiApiQuotaCoolingDown();
                 const shouldRunGeminiBg =
-                  hasApiKey &&
-                  (priorityMode === 'api_only' || (priorityMode === 'auto_hybrid' && !isAntigravityOnline()));
+                  apiAvailable &&
+                  (priorityMode === 'api_primary' || priorityMode === 'api_only' || (priorityMode === 'auto_hybrid' && !isAntigravityOnline()));
+                const shouldQueueAntigravity = !shouldRunGeminiBg && priorityMode !== 'api_only';
 
                 const pendingSlip = {
                   id: `SLIP-${Date.now().toString().slice(-6)}`,
@@ -4512,16 +4666,26 @@ const server = http.createServer(async (req, res) => {
                   imageUrl,
                   rotationDeg: 0,
                   isGrid4x30: true,
-                  status: 'pending_antigravity',
+                  status: shouldRunGeminiBg
+                    ? 'pending_gemini'
+                    : shouldQueueAntigravity
+                      ? 'pending_antigravity'
+                      : 'needs_review',
                   humanApproved: false,
                   approvedBy: null,
                   approvedAt: null,
                   modelUsed: shouldRunGeminiBg
-                    ? 'กำลังอ่านโพยด้วย AI...'
-                    : hasApiKey || isAntigravityOnline()
-                      ? 'antigravity-agent (รอคิวอ่าน...)'
-                      : 'รอตั้งค่า Gemini API Key / รอ Antigravity อ่าน',
-                  ocrMode: shouldRunGeminiBg ? 'gemini_background_queue' : 'pending_ocr',
+                    ? 'Gemini API (กำลังอ่านโพย...)'
+                    : shouldQueueAntigravity
+                      ? (priorityMode === 'api_primary'
+                          ? 'antigravity-agent (Backup รอคิว...)'
+                          : 'antigravity-agent (รอคิวอ่าน...)')
+                      : 'รอตั้งค่า Gemini API Key',
+                  ocrMode: shouldRunGeminiBg
+                    ? 'gemini_background_queue'
+                    : shouldQueueAntigravity
+                      ? (priorityMode === 'api_primary' ? 'antigravity_backup' : 'antigravity_queue')
+                      : 'pending_ocr',
                   totalItems: 0,
                   totalMoney: 0,
                   reviewCount: 0,

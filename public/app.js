@@ -605,9 +605,13 @@ async function fetchAppState(drawIdParam = '') {
   renderActiveTabOnly(activeTabId);
   dirtyTabs.delete(activeTabId);
 
-  // If any slip is waiting in queue for Antigravity Agent OCR, poll every 4 seconds automatically
+function isPendingOcrSlip(s) {
+  return s?.status === 'pending_antigravity' || s?.status === 'pending_gemini';
+}
+
+  // If any slip is waiting in queue for AI OCR, poll every 4 seconds automatically
   const hasPendingAg = [...(appState.slips || []), ...(appState.trainingSlips || [])].some(
-    s => s.status === 'pending_antigravity'
+    isPendingOcrSlip
   );
   if (antigravityQueuePollTimer) {
     clearTimeout(antigravityQueuePollTimer);
@@ -1018,10 +1022,17 @@ function renderAntigravityStatusUi() {
   const pendingCnt = Number(ag.pendingQueueCount) || 0;
   const isWorking = pendingCnt > 0 || isDirectOcrRunning;
   const isActive = Boolean(ag.online || ag.hasApiKey);
-  aiRobotMode = isWorking ? 'working' : isActive ? 'active' : 'offline';
-  aiRobotUsingPaidApi = Boolean(
-    ag.hasApiKey && (ag.priorityMode === 'api_only' || (!ag.online && ag.priorityMode !== 'antigravity_only'))
+  const activeEngine = ag.activeEngine || (
+    ag.priorityMode === 'api_primary'
+      ? (ag.hasApiKey && !ag.geminiApiExhausted ? 'gemini_api' : (ag.online ? 'antigravity_backup' : 'offline'))
+      : ag.priorityMode === 'api_only'
+        ? (ag.hasApiKey && !ag.geminiApiExhausted ? 'gemini_api' : 'offline')
+        : ag.priorityMode === 'antigravity_only'
+          ? (ag.online ? 'antigravity_primary' : 'offline')
+          : (ag.online ? 'antigravity_primary' : (ag.hasApiKey && !ag.geminiApiExhausted ? 'gemini_api' : 'offline'))
   );
+  aiRobotMode = isWorking ? 'working' : (activeEngine !== 'offline' || isActive) ? 'active' : 'offline';
+  aiRobotUsingPaidApi = activeEngine === 'gemini_api';
 
   const pillEl = document.getElementById('antigravityStatusSidebarPill');
   const labelEl = document.getElementById('aiRobotStatusLabel');
@@ -1032,12 +1043,22 @@ function renderAntigravityStatusUi() {
     pillEl.classList.toggle('api-paid', aiRobotUsingPaidApi && aiRobotMode !== 'offline');
     if (aiRobotMode === 'working') {
       pillEl.classList.add('state-working');
-      if (labelEl) labelEl.textContent = 'AI Working';
-      if (subEl) subEl.textContent = pendingCnt > 0 ? `กำลังอ่านโพย ${pendingCnt} ใบ...` : 'กำลังอ่านโพย...';
+      if (labelEl) labelEl.textContent = aiRobotUsingPaidApi ? 'API AI Working' : 'Backup AI Working';
+      if (subEl) {
+        subEl.textContent = pendingCnt > 0
+          ? `กำลังอ่านโพย ${pendingCnt} ใบ (${aiRobotUsingPaidApi ? 'API AI' : 'AI สำรอง'})...`
+          : `กำลังอ่านโพย (${aiRobotUsingPaidApi ? 'API AI' : 'AI สำรอง'})...`;
+      }
     } else if (aiRobotMode === 'active') {
       pillEl.classList.add('state-active');
-      if (labelEl) labelEl.textContent = 'AI Active';
-      if (subEl) subEl.textContent = 'พร้อมอ่านโพยอัตโนมัติ';
+      if (labelEl) labelEl.textContent = aiRobotUsingPaidApi ? 'API AI Active' : (activeEngine === 'antigravity_backup' ? 'Backup AI Active' : 'Free AI Active');
+      if (subEl) {
+        subEl.textContent = aiRobotUsingPaidApi
+          ? 'ใช้ Gemini API หลัก (สำรองพร้อม)'
+          : activeEngine === 'antigravity_backup'
+            ? 'สลับใช้ Antigravity สำรอง (ฟรี)'
+            : 'พร้อมอ่านโพยฟรี (Antigravity)';
+      }
     } else {
       pillEl.classList.add('state-offline');
       if (labelEl) labelEl.textContent = 'AI Offline';
@@ -1082,35 +1103,38 @@ function renderAntigravityStatusUi() {
   const bannerEl = document.getElementById('antigravityStatusBanner');
   if (bannerEl) {
     const modeLabel =
-      ag.priorityMode === 'antigravity_only'
-        ? '🤖 บังคับใช้ Antigravity Agent เท่านั้น'
-        : ag.priorityMode === 'api_only'
-          ? '🔑 บังคับใช้ Gemini API Key เสมอ'
-          : '⚡ โหมดผสมอัตโนมัติ (Antigravity Priority #1 ➔ API Key Fallback)';
+      ag.priorityMode === 'api_primary'
+        ? '🔑 Gemini API หลัก ➔ สลับ Antigravity Backup เมื่อ API หมด/ขัดข้อง'
+        : ag.priorityMode === 'antigravity_only'
+          ? '🤖 บังคับใช้ Antigravity Agent เท่านั้น'
+          : ag.priorityMode === 'api_only'
+            ? '🔑 บังคับใช้ Gemini API Key เท่านั้น'
+            : '⚡ Antigravity หลัก ➔ API Key สำรองตอนออฟไลน์';
     const lastSeenStr = ag.lastSeenAt ? formatThaiDateTime(ag.lastSeenAt) : 'ยังไม่มีประวัติเชื่อมต่อ';
 
-    if (ag.online) {
-      bannerEl.style.borderColor = 'rgba(16,185,129,0.35)';
-      bannerEl.style.background = 'var(--success-soft)';
-      bannerEl.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <div>
-            <div style="font-weight:700;color:var(--success);font-size:13.5px;">🟢 Antigravity: ออนไลน์ (Priority #1) — พร้อมอ่านโพยโดยตรง ไม่เสียโควต้า API Key!</div>
-            <div class="text-muted" style="font-size:11.5px;margin-top:2px;">โหมดที่เลือก: <strong>${modeLabel}</strong> • ซิงค์ล่าสุด: ${lastSeenStr}</div>
-          </div>
-          <span class="badge-100">คิวรออ่าน: ${ag.pendingQueueCount || 0} ใบ</span>
-        </div>
-      `;
-    } else if (ag.hasApiKey) {
+    if (activeEngine === 'gemini_api') {
       bannerEl.style.borderColor = 'rgba(37,99,235,0.35)';
       bannerEl.style.background = 'var(--info-soft)';
       bannerEl.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
           <div>
-            <div style="font-weight:700;color:var(--info);font-size:13.5px;">🔵 Antigravity ออฟไลน์ (ใช้ API Key 24 ชม.) — ระบบสลับใช้ Gemini API Key บนเซิร์ฟเวอร์อัตโนมัติ</div>
-            <div class="text-muted" style="font-size:11.5px;margin-top:2px;">โหมดที่เลือก: <strong>${modeLabel}</strong> • Antigravity ออนไลน์ล่าสุด: ${lastSeenStr}</div>
+            <div style="font-weight:700;color:var(--info);font-size:13.5px;">🔑 กำลังใช้งาน: Gemini API (หลัก) ${ag.online ? '• Antigravity Backup ออนไลน์พร้อมรับช่วงต่อทันที' : ''}</div>
+            <div class="text-muted" style="font-size:11.5px;margin-top:2px;">โหมดที่เลือก: <strong>${modeLabel}</strong> • Antigravity ซิงค์ล่าสุด: ${lastSeenStr}</div>
           </div>
-          <span class="badge-ai">พร้อมทำงาน 24 ชม.</span>
+          <span class="badge-ai">💸 API AI Active</span>
+        </div>
+      `;
+    } else if (ag.online) {
+      const isBackupNow = activeEngine === 'antigravity_backup';
+      bannerEl.style.borderColor = 'rgba(16,185,129,0.35)';
+      bannerEl.style.background = 'var(--success-soft)';
+      bannerEl.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div>
+            <div style="font-weight:700;color:var(--success);font-size:13.5px;">${isBackupNow ? '🛡️ สลับมาใช้ Antigravity Backup อัตโนมัติ (ฟรี) — เนื่องจาก Gemini API โควต้าเต็ม/ขัดข้อง!' : '🟢 กำลังใช้งาน: Antigravity บนเครื่อง (ฟรี ไม่เสียโควต้า API Key)'}</div>
+            <div class="text-muted" style="font-size:11.5px;margin-top:2px;">โหมดที่เลือก: <strong>${modeLabel}</strong> • ซิงค์ล่าสุด: ${lastSeenStr}${ag.lastGeminiError ? ` • สาเหตุ API: ${escapeHtml(ag.lastGeminiError)}` : ''}</div>
+          </div>
+          <span class="badge-100">คิวรออ่าน: ${ag.pendingQueueCount || 0} ใบ</span>
         </div>
       `;
     } else {
@@ -1119,8 +1143,8 @@ function renderAntigravityStatusUi() {
       bannerEl.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
           <div>
-            <div style="font-weight:700;color:var(--primary);font-size:13.5px;">⚪ Antigravity ออฟไลน์ (โหมดจำลอง / รอใส่ API Key)</div>
-            <div class="text-muted" style="font-size:11.5px;margin-top:2px;">โหมดที่เลือก: <strong>${modeLabel}</strong> • หากต้องการให้อ่านโพยจริงตอนปิด Antigravity กรุณาใส่ Gemini API Key ด้านล่าง</div>
+            <div style="font-weight:700;color:var(--primary);font-size:13.5px;">⚪ ยังไม่มี AI ออนไลน์ (กรุณาใส่ Gemini API Key หรือเปิด Antigravity)</div>
+            <div class="text-muted" style="font-size:11.5px;margin-top:2px;">โหมดที่เลือก: <strong>${modeLabel}</strong>${ag.lastGeminiError ? ` • สาเหตุ API: ${escapeHtml(ag.lastGeminiError)}` : ''}</div>
           </div>
           <span class="badge-50">คิวรออ่าน: ${ag.pendingQueueCount || 0} ใบ</span>
         </div>
@@ -1227,8 +1251,8 @@ function renderCustomersInDraw() {
                       : `<span class="badge-100">🟢 ส่งก่อนอั้น จ่ายเต็ม 100%</span>`
                   }
                   ${
-                    sl.status === 'pending_antigravity'
-                      ? `<span class="badge-ai" title="อยู่ในคิวรอ Antigravity Agent อ่านลายมือ (ยังไม่เข้า Pool)">⏳ รออ่าน OCR (ยังไม่เข้า Pool)</span>`
+                    isPendingOcrSlip(sl)
+                      ? `<span class="badge-ai" title="อยู่ในคิวรอ AI อ่านลายมือ (ยังไม่เข้า Pool)">⏳ ${sl.status === 'pending_gemini' ? 'กำลังอ่าน (Gemini API)...' : 'รอคิวอ่าน (Backup)...'}</span>`
                       : sl.humanApproved
                         ? `<span class="badge-100" title="ยืนยันแล้วโดย ${escapeHtml(sl.approvedBy || 'แอดมิน')}">✅ ยืนยันแล้ว (อยู่ใน Pool)</span>`
                         : (sl.reviewCount || 0) > 0
@@ -1250,7 +1274,7 @@ function renderCustomersInDraw() {
         .join('');
 
       const custSlips = c.slips || [];
-      const pendingSlips = custSlips.filter(sl => !sl.humanApproved || sl.status === 'pending_antigravity');
+      const pendingSlips = custSlips.filter(sl => !sl.humanApproved || isPendingOcrSlip(sl));
       const pendingCount = pendingSlips.length;
       const pendingWarnPts = pendingSlips.reduce((sum, sl) => sum + (sl.reviewCount || 0), 0);
 
@@ -3850,8 +3874,8 @@ function renderSidebarListForInspector() {
           const isCurrent = s.id === currentInspectedSlipId;
           const hasWarn = (s.reviewCount || 0) > 0;
           let statusBadgeHtml = '';
-          if (s.status === 'pending_antigravity') {
-            statusBadgeHtml = `<span class="badge-ai" style="padding:1px 7px;font-size:10.5px;" title="กำลังรอ Antigravity Agent อ่านลายมือโพยใบนี้">⏳ รอ Antigravity อ่าน...</span>`;
+          if (isPendingOcrSlip(s)) {
+            statusBadgeHtml = `<span class="badge-ai" style="padding:1px 7px;font-size:10.5px;" title="กำลังรอ AI อ่านลายมือโพยใบนี้">⏳ ${s.status === 'pending_gemini' ? 'กำลังอ่าน (Gemini API)...' : 'รอ Antigravity Backup...'}</span>`;
           } else if (hasWarn) {
             statusBadgeHtml = `<span class="badge-50" style="padding:1px 7px;font-size:10.5px;" title="AI พบจุดที่ควรตรวจสอบเทียบกับรูปกระดาษ">⚠️ รอเช็ค ${s.reviewCount} จุด</span>`;
           } else if (s.humanApproved) {
@@ -4390,7 +4414,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
   const btnVerify = document.getElementById('btnVerifySlip');
   const btnUnverify = document.getElementById('btnUnverifySlip');
   if (btnVerify) {
-    if (slip.status === 'pending_antigravity') {
+    if (isPendingOcrSlip(slip)) {
       btnVerify.disabled = true;
       btnVerify.textContent = '⏳ รออ่าน OCR ก่อนยืนยัน';
       btnVerify.className = 'btn btn-outline btn-sm';
@@ -4420,7 +4444,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
       </div>`
     : '';
 
-  if (slip.status === 'pending_antigravity') {
+  if (isPendingOcrSlip(slip)) {
     const agStatus = appState.antigravityStatus || {};
     if (!agStatus.online && !agStatus.hasApiKey) {
       banner.className = 'validation-banner warn';
@@ -6650,7 +6674,7 @@ async function runDirectOcrUpload() {
       currentInspectedSlipId = data.slip.id;
       switchTab('tab-inspector');
       renderInspectorSelector();
-      if (data.queuedForAntigravity || data.slip.status === 'pending_antigravity') {
+      if (data.queuedForAntigravity || isPendingOcrSlip(data.slip)) {
         showToast(
           `🤖 ส่งรูปโพยให้ระบบ AI อ่านแล้ว! หน้าเว็บจะอัปเดตตัวเลขอัตโนมัติทันทีที่อ่านเสร็จ`
         );
@@ -7501,9 +7525,15 @@ function restoreMaskedSecretOnBlur(el) {
 function populateSettingsForm() {
   const s = appState.settings || {};
   if (document.getElementById('settingOcrPriorityMode')) {
-    document.getElementById('settingOcrPriorityMode').value = s.ocrPriorityMode || 'auto_hybrid';
+    document.getElementById('settingOcrPriorityMode').value = s.ocrPriorityMode || 'api_primary';
   }
-  document.getElementById('settingGeminiModel').value = s.geminiModel || 'gemini-2.5-pro';
+  const rawModel = s.geminiModel || 'gemini-3.1-pro-preview';
+  document.getElementById('settingGeminiModel').value =
+    rawModel === 'gemini-2.5-pro'
+      ? 'gemini-3.1-pro-preview'
+      : rawModel === 'gemini-2.5-flash'
+        ? 'gemini-3-flash-preview'
+        : rawModel;
   document.getElementById('settingPermMode').value = s.permutationMode || 'keep_raw';
   document.getElementById('settingCheck11').checked = s.checkMultiplesOf11 !== false;
   const rates = s.payoutRates || {};
@@ -7569,7 +7599,7 @@ function isSubmittedRealSecret(val) {
 
 async function saveSettingsFromForm() {
   const payload = {
-    ocrPriorityMode: document.getElementById('settingOcrPriorityMode')?.value || 'auto_hybrid',
+    ocrPriorityMode: document.getElementById('settingOcrPriorityMode')?.value || 'api_primary',
     geminiModel: document.getElementById('settingGeminiModel').value,
     permutationMode: document.getElementById('settingPermMode').value,
     checkMultiplesOf11: document.getElementById('settingCheck11').checked,

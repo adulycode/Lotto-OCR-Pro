@@ -193,9 +193,16 @@ const MESH_RESPONSE_SCHEMA = {
   required: ['totalCols', 'rowsPerCol', 'tableQuad']
 };
 
+function resolveGeminiModel(rawModel) {
+  const m = String(rawModel || '').trim();
+  if (!m || m === 'gemini-2.5-pro') return 'gemini-3.1-pro-preview';
+  if (m === 'gemini-2.5-flash') return 'gemini-3-flash-preview';
+  return m;
+}
+
 async function detectPaperMeshWithGemini({ base64Image, mimeType = 'image/jpeg', settings = {}, runnerLayout = null, customerName = '' }) {
   const apiKey = (settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
-  const model = settings.geminiModel || 'gemini-2.5-pro';
+  const model = resolveGeminiModel(settings.geminiModel);
   if (!apiKey) {
     throw new Error('ยังไม่ได้ตั้งค่า Gemini API Key');
   }
@@ -329,8 +336,9 @@ function inferCategoryHint(item = {}) {
   return rawHint || '3_top';
 }
 
-async function callGeminiVisionAPI({ base64Image, mimeType = 'image/jpeg', apiKey, model = 'gemini-2.5-pro', customPrompt = '', learnedMemoryPrompt = '' }) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+async function callGeminiVisionAPI({ base64Image, mimeType = 'image/jpeg', apiKey, model = 'gemini-3.1-pro-preview', customPrompt = '', learnedMemoryPrompt = '' }) {
+  const resolvedModel = resolveGeminiModel(model);
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}:generateContent`;
 
   const cleanBase64 = base64Image.replace(/^data:image\/\w+;base64,/, '');
 
@@ -392,7 +400,7 @@ async function callGeminiVisionAPI({ base64Image, mimeType = 'image/jpeg', apiKe
 
 async function analyzeSlipImage({ base64Image, columnSlices, useFullImage = true, mimeType = 'image/jpeg', settings = {}, learnedRules = [], customerName = '', runnerLayout = null, allowDemoFallback = false }) {
   const apiKey = (settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
-  const model = settings.geminiModel || 'gemini-2.5-pro';
+  const model = resolveGeminiModel(settings.geminiModel);
   const learnedMemoryPrompt = buildLearnedMemoryPrompt(learnedRules, customerName) + buildRunnerLayoutPrompt(runnerLayout, customerName);
 
   if (apiKey) {
@@ -652,7 +660,7 @@ const RESTRICTED_NOTICE_SCHEMA = {
 
 async function extractRestrictedNumbersWithGemini({ base64Image, mimeType = 'image/jpeg', settings = {} }) {
   const apiKey = (settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
-  const model = settings.geminiModel || 'gemini-2.5-pro';
+  const model = resolveGeminiModel(settings.geminiModel);
   if (!apiKey) {
     throw new Error('ยังไม่ได้ตั้งค่า Gemini API Key ในเมนู 7. ตั้งค่า ➔ 2. โมเดล AI & รหัส API');
   }
@@ -781,6 +789,7 @@ module.exports = {
   analyzeSlipImage,
   detectPaperMeshWithGemini,
   extractRestrictedNumbersWithGemini,
+  resolveGeminiModel,
   buildLearnedMemoryPrompt,
   buildRunnerLayoutPrompt,
   applyLearnedCorrectionsToRow,

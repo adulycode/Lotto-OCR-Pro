@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261201_87" />
+  <link rel="stylesheet" href="/styles.css?v=20261201_88" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -1099,8 +1099,8 @@
           <div id="sub-ai" class="settings-subpanel card">
             <div class="card-header">
               <div>
-                <h3>🤖 2. ตั้งค่าโมเดล AI OCR (Dual-Mode Hybrid Priority: Antigravity + Google Gemini)</h3>
-                <p class="text-muted">เมื่อ Antigravity ออนไลน์จะใช้นายอ่านเป็นหลัก (Priority #1) และเมื่อออฟไลน์จะสลับใช้ Gemini API Key ทำงานแทน 24 ชั่วโมงอัตโนมัติ</p>
+                <h3>🤖 2. ตั้งค่าโมเดล AI OCR (Gemini API หลัก ➔ Antigravity Backup)</h3>
+                <p class="text-muted">กำหนดให้ระบบใช้ Gemini API เป็นหลัก 24 ชม. และสลับมาใช้ Antigravity บนเครื่องเป็นตัวสำรองอัตโนมัติเมื่อ API เต็มหรือขัดข้อง</p>
               </div>
               <button class="btn btn-primary" onclick="saveSettingsFromForm()">💾 บันทึกการตั้งค่า</button>
             </div>
@@ -1113,18 +1113,19 @@
               <div class="form-group">
                 <label>ลำดับความสำคัญในการอ่านโพย (Hybrid Priority Mode):</label>
                 <select id="settingOcrPriorityMode" class="input">
-                  <option value="auto_hybrid">⚡ อัตโนมัติ (แนะนำ): ถ้า Antigravity ออนไลน์ให้ใช้นายเป็นหลัก ➔ ถ้าออฟไลน์สลับใช้ Gemini API Key ทันที</option>
-                  <option value="antigravity_only">🤖 ใช้ Antigravity Agent เท่านั้น (เข้าคิวรอให้ Antigravity อ่าน ไม่เสียโควต้า API Key)</option>
-                  <option value="api_only">🔑 ใช้ Gemini API Key บนเซิร์ฟเวอร์โดยตรงเสมอ (24 ชั่วโมง)</option>
+                  <option value="api_primary">🔑 Gemini API เป็นหลัก (24 ชม.) ➔ ถ้า API โควต้าหมด/ขัดข้อง สลับให้ Antigravity Backup อัตโนมัติ (แนะนำ)</option>
+                  <option value="auto_hybrid">⚡ Antigravity เป็นหลัก (ฟรีตอนเปิดคอม) ➔ ถ้าออฟไลน์สลับใช้ Gemini API Key</option>
+                  <option value="antigravity_only">🤖 ใช้ Antigravity Agent เท่านั้น (ฟรี ไม่ใช้ API Key)</option>
+                  <option value="api_only">🔑 ใช้ Gemini API Key เท่านั้น (ไม่สลับไป Antigravity)</option>
                 </select>
-                <small class="text-muted">โหมดอัตโนมัติช่วยให้ประหยัดโควต้า API Key เมื่อเปิด Antigravity ไว้ และยังทำงานต่อได้ 24 ชม. ทันทีเมื่อปิดเครื่อง</small>
+                <small class="text-muted">โหมด Gemini API เป็นหลัก ช่วยให้ทำงาน 24 ชม. บนเซิร์ฟเวอร์ และเมื่อโควต้าหมด/ขัดข้องระบบจะส่งให้ Antigravity บนเครื่องช่วยอ่านแทนทันที</small>
               </div>
 
               <div class="form-group">
-                <label>โมเดล AI สำหรับอ่านลายมือ (เมื่อสลับใช้ Gemini API Key):</label>
+                <label>โมเดล AI สำหรับอ่านลายมือ (Google Gemini API):</label>
                 <select id="settingGeminiModel" class="input">
-                  <option value="gemini-2.5-pro">gemini-2.5-pro (ความแม่นยำสูงสุดสำหรับงานเงินทอง — แนะนำ)</option>
-                  <option value="gemini-2.5-flash">gemini-2.5-flash (เน้นความเร็วสูง)</option>
+                  <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview (ความแม่นยำสูงสุดสำหรับงานเงินทอง — แนะนำ)</option>
+                  <option value="gemini-3-flash-preview">gemini-3-flash-preview (เน้นความเร็วสูง / ประหยัดโควต้า)</option>
                 </select>
               </div>
 
@@ -1494,6 +1495,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261201_87"></script>
+  <script src="/app.js?v=20261201_88"></script>
 </body>
 </html>
