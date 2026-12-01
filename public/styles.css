@@ -1543,6 +1543,88 @@ body {
   color: var(--info);
 }
 
+.validation-banner.has-warn-drawer {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 12px;
+}
+
+.val-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.val-banner-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 2px 0 4px;
+  scrollbar-width: thin;
+}
+
+.val-warn-pill {
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  background: var(--bg-card);
+  color: var(--warning);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.val-warn-pill:hover {
+  border-color: var(--warning);
+  background: var(--bg-elevated);
+}
+
+.val-warn-drawer {
+  max-height: 170px;
+  overflow-y: auto;
+  border-top: 1px solid rgba(217, 119, 6, 0.25);
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.val-warn-drawer-item {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  line-height: 1.4;
+}
+
+.val-warn-drawer-item:hover {
+  border-color: var(--warning);
+}
+
+.val-toggle-btn {
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  background: var(--bg-card);
+  color: var(--warning);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.val-toggle-btn:hover {
+  background: var(--bg-elevated);
+}
+
 .hidden {
   display: none !important;
 }
@@ -1584,6 +1666,14 @@ body {
   grid-template-columns: 290px minmax(0, 1fr) minmax(0, 1.3fr);
   gap: 14px;
   align-items: start;
+}
+
+@media (min-width: 1101px) {
+  .inspector-3col-layout:not(.paper-view-mode) .photo-inspector-card {
+    position: sticky;
+    top: 12px;
+    align-self: start;
+  }
 }
 
 .inspector-3col-layout.sidebar-hidden {

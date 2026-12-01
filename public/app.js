@@ -4280,11 +4280,27 @@ async function reparseInspectorRawText() {
   }
 }
 
+let inspectorWarnDrawerOpen = false;
+
+function toggleInspectorWarnDrawer() {
+  inspectorWarnDrawerOpen = !inspectorWarnDrawerOpen;
+  const drawer = document.getElementById('validationWarnDrawer');
+  const btn = document.getElementById('btnToggleWarnDrawer');
+  if (drawer) drawer.classList.toggle('hidden', !inspectorWarnDrawerOpen);
+  if (btn) {
+    const cnt = btn.dataset.warnCount || '0';
+    btn.textContent = inspectorWarnDrawerOpen
+      ? '▴ พับรายละเอียด'
+      : `▾ ดูรายละเอียดทั้ง ${cnt} จุด`;
+  }
+}
+
 function selectSlipForInspection(slipId, highlightCol = null, highlightRow = null) {
   const slipChanged = currentInspectedSlipId !== slipId;
   currentInspectedSlipId = slipId;
   if (slipChanged) {
     lastFocusedInspectorCell = null;
+    inspectorWarnDrawerOpen = false;
   }
   if (slipChanged && isCalibratingTableBox) {
     isCalibratingTableBox = false;
@@ -4465,22 +4481,40 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
       `;
     }
   } else if (warnItems.length > 0 || subtotalMismatches.length > 0) {
-    banner.className = 'validation-banner warn';
-    const warnDesc = warnItems
+    banner.className = 'validation-banner warn has-warn-drawer';
+    const warnPillsHtml = warnItems
       .map(w => {
         const msg =
           w.warnings && w.warnings.length > 0
             ? w.warnings.join(', ')
             : w.note || 'ตรวจพบรอยขีดฆ่า/ตัวเลขไม่ชัดเจน กรุณาตรวจสอบกับรูปจริง';
-        return `<span style="cursor:pointer;text-decoration:underline;font-weight:700;" onclick="focusInspectorCell(${Number(w.col) || 1}, ${Number(w.row) || 1})">📍 คอลัมน์ ${Number(w.col) || 1} แถว ${Number(w.row) || 1} (${escapeHtml(w.numText)}=${escapeHtml(w.amtText)}): ${escapeHtml(msg)} (คลิกเพื่อชี้จุด)</span>`;
+        const colN = Number(w.col) || 1;
+        const rowN = Number(w.row) || 1;
+        return `<button type="button" class="val-warn-pill" title="${escapeHtml(msg)}" onclick="focusInspectorCell(${colN}, ${rowN})">📍 ค.${colN} แถว ${rowN} (${escapeHtml(w.numText)}=${escapeHtml(w.amtText)})</button>`;
       })
-      .join(' | ');
+      .join('');
+    const warnDrawerHtml = warnItems
+      .map(w => {
+        const msg =
+          w.warnings && w.warnings.length > 0
+            ? w.warnings.join(', ')
+            : w.note || 'ตรวจพบรอยขีดฆ่า/ตัวเลขไม่ชัดเจน กรุณาตรวจสอบกับรูปจริง';
+        const colN = Number(w.col) || 1;
+        const rowN = Number(w.row) || 1;
+        return `<div class="val-warn-drawer-item" onclick="focusInspectorCell(${colN}, ${rowN})"><strong>📍 ค.${colN} แถว ${rowN} (${escapeHtml(w.numText)}=${escapeHtml(w.amtText)}):</strong> ${escapeHtml(msg)}</div>`;
+      })
+      .join('');
     banner.innerHTML = `
-      <div>
-        ${warnItems.length > 0 ? `<strong>⚠️ พบจุดที่ควรเช็คเทียบกับรูปกระดาษ ${warnItems.length} จุด:</strong><div style="margin-top:3px;">${warnDesc}</div>` : ''}
-        ${mismatchHtml}
+      <div class="val-banner-top">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          ${warnItems.length > 0 ? `<strong>⚠️ พบจุดที่ควรเช็ค ${warnItems.length} จุด</strong>` : `<strong>⚠️ ตรวจสอบยอดรวมคอลัมน์</strong>`}
+          ${warnItems.length > 0 ? `<button type="button" id="btnToggleWarnDrawer" data-warn-count="${warnItems.length}" class="val-toggle-btn" onclick="toggleInspectorWarnDrawer()">${inspectorWarnDrawerOpen ? '▴ พับรายละเอียด' : `▾ ดูรายละเอียดทั้ง ${warnItems.length} จุด`}</button>` : ''}
+        </div>
+        <span style="font-family:var(--font-mono);font-weight:700;white-space:nowrap;">ยอดรวมใบนี้: ${slip.totalMoney.toLocaleString()} ฿</span>
       </div>
-      <span style="font-family:var(--font-mono);font-weight:700;white-space:nowrap;">ยอดรวมใบนี้: ${slip.totalMoney.toLocaleString()} ฿</span>
+      ${warnItems.length > 0 ? `<div class="val-banner-pills">${warnPillsHtml}</div>` : ''}
+      ${warnItems.length > 0 ? `<div id="validationWarnDrawer" class="val-warn-drawer ${inspectorWarnDrawerOpen ? '' : 'hidden'}">${warnDrawerHtml}</div>` : ''}
+      ${mismatchHtml}
     `;
   } else if (slip.humanApproved) {
     banner.className = 'validation-banner ok';
