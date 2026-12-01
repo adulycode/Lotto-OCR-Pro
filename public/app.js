@@ -4192,10 +4192,10 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
   const cols = Array.from({ length: maxCol }, (_, idx) => idx + 1);
   if (container) {
     if (paperMode) {
-      container.style.gridTemplateColumns = `repeat(${maxCol}, minmax(126px, 1fr))`;
+      container.style.gridTemplateColumns = `repeat(${maxCol}, minmax(162px, 1fr))`;
     } else {
       container.style.gridTemplateColumns =
-        maxCol > 4 ? 'repeat(auto-fit, minmax(175px, 1fr))' : '';
+        maxCol > 4 ? 'repeat(auto-fit, minmax(192px, 1fr))' : '';
     }
   }
 
@@ -4250,19 +4250,26 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
               ? [item.note || 'ตรวจพบรอยขีดฆ่า/เขียนทับตรงกลางช่องจำนวนเงิน กรุณาตรวจสอบกับรูปจริง']
               : [];
 
+        const numValStr = String(item.numText || '');
+        const amtValStr = String(item.amtText || '');
+        const numSizeCls = numValStr.length >= 7 ? 'cell-xlong' : numValStr.length >= 5 ? 'cell-long' : '';
+        const amtSizeCls = amtValStr.length >= 10 ? 'cell-xlong' : amtValStr.length >= 7 ? 'cell-long' : '';
+
         rowsHtml.push(`
           <div class="paper-row-item ${rowClass}" id="cell-${colNum}-${rIdx}">
             <span class="row-idx">${rIdx}</span>
-            <input type="text" class="cell-input" data-col="${colNum}" data-row="${rIdx}" data-field="numText"
+            <input type="text" class="cell-input ${numSizeCls}" data-col="${colNum}" data-row="${rIdx}" data-field="numText"
               data-col-header="${escapeHtml(item.colHeader || sampleColItem.colHeader || '')}"
               data-category-hint="${escapeHtml(item.categoryHint || sampleColItem.categoryHint || '3_top')}"
-              value="${escapeHtml(item.numText || '')}" placeholder="เลข"
-              onfocus="highlightActivePhotoCell(${colNum}, ${rIdx}, '${escapeJsArg(item.numText || '')}', '${escapeJsArg(item.amtText || '')}')"
+              value="${escapeHtml(numValStr)}" title="${escapeHtml(numValStr)}" placeholder="เลข"
+              oninput="syncCellInputSizeClass(this)"
+              onfocus="highlightActivePhotoCell(${colNum}, ${rIdx}, '${escapeJsArg(numValStr)}', '${escapeJsArg(amtValStr)}')"
               onkeydown="onPaperCellKeydown(event, ${colNum}, ${rIdx}, 'numText')"
               onchange="onCellEdit(${colNum}, ${rIdx})" />
-            <input type="text" class="cell-input" data-col="${colNum}" data-row="${rIdx}" data-field="amtText"
-              value="${escapeHtml(item.amtText || '')}" placeholder="ยอดเงิน"
-              onfocus="highlightActivePhotoCell(${colNum}, ${rIdx}, '${escapeJsArg(item.numText || '')}', '${escapeJsArg(item.amtText || '')}')"
+            <input type="text" class="cell-input ${amtSizeCls}" data-col="${colNum}" data-row="${rIdx}" data-field="amtText"
+              value="${escapeHtml(amtValStr)}" title="${escapeHtml(amtValStr)}" placeholder="ยอดเงิน"
+              oninput="syncCellInputSizeClass(this)"
+              onfocus="highlightActivePhotoCell(${colNum}, ${rIdx}, '${escapeJsArg(numValStr)}', '${escapeJsArg(amtValStr)}')"
               onkeydown="onPaperCellKeydown(event, ${colNum}, ${rIdx}, 'amtText')"
               onchange="onCellEdit(${colNum}, ${rIdx})" />
             ${
@@ -4523,7 +4530,22 @@ function filterInspectorWarningsOnly() {
   selectSlipForInspection(currentInspectedSlipId);
 }
 
+function syncCellInputSizeClass(inputEl) {
+  if (!inputEl) return;
+  const field = inputEl.dataset?.field || 'amtText';
+  const len = String(inputEl.value || '').length;
+  const isLong = field === 'numText' ? len >= 5 : len >= 7;
+  const isXLong = field === 'numText' ? len >= 7 : len >= 10;
+  inputEl.classList.toggle('cell-long', isLong && !isXLong);
+  inputEl.classList.toggle('cell-xlong', isXLong);
+  inputEl.title = inputEl.value || '';
+}
+
 async function onCellEdit(col, row) {
+  const numInput = document.querySelector(`.cell-input[data-col="${col}"][data-row="${row}"][data-field="numText"]`);
+  const amtInput = document.querySelector(`.cell-input[data-col="${col}"][data-row="${row}"][data-field="amtText"]`);
+  syncCellInputSizeClass(numInput);
+  syncCellInputSizeClass(amtInput);
   await saveAndVerifyCurrentSlip(false);
 }
 
