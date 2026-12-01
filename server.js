@@ -15,7 +15,12 @@ const {
   checkDrawWinners,
   getUpcomingGloDraws
 } = require('./lotteryEngine');
-const { analyzeSlipImage, detectPaperMeshWithGemini, applyLearnedCorrectionsToRow } = require('./geminiOcr');
+const {
+  analyzeSlipImage,
+  detectPaperMeshWithGemini,
+  extractRestrictedNumbersWithGemini,
+  applyLearnedCorrectionsToRow
+} = require('./geminiOcr');
 
 function normalizeColumnSubtotals(raw) {
   if (!Array.isArray(raw)) return [];
@@ -2828,46 +2833,191 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    // API: Manage Restricted Numbers
+    // API: OCR Restricted Number Notice Image (Admin only)
+    if (req.method === 'POST' && pathname === '/api/draws/restrictions/ocr') {
+      if (!requireAdmin(req, res)) return;
+      const body = await parseJsonBody(req);
+      const db = loadDb();
+      const base64Image = String(body.base64Image || '');
+      const matches = base64Image.match(/^data:(image\/(png|jpe?g|webp|gif));base64,([A-Za-z0-9+/=]+)$/i);
+      if (!matches) {
+        return sendJson(res, 400, { ok: false, error: 'กรุณาแนบไฟล์รูปภาพ (JPG, PNG, WebP หรือ GIF)' });
+      }
+      const imgBuf = Buffer.from(matches[3], 'base64');
+      if (!imgBuf.length || imgBuf.length > 10 * 1024 * 1024) {
+        return sendJson(res, 400, { ok: false, error: 'รูปภาพต้องมีขนาดไม่เกิน 10 MB' });
+      }
+      const verifiedExt = validateImageMagicBytes(imgBuf, matches[2]);
+      if (!verifiedExt) {
+        return sendJson(res, 400, { ok: false, error: 'เนื้อหาไฟล์ไม่ใช่รูปภาพจริง' });
+      }
+
+      const fileName = `restrict-${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${verifiedExt}`;
+      const filePath = path.join(UPLOADS_DIR, fileName);
+      fs.writeFileSync(filePath, imgBuf);
+      const imageUrl = `/uploads/${fileName}`;
+
+      try {
+        const ocrResult = await extractRestrictedNumbersWithGemini({
+          base64Image,
+          mimeType: matches[1],
+          settings: db.settings
+        });
+        appendAuditLog(
+          db,
+          getActorFromReq(req, body),
+          'OCR ใบประกาศเลขอั้น',
+          `AI อ่านใบประกาศเลขอั้นพบ ${(ocrResult.allNumbers || []).length} ชุด (${ocrResult.summary || '-'})`
+        );
+        saveDb(db);
+        return sendJson(res, 200, {
+          ok: true,
+          imageUrl,
+          ...ocrResult
+        });
+      } catch (err) {
+        try {
+          if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+        } catch {}
+        return sendJson(res, 400, {
+          ok: false,
+          error: String(err?.message || 'AI ไม่สามารถอ่านรูปภาพนี้ได้ กรุณาลองใหม่')
+        });
+      }
+    }
+
+    // API: Manage Restricted Numbers & Attached Notice Images
     if (req.method === 'POST' && pathname === '/api/draws/restrictions') {
       if (!requireAdmin(req, res)) return;
       const body = await parseJsonBody(req);
       const db = loadDb();
       const draw = db.draws.find(d => d.id === (body.drawId || db.currentDrawId)) || db.draws[0];
+      const actor = getActorFromReq(req, body);
+
+      const parsePct = v =>
+        v !== '' && v !== null && v !== undefined && Number.isFinite(Number(v))
+          ? Math.max(0, Math.min(100, Math.round(Number(v))))
+          : 50;
+
+      const unlinkRestrictFileIfUnused = relUrl => {
+        if (typeof relUrl !== 'string' || !relUrl.startsWith('/uploads/restrict-')) return;
+        const stillUsed = (db.draws || []).some(d =>
+          (d.restrictedAttachments || []).some(a => a.imageUrl === relUrl)
+        );
+        if (stillUsed) return;
+        const resolved = path.resolve(PUBLIC_DIR, relUrl.replace(/^\/+/, ''));
+        if (resolved.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolved)) {
+          try {
+            fs.unlinkSync(resolved);
+          } catch {}
+        }
+      };
 
       if (body.action === 'add_batch') {
-        const rawNums = String(body.numbersText || '')
-          .split(/[\s,،\r\n]+/)
-          .map(s => s.replace(/[^\d]/g, '').trim())
-          .filter(s => s.length === 2 || s.length === 3);
-
         const announcedAt = body.announcedAt
           ? safeIsoDate(body.announcedAt)
           : new Date().toISOString();
-        const payoutPercent = Number(body.payoutPercent) || 50;
-        const note = (body.note || `เจ้ามือแจ้งอั้นจ่าย ${payoutPercent}%`).trim();
+        const defaultPct = parsePct(body.payoutPercent);
+
+        const entriesToAdd = [];
+        if (Array.isArray(body.items) && body.items.length > 0) {
+          for (const it of body.items) {
+            const num = String(it?.number || '').replace(/[^\d]/g, '').trim();
+            if (num.length !== 2 && num.length !== 3) continue;
+            const pct = parsePct(it?.payoutPercent ?? defaultPct);
+            const itemNote = String(it?.note || `เจ้ามือแจ้งอั้นจ่าย ${pct}%`).trim();
+            entriesToAdd.push({ number: num, payoutPercent: pct, note: itemNote });
+          }
+        } else {
+          const rawNums = String(body.numbersText || '')
+            .split(/[\s,،\r\n]+/)
+            .map(s => s.replace(/[^\d]/g, '').trim())
+            .filter(s => s.length === 2 || s.length === 3);
+          const defaultNote = String(body.note || `เจ้ามือแจ้งอั้นจ่าย ${defaultPct}%`).trim();
+          for (const num of rawNums) {
+            entriesToAdd.push({ number: num, payoutPercent: defaultPct, note: defaultNote });
+          }
+        }
+
+        let validAttachUrl = '';
+        let attachSummary = '';
+        if (body.attachment && typeof body.attachment.imageUrl === 'string') {
+          const candUrl = body.attachment.imageUrl.trim();
+          if (candUrl.startsWith('/uploads/restrict-')) {
+            const resolvedAtt = path.resolve(PUBLIC_DIR, candUrl.replace(/^\/+/, ''));
+            if (resolvedAtt.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolvedAtt)) {
+              validAttachUrl = candUrl;
+              attachSummary = String(body.attachment.summary || '').trim().slice(0, 300);
+            }
+          }
+        }
 
         draw.restrictedNumbers = draw.restrictedNumbers || [];
-        for (const num of rawNums) {
-          const existingIdx = draw.restrictedNumbers.findIndex(r => r.number === num);
-          const entry = { number: num, payoutPercent, announcedAt, note };
+        const uniqueAddedNums = [];
+        for (const item of entriesToAdd) {
+          const existingIdx = draw.restrictedNumbers.findIndex(r => r.number === item.number);
+          const entry = {
+            number: item.number,
+            payoutPercent: item.payoutPercent,
+            announcedAt,
+            note: item.note,
+            ...(validAttachUrl ? { sourceImageUrl: validAttachUrl } : {})
+          };
           if (existingIdx >= 0) {
             draw.restrictedNumbers[existingIdx] = entry;
           } else {
             draw.restrictedNumbers.push(entry);
           }
+          if (!uniqueAddedNums.includes(item.number)) uniqueAddedNums.push(item.number);
         }
-        appendAuditLog(db, getActorFromReq(req, body), 'ตั้งค่าเลขอั้น 50%', `ประกาศเลขอั้น (${rawNums.join(', ')}) จ่าย ${payoutPercent}% ใน ${draw.title}`);
+
+        if (validAttachUrl) {
+          draw.restrictedAttachments = draw.restrictedAttachments || [];
+          const existingAtt = draw.restrictedAttachments.find(a => a.imageUrl === validAttachUrl);
+          if (!existingAtt) {
+            draw.restrictedAttachments.unshift({
+              id: `RATT-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+              imageUrl: validAttachUrl,
+              summary: attachSummary || `แนบใบประกาศอั้น (${uniqueAddedNums.length} ชุด)`,
+              numbersCount: uniqueAddedNums.length,
+              uploadedAt: announcedAt,
+              uploadedBy: actor
+            });
+          } else {
+            existingAtt.numbersCount = uniqueAddedNums.length;
+            if (attachSummary) existingAtt.summary = attachSummary;
+          }
+        }
+
+        const pctSummary = Array.from(new Set(entriesToAdd.map(e => `${e.payoutPercent}%`))).join(', ') || `${defaultPct}%`;
+        appendAuditLog(
+          db,
+          actor,
+          'ตั้งค่าเลขอั้น',
+          `ประกาศเลขอั้น (${uniqueAddedNums.join(', ')}) จ่าย ${pctSummary} ใน ${draw.title}${validAttachUrl ? ' [แนบรูปใบประกาศ]' : ''}`
+        );
       } else if (body.action === 'remove' && body.number) {
         draw.restrictedNumbers = (draw.restrictedNumbers || []).filter(r => r.number !== body.number);
-        appendAuditLog(db, getActorFromReq(req, body), 'ลบเลขอั้น', `ลบเลข ${body.number} ออกจากรายการอั้น`);
+        appendAuditLog(db, actor, 'ลบเลขอั้น', `ลบเลข ${body.number} ออกจากรายการอั้น`);
+      } else if (body.action === 'remove_attachment' && body.attachmentId) {
+        const targetAtt = (draw.restrictedAttachments || []).find(a => a.id === body.attachmentId);
+        draw.restrictedAttachments = (draw.restrictedAttachments || []).filter(a => a.id !== body.attachmentId);
+        if (targetAtt?.imageUrl) {
+          unlinkRestrictFileIfUnused(targetAtt.imageUrl);
+        }
+        appendAuditLog(db, actor, 'ลบรูปใบประกาศเลขอั้น', `ลบรูปแนบใบประกาศเลขอั้นออกจาก ${draw.title}`);
       } else if (body.action === 'clear_all') {
-        if (!requireAdmin(req, res)) return;
+        const oldAtts = draw.restrictedAttachments || [];
         draw.restrictedNumbers = [];
-        appendAuditLog(db, getActorFromReq(req, body), 'ล้างเลขอั้น', `ล้างรายการเลขอั้นทั้งหมดของ ${draw.title}`);
+        draw.restrictedAttachments = [];
+        for (const att of oldAtts) {
+          if (att?.imageUrl) unlinkRestrictFileIfUnused(att.imageUrl);
+        }
+        appendAuditLog(db, actor, 'ล้างเลขอั้น', `ล้างรายการเลขอั้นและรูปแนบทั้งหมดของ ${draw.title}`);
       }
 
       saveDb(db);
+      broadcastSseEvent('state_updated', { source: 'restrictions', drawId: draw.id });
       return sendJson(res, 200, { ok: true, draw });
     }
 

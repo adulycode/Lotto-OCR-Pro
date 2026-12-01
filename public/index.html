@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261201_86" />
+  <link rel="stylesheet" href="/styles.css?v=20261201_87" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -360,8 +360,41 @@
 
           <div class="settings-form">
             <div class="form-group">
+              <label>📷 แนบรูปใบประกาศเลขอั้นจากเจ้ามือ (ให้ AI อ่านตัวเลขเข้าให้อัตโนมัติ):</label>
+              <div id="restrictImageDropzone" class="restrict-upload-zone"
+                ondragover="onRestrictDragOver(event)"
+                ondragleave="onRestrictDragLeave(event)"
+                ondrop="onRestrictDrop(event)">
+                <input type="file" id="restrictImageFileInput" accept="image/*" class="hidden" onchange="onSelectRestrictedImage(event)" />
+                <div class="restrict-upload-actions">
+                  <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('restrictImageFileInput').click()">
+                    📷 แนบรูปใบประกาศเลขอั้น
+                  </button>
+                  <span class="text-muted" style="font-size:12px;">หรือลากรูปมาวาง / กด <code>Ctrl+V</code> วางภาพจาก LINE ได้เลย</span>
+                </div>
+
+                <div id="restrictImagePreviewBox" class="restrict-preview-row hidden">
+                  <img id="restrictImagePreviewImg" class="restrict-preview-thumb" alt="ตัวอย่างใบประกาศเลขอั้น" />
+                  <div class="restrict-preview-meta">
+                    <div id="restrictImageStatusText" style="font-size:12.5px;font-weight:600;">พร้อมให้ AI อ่านตัวเลข</div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+                      <button type="button" id="btnRunRestrictOcr" class="btn btn-primary btn-sm" onclick="runRestrictedImageOcr()">
+                        🤖 ใช้ AI อ่านตัวเลขจากรูป
+                      </button>
+                      <button type="button" class="btn btn-ghost btn-sm" onclick="clearRestrictedImageUpload()">
+                        ✕ ลบรูป
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="restrictOcrResultBox" class="restrict-ocr-result hidden"></div>
+              </div>
+            </div>
+
+            <div class="form-group">
               <label>1. ระบุชุดตัวเลขที่เจ้ามือแจ้งอั้น (คั่นด้วยเว้นวรรค หรือลูกน้ำ เช่น 5 ชุด):</label>
-              <input type="text" id="restrictNumbersInput" class="input" placeholder="เช่น 21, 583, 154" value="" />
+              <textarea id="restrictNumbersInput" class="input" rows="2" style="resize:vertical;min-height:44px;font-family:var(--font-mono);" placeholder="เช่น 21, 583, 154 (หรือแนบรูปด้านบนให้ AI อ่านให้อัตโนมัติ)"></textarea>
             </div>
 
             <div class="form-row-2">
@@ -410,6 +443,7 @@
             <button class="btn btn-ghost btn-sm" onclick="clearAllRestrictions()">ล้างเลขอั้นทั้งหมด</button>
           </div>
 
+          <div id="restrictedAttachmentsWrap" style="margin-bottom:12px;"></div>
           <div id="restrictedNumbersTableWrap"></div>
         </div>
       </div>
@@ -1460,6 +1494,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261201_86"></script>
+  <script src="/app.js?v=20261201_87"></script>
 </body>
 </html>

@@ -1785,11 +1785,294 @@ function renderSelectedNumberDetail() {
 // แท็บที่ 2: จัดการเลขอั้นเจ้ามือ 50% ตามเวลาที่ประกาศ
 // ============================================================================
 let lastRestrictedFormDrawId = '';
+let pendingRestrictImageDataUrl = '';
+let pendingRestrictUploadedUrl = '';
+let lastRestrictOcrData = null;
 
 function getCurrentLocalDateTimeInputValue() {
   const now = new Date();
   const pad = n => String(n).padStart(2, '0');
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+function clearRestrictedImageUpload() {
+  pendingRestrictImageDataUrl = '';
+  pendingRestrictUploadedUrl = '';
+  lastRestrictOcrData = null;
+  const fileEl = document.getElementById('restrictImageFileInput');
+  const boxEl = document.getElementById('restrictImagePreviewBox');
+  const imgEl = document.getElementById('restrictImagePreviewImg');
+  const ocrEl = document.getElementById('restrictOcrResultBox');
+  const statusEl = document.getElementById('restrictImageStatusText');
+  if (fileEl) fileEl.value = '';
+  if (imgEl) imgEl.removeAttribute('src');
+  if (boxEl) boxEl.classList.add('hidden');
+  if (ocrEl) {
+    ocrEl.innerHTML = '';
+    ocrEl.classList.add('hidden');
+  }
+  if (statusEl) statusEl.textContent = 'พร้อมให้ AI อ่านตัวเลข';
+}
+
+function handleRestrictedImageFile(file) {
+  if (!file || !String(file.type || '').startsWith('image/')) {
+    showToast('กรุณาเลือกไฟล์รูปภาพ (JPG, PNG, WebP หรือ GIF)');
+    return;
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    showToast('❌ รูปภาพมีขนาดใหญ่เกิน 10 MB');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    pendingRestrictImageDataUrl = String(reader.result || '');
+    pendingRestrictUploadedUrl = '';
+    lastRestrictOcrData = null;
+    const boxEl = document.getElementById('restrictImagePreviewBox');
+    const imgEl = document.getElementById('restrictImagePreviewImg');
+    const ocrEl = document.getElementById('restrictOcrResultBox');
+    const statusEl = document.getElementById('restrictImageStatusText');
+    if (imgEl) {
+      imgEl.src = pendingRestrictImageDataUrl;
+      imgEl.onclick = () => window.open(pendingRestrictUploadedUrl || pendingRestrictImageDataUrl, '_blank');
+    }
+    if (boxEl) boxEl.classList.remove('hidden');
+    if (ocrEl) {
+      ocrEl.innerHTML = '';
+      ocrEl.classList.add('hidden');
+    }
+    if (statusEl) statusEl.textContent = `แนบรูป "${file.name || 'ภาพจากคลิปบอร์ด'}" แล้ว — กำลังให้ AI อ่าน...`;
+    runRestrictedImageOcr();
+  };
+  reader.readAsDataURL(file);
+}
+
+function onSelectRestrictedImage(e) {
+  const file = e?.target?.files?.[0];
+  if (file) handleRestrictedImageFile(file);
+}
+
+function onRestrictDragOver(e) {
+  e.preventDefault();
+  document.getElementById('restrictImageDropzone')?.classList.add('drag-over');
+}
+
+function onRestrictDragLeave(e) {
+  e.preventDefault();
+  document.getElementById('restrictImageDropzone')?.classList.remove('drag-over');
+}
+
+function onRestrictDrop(e) {
+  e.preventDefault();
+  document.getElementById('restrictImageDropzone')?.classList.remove('drag-over');
+  const file = e?.dataTransfer?.files?.[0];
+  if (file) handleRestrictedImageFile(file);
+}
+
+document.addEventListener('paste', e => {
+  const tab = document.getElementById('tab-restricted');
+  if (!tab || !tab.classList.contains('active')) return;
+  const items = e.clipboardData?.items || [];
+  for (const it of items) {
+    if (it.type && it.type.startsWith('image/')) {
+      const file = it.getAsFile();
+      if (file) {
+        e.preventDefault();
+        handleRestrictedImageFile(file);
+        break;
+      }
+    }
+  }
+});
+
+function applyRestrictedOcrToForm() {
+  if (!lastRestrictOcrData) return;
+  const expandChecked = Boolean(document.getElementById('chkRestrictExpandPerms')?.checked);
+  const groups = Array.isArray(lastRestrictOcrData.groups) ? lastRestrictOcrData.groups : [];
+  const merged = [];
+  const seen = new Set();
+  for (const g of groups) {
+    const src = expandChecked ? (g.expandedNumbers || g.numbers || []) : (g.numbers || []);
+    for (const n of src) {
+      if (!seen.has(n)) {
+        seen.add(n);
+        merged.push(n);
+      }
+    }
+  }
+  const numsInput = document.getElementById('restrictNumbersInput');
+  if (numsInput) numsInput.value = merged.join(', ');
+
+  if (groups.length === 1) {
+    const pctEl = document.getElementById('restrictPayoutPercentInput');
+    if (pctEl) pctEl.value = String(groups[0].payoutPercent ?? 50);
+  }
+}
+
+function renderRestrictedOcrResultBox(data) {
+  const box = document.getElementById('restrictOcrResultBox');
+  if (!box) return;
+  if (!data || !Array.isArray(data.groups) || data.groups.length === 0) {
+    box.classList.remove('hidden');
+    box.innerHTML = `<div style="color:var(--warning, #d97706);font-weight:600;">⚠️ AI ไม่พบตัวเลขเลขอั้น 2 หรือ 3 หลักในรูปนี้ กรุณาลองรูปที่ชัดขึ้นหรือพิมพ์เลขเองด้านล่างครับ</div>`;
+    return;
+  }
+
+  const expandChecked = Boolean(data.hasAnyExpandFlag);
+  const multiRates = data.groups.length > 1;
+  const groupsHtml = data.groups
+    .map(g => {
+      const pct = Number(g.payoutPercent ?? 50);
+      const pctBadge = pct === 0 ? 'ปิดรับ 0%' : `จ่าย ${pct}%`;
+      return `
+        <div class="restrict-ocr-group-row">
+          <span class="badge-50">${escapeHtml(pctBadge)}</span>
+          <span style="font-weight:600;">${escapeHtml(g.label || '')}:</span>
+          <code style="font-family:var(--font-mono);color:var(--text-main);">${escapeHtml((g.numbers || []).join(', '))}</code>
+          ${g.expandPermutations ? `<span class="text-muted">(กลับชุด = ${(g.expandedNumbers || []).length} ตัว)</span>` : ''}
+        </div>
+      `;
+    })
+    .join('');
+
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <strong style="color:var(--success);">🤖 AI อ่านได้ทั้งหมด ${(data.allNumbers || []).length} ชุด${data.summary ? ` — ${escapeHtml(data.summary)}` : ''}</strong>
+      <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;">
+        <input type="checkbox" id="chkRestrictExpandPerms" ${expandChecked ? 'checked' : ''} onchange="applyRestrictedOcrToForm()" />
+        <span>🔀 รวมเลขกลับอัตโนมัติ (${(data.allNumbersExpanded || []).length} ตัว)</span>
+      </label>
+    </div>
+    <div class="restrict-ocr-groups">${groupsHtml}</div>
+    ${
+      multiRates
+        ? `<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveRestrictedOcrGroupedBatch(false)">✨ บันทึกครบทุกเรทที่ AI แยกไว้ตามเวลา</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="saveRestrictedOcrGroupedBatch(true)">⚡ บันทึกครบทุกเรทตั้งแต่เวลานี้</button>
+          </div>`
+        : ''
+    }
+  `;
+}
+
+async function runRestrictedImageOcr() {
+  if (!pendingRestrictImageDataUrl) {
+    showToast('กรุณาแนบรูปใบประกาศเลขอั้นก่อนครับ');
+    return;
+  }
+  const btn = document.getElementById('btnRunRestrictOcr');
+  const statusEl = document.getElementById('restrictImageStatusText');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ AI กำลังอ่านตัวเลข...';
+  }
+  if (statusEl) statusEl.textContent = '⏳ กำลังส่งให้ AI OCR อ่านเลขอั้น...';
+
+  try {
+    const res = await fetch('/api/draws/restrictions/ocr', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        drawId: appState.currentDrawId,
+        base64Image: pendingRestrictImageDataUrl
+      })
+    });
+    if (!res.ok) {
+      const msg = await readApiError(res, 'AI อ่านรูปไม่สำเร็จ');
+      if (statusEl) statusEl.textContent = `❌ ${msg}`;
+      showToast(`❌ ${msg}`);
+      return;
+    }
+    const data = await res.json();
+    pendingRestrictUploadedUrl = data.imageUrl || '';
+    lastRestrictOcrData = data;
+    if (statusEl) {
+      statusEl.textContent = `✅ อ่านสำเร็จ (${(data.allNumbers || []).length} ชุด) — กรอกเข้าช่องด้านล่างแล้ว ตรวจสอบก่อนกดบันทึก`;
+    }
+    renderRestrictedOcrResultBox(data);
+    applyRestrictedOcrToForm();
+    if ((data.allNumbers || []).length > 0) {
+      showToast(`🤖 AI อ่านเลขอั้นได้ ${data.allNumbers.length} ชุด กรอกให้แล้ว!`);
+    } else {
+      showToast('⚠️ AI ไม่พบตัวเลขในรูปนี้ กรุณาตรวจสอบรูปภาพ');
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🤖 อ่านรูปซ้ำอีกครั้ง';
+    }
+  }
+}
+
+async function saveRestrictedOcrGroupedBatch(useNow = false) {
+  if (!lastRestrictOcrData || !Array.isArray(lastRestrictOcrData.groups) || lastRestrictOcrData.groups.length === 0) {
+    return;
+  }
+  const expandChecked = Boolean(document.getElementById('chkRestrictExpandPerms')?.checked);
+  const items = [];
+  for (const g of lastRestrictOcrData.groups) {
+    const pct = Number(g.payoutPercent ?? 50);
+    const nums = expandChecked ? (g.expandedNumbers || g.numbers || []) : (g.numbers || []);
+    for (const num of nums) {
+      items.push({
+        number: num,
+        payoutPercent: pct,
+        note: g.label || `เจ้ามือแจ้งอั้นจ่าย ${pct}%`
+      });
+    }
+  }
+  if (items.length === 0) {
+    showToast('ไม่พบตัวเลขสำหรับบันทึก');
+    return;
+  }
+  let announcedAt = new Date().toISOString();
+  if (!useNow) {
+    const dtVal = document.getElementById('restrictAnnouncedAtInput')?.value;
+    if (dtVal) announcedAt = new Date(dtVal).toISOString();
+  }
+
+  const res = await fetch('/api/draws/restrictions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'add_batch',
+      drawId: appState.currentDrawId,
+      items,
+      announcedAt,
+      attachment: pendingRestrictUploadedUrl
+        ? { imageUrl: pendingRestrictUploadedUrl, summary: lastRestrictOcrData.summary || '' }
+        : null
+    })
+  });
+  if (!res.ok) {
+    showToast(`❌ ${await readApiError(res, 'ไม่สามารถบันทึกเลขอั้นได้')}`);
+    return;
+  }
+
+  const numsInput = document.getElementById('restrictNumbersInput');
+  if (numsInput) numsInput.value = '';
+  clearRestrictedImageUpload();
+  await fetchAppState();
+  showToast(`🔒 บันทึกเลขอั้นครบ ${items.length} ชุดพร้อมรูปใบประกาศเรียบร้อยแล้ว!`);
+}
+
+async function removeRestrictedAttachment(attachmentId) {
+  const res = await fetch('/api/draws/restrictions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'remove_attachment',
+      drawId: appState.currentDrawId,
+      attachmentId
+    })
+  });
+  if (!res.ok) {
+    showToast(`❌ ${await readApiError(res, 'ไม่สามารถลบรูปแนบได้')}`);
+    return;
+  }
+  await fetchAppState();
+  showToast('ลบรูปใบประกาศเลขอั้นเรียบร้อยแล้ว');
 }
 
 function renderRestrictedNumbersTab() {
@@ -1801,6 +2084,35 @@ function renderRestrictedNumbersTab() {
     if (numsInput) numsInput.value = '';
     if (dtInput) dtInput.value = getCurrentLocalDateTimeInputValue();
     if (pctInput) pctInput.value = '50';
+    clearRestrictedImageUpload();
+  }
+
+  const attachWrap = document.getElementById('restrictedAttachmentsWrap');
+  if (attachWrap) {
+    const attachments = appState.currentDraw?.restrictedAttachments || [];
+    if (attachments.length === 0) {
+      attachWrap.innerHTML = '';
+    } else {
+      attachWrap.innerHTML = `
+        <div style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">🖼️ รูปใบประกาศเลขอั้นที่แนบไว้ในงวดนี้ (${attachments.length} รูป)</div>
+        <div class="restrict-attach-strip">
+          ${attachments
+            .map(
+              att => `
+            <div class="restrict-attach-card">
+              <img src="${escapeHtml(att.imageUrl)}" alt="ใบประกาศเลขอั้น" onclick="window.open('${escapeJsArg(att.imageUrl)}', '_blank')" title="คลิกเพื่อดูรูปขนาดเต็ม" />
+              <div class="restrict-attach-info">
+                <div class="restrict-attach-summary" title="${escapeHtml(att.summary || '')}">${escapeHtml(att.summary || 'ใบประกาศเลขอั้น')}</div>
+                <div class="text-muted" style="font-size:11px;">${formatThaiDateTime(att.uploadedAt)}</div>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px;" onclick="removeRestrictedAttachment('${escapeJsArg(att.id)}')" title="ลบรูปแนบนี้">✕</button>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      `;
+    }
   }
 
   const wrap = document.getElementById('restrictedNumbersTableWrap');
@@ -1808,7 +2120,7 @@ function renderRestrictedNumbersTab() {
 
   const list = appState.currentDraw?.restrictedNumbers || [];
   if (list.length === 0) {
-    wrap.innerHTML = `<div class="text-muted" style="padding:24px;text-align:center;">ยังไม่มีเลขอั้นในงวดนี้ สามารถพิมพ์เลขด้านซ้ายแล้วกดบันทึกได้เลยครับ</div>`;
+    wrap.innerHTML = `<div class="text-muted" style="padding:24px;text-align:center;">ยังไม่มีเลขอั้นในงวดนี้ สามารถพิมพ์เลขหรือแนบรูปด้านซ้ายแล้วกดบันทึกได้เลยครับ</div>`;
     return;
   }
 
@@ -1818,11 +2130,12 @@ function renderRestrictedNumbersTab() {
       const full100 = agg ? agg.fullPayout100Amt : 0;
       const half50 = agg ? agg.halfPayout50Amt : 0;
       const total = agg ? agg.totalAmt : 0;
+      const pctVal = Number(r.payoutPercent ?? 50);
 
       return `
         <tr>
           <td><span class="number-pill">${escapeHtml(r.number)}</span></td>
-          <td><span class="badge-50">จ่าย ${r.payoutPercent}%</span></td>
+          <td><span class="badge-50">${pctVal === 0 ? 'ปิดรับ 0%' : `จ่าย ${pctVal}%`}</span></td>
           <td>${formatThaiDateTime(r.announcedAt)}</td>
           <td class="num-col" style="color:var(--success);font-weight:700;">${full100.toLocaleString()} ฿</td>
           <td class="num-col" style="color:var(--primary);font-weight:700;">${half50.toLocaleString()} ฿</td>
@@ -1858,11 +2171,12 @@ function renderRestrictedNumbersTab() {
 async function addRestrictedNumbersBatch(useNow = false) {
   const numbersText = document.getElementById('restrictNumbersInput').value.trim();
   if (!numbersText) {
-    showToast('กรุณากรอกตัวเลขที่เจ้ามือแจ้งอั้นก่อนครับ');
+    showToast('กรุณากรอกตัวเลขที่เจ้ามือแจ้งอั้น (หรือแนบรูปให้ AI อ่าน) ก่อนครับ');
     return;
   }
 
-  const payoutPercent = Number(document.getElementById('restrictPayoutPercentInput').value) || 50;
+  const rawPct = document.getElementById('restrictPayoutPercentInput').value;
+  const payoutPercent = rawPct !== '' && Number.isFinite(Number(rawPct)) ? Number(rawPct) : 50;
   let announcedAt = new Date().toISOString();
   if (!useNow) {
     const dtVal = document.getElementById('restrictAnnouncedAtInput').value;
@@ -1877,7 +2191,10 @@ async function addRestrictedNumbersBatch(useNow = false) {
       drawId: appState.currentDrawId,
       numbersText,
       payoutPercent,
-      announcedAt
+      announcedAt,
+      attachment: pendingRestrictUploadedUrl
+        ? { imageUrl: pendingRestrictUploadedUrl, summary: lastRestrictOcrData?.summary || '' }
+        : null
     })
   });
   if (!res.ok) {
@@ -1887,6 +2204,7 @@ async function addRestrictedNumbersBatch(useNow = false) {
 
   const numsInput = document.getElementById('restrictNumbersInput');
   if (numsInput) numsInput.value = '';
+  clearRestrictedImageUpload();
   await fetchAppState();
   showToast('🔒 บันทึกชุดเลขอั้นและคำนวณแยกบิล 100% / 50% ตามเวลาที่ส่งเรียบร้อยแล้ว!');
 }

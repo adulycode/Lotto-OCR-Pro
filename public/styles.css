@@ -3789,3 +3789,117 @@ body.inspector-fs .inspector-3col-layout:not(.paper-view-mode) .paper-grid-4col 
   0%, 100% { transform: scale(1); opacity: 1; }
   50% { transform: scale(1.22); opacity: 0.65; }
 }
+
+/* Restricted Notice Image Upload & OCR */
+.restrict-upload-zone {
+  background: var(--bg-input);
+  border: 1.5px dashed var(--border-light);
+  border-radius: 10px;
+  padding: 12px;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.restrict-upload-zone.drag-over {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.restrict-upload-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.restrict-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.restrict-preview-thumb {
+  width: 78px;
+  height: 78px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-card);
+  cursor: pointer;
+}
+
+.restrict-preview-meta {
+  flex: 1;
+  min-width: 180px;
+}
+
+.restrict-ocr-result {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+
+.restrict-ocr-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.restrict-ocr-group-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.restrict-attach-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.restrict-attach-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  min-width: 220px;
+  max-width: 290px;
+  flex-shrink: 0;
+}
+
+.restrict-attach-card img {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border-light);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.restrict-attach-info {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+}
+
+.restrict-attach-summary {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--text-main);
+}

@@ -3,7 +3,7 @@
 const dns = require('dns');
 dns.setDefaultResultOrder('ipv4first');
 
-const { parseAndValidateRow } = require('./lotteryEngine');
+const { parseAndValidateRow, getUniquePermutations2, getUniquePermutations3 } = require('./lotteryEngine');
 const { RAW_COLUMNS_16_11 } = require('./seedData');
 
 const LOTTERY_OCR_SYSTEM_PROMPT = `คุณคือระบบ AI OCR ผู้เชี่ยวชาญการอ่านโพยหวยไทยแบบเขียนด้วยลายมือที่มีความแม่นยำสูงสุด (Zero-Error Financial Grade)
@@ -615,9 +615,172 @@ async function analyzeSlipImage({ base64Image, columnSlices, useFullImage = true
   };
 }
 
+const RESTRICTED_NOTICE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    isRestrictedNotice: {
+      type: 'BOOLEAN',
+      description: 'true หากในภาพมีตัวเลขเลขอั้นหรือเลขปิดรับจากเจ้ามือ, false หากไม่พบตัวเลขหวย'
+    },
+    summary: {
+      type: 'STRING',
+      description: 'สรุปสั้นๆ ภาษาไทยว่าใบประกาศอั้นอะไรบ้าง เช่น "อั้น 2 ตัว 6 ชุด (จ่าย 50%) และ 3 ตัว 2 ชุด (ปิดรับ 0%)"'
+    },
+    groups: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          label: { type: 'STRING', description: 'ชื่อหมวดในใบประกาศ เช่น "2 ตัวจ่ายครึ่ง", "3 ตัวปิดรับ", "เลขอั้น 50%"' },
+          payoutPercent: { type: 'INTEGER', description: '50 = จ่ายครึ่ง, 0 = ปิดรับ/ไม่รับ, 70 = จ่าย 70%' },
+          expandPermutations: {
+            type: 'BOOLEAN',
+            description: 'true ถ้าหัวข้อหรือข้อความในกลุ่มนี้ระบุว่า ไป-กลับ / กลับ / 6 กลับ / 3 กลับ / กลับทุกประตู'
+          },
+          numbers: {
+            type: 'ARRAY',
+            description: 'รายการเลข 2 หลัก หรือ 3 หลัก ที่อยู่ในกลุ่มนี้ (เก็บเลข 0 นำหน้า เช่น "09", "072")',
+            items: { type: 'STRING' }
+          }
+        },
+        required: ['label', 'payoutPercent', 'numbers']
+      }
+    }
+  },
+  required: ['isRestrictedNotice', 'groups']
+};
+
+async function extractRestrictedNumbersWithGemini({ base64Image, mimeType = 'image/jpeg', settings = {} }) {
+  const apiKey = (settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
+  const model = settings.geminiModel || 'gemini-2.5-pro';
+  if (!apiKey) {
+    throw new Error('ยังไม่ได้ตั้งค่า Gemini API Key ในเมนู 7. ตั้งค่า ➔ 2. โมเดล AI & รหัส API');
+  }
+
+  const cleanBase64 = String(base64Image || '').replace(/^data:image\/\w+;base64,/, '');
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+  const systemPrompt = [
+    'คุณคือระบบ AI OCR ผู้เชี่ยวชาญการอ่าน "ใบประกาศเลขอั้น / เลขปิดรับ / จ่ายครึ่ง" จากเจ้ามือหวยไทย ทั้งแบบภาพกราฟิก ข้อความแคปหน้าจอแชท LINE และลายมือเขียน',
+    'กติกาการดึงตัวเลขอย่างแม่นยำ:',
+    '1. ดึงเฉพาะตัวเลขแทงหวย 2 หลัก (00-99) และ 3 หลัก (000-999) ที่เป็นเลขอั้น/ปิดรับ โดยรักษาเลข 0 นำหน้าไว้ครบ (เช่น "09", "072")',
+    '2. ห้ามดึงเลขวันที่ (เช่น 1/12/69, 16/11, 2569), เวลา (14:00), เบอร์โทรศัพท์, ราคาจ่าย (500, 550, 65, 70, 100), หรือเลขเปอร์เซ็นต์ (50%, 0%) มาปะปนเป็นเลขอั้น',
+    '3. จำแนกอัตราจ่าย (payoutPercent) ตามหัวข้อในรูป:',
+    '   - "จ่ายครึ่ง" / "ครึ่งราคา" / "50%" / "อั้นครึ่ง" / "อั้น" (ไม่ระบุเรท) ➔ payoutPercent = 50',
+    '   - "ปิดรับ" / "ไม่รับ" / "งดรับ" / "เต็ม" / "ตัด" / "0%" ➔ payoutPercent = 0',
+    '   - "จ่าย 70%" / "70%" ➔ payoutPercent = 70',
+    '4. หากเขียนแบบคู่สลับ เช่น "19/91" หรือ "19-91" หรือ "19*91" ให้แยกเป็น "19" และ "91" ครบทั้งคู่',
+    '5. หากหัวข้อระบุว่า "ไป-กลับ", "กลับด้วย", "3 กลับ", "6 กลับ", "กลับทุกประตู" ให้ตั้ง expandPermutations = true ในกลุ่มนั้น'
+  ].join('\n');
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey
+    },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { inlineData: { mimeType, data: cleanBase64 } },
+            { text: 'อ่านตัวเลขเลขอั้น/เลขปิดรับทั้งหมดจากภาพนี้ แยกกลุ่มตามอัตราจ่าย (50%, 0%, 70%) ให้ครบทุกตัว ห้ามตกหล่น' }
+          ]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: 'application/json',
+        responseSchema: RESTRICTED_NOTICE_SCHEMA
+      }
+    }),
+    signal: AbortSignal.timeout(55000)
+  });
+
+  if (!response.ok) {
+    const errJson = await response.json().catch(() => null);
+    const rawMsg = errJson?.error?.message || (await response.text().catch(() => '')) || `HTTP ${response.status}`;
+    throw new Error(`Gemini OCR Error (${response.status}): ${String(rawMsg).slice(0, 180)}`);
+  }
+
+  const data = await response.json();
+  const textOutput = data?.candidates?.[0]?.content?.parts?.find(p => p.text)?.text;
+  if (!textOutput) {
+    throw new Error('Gemini ไม่ได้ส่งผลลัพธ์ JSON กลับมา');
+  }
+
+  const parsed = JSON.parse(textOutput);
+  const usage = data?.usageMetadata || {};
+  const inputTokens = usage.promptTokenCount || 0;
+  const outputTokens = usage.candidatesTokenCount || 0;
+  const estimatedCostTHB = +(((inputTokens / 1_000_000) * 1.25 + (outputTokens / 1_000_000) * 10.0) * 34.5).toFixed(4);
+
+  const normalizeNumToken = raw => {
+    const parts = String(raw || '').split(/[^\d]+/).filter(p => p.length === 2 || p.length === 3);
+    return parts;
+  };
+
+  const rawGroups = Array.isArray(parsed.groups) ? parsed.groups : [];
+  const groups = [];
+  const allSet = new Set();
+  const allExpandedSet = new Set();
+  let hasAnyExpandFlag = false;
+
+  for (const g of rawGroups) {
+    const pctNum = Number(g?.payoutPercent);
+    const payoutPercent = Number.isFinite(pctNum) ? Math.max(0, Math.min(100, Math.round(pctNum))) : 50;
+    const expandPerms = Boolean(g?.expandPermutations);
+    if (expandPerms) hasAnyExpandFlag = true;
+
+    const numSet = new Set();
+    const expSet = new Set();
+    for (const rawTok of Array.isArray(g?.numbers) ? g.numbers : []) {
+      for (const n of normalizeNumToken(rawTok)) {
+        if (!/^\d{2,3}$/.test(n)) continue;
+        numSet.add(n);
+        allSet.add(n);
+        if (expandPerms) {
+          const perms = n.length === 2 ? getUniquePermutations2(n) : getUniquePermutations3(n);
+          for (const p of perms) {
+            expSet.add(p);
+            allExpandedSet.add(p);
+          }
+        } else {
+          expSet.add(n);
+          allExpandedSet.add(n);
+        }
+      }
+    }
+
+    if (numSet.size > 0) {
+      groups.push({
+        label: String(g?.label || `จ่าย ${payoutPercent}%`).trim().slice(0, 80),
+        payoutPercent,
+        expandPermutations: expandPerms,
+        numbers: Array.from(numSet),
+        expandedNumbers: Array.from(expSet)
+      });
+    }
+  }
+
+  return {
+    isRestrictedNotice: Boolean(parsed.isRestrictedNotice) && allSet.size > 0,
+    summary: String(parsed.summary || '').trim().slice(0, 300),
+    modelUsed: model,
+    groups,
+    allNumbers: Array.from(allSet),
+    allNumbersExpanded: Array.from(allExpandedSet),
+    hasAnyExpandFlag,
+    usage: { inputTokens, outputTokens, estimatedCostTHB }
+  };
+}
+
 module.exports = {
   analyzeSlipImage,
   detectPaperMeshWithGemini,
+  extractRestrictedNumbersWithGemini,
   buildLearnedMemoryPrompt,
   buildRunnerLayoutPrompt,
   applyLearnedCorrectionsToRow,
