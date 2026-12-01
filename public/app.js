@@ -605,10 +605,6 @@ async function fetchAppState(drawIdParam = '') {
   renderActiveTabOnly(activeTabId);
   dirtyTabs.delete(activeTabId);
 
-function isPendingOcrSlip(s) {
-  return s?.status === 'pending_antigravity' || s?.status === 'pending_gemini';
-}
-
   // If any slip is waiting in queue for AI OCR, poll every 4 seconds automatically
   const hasPendingAg = [...(appState.slips || []), ...(appState.trainingSlips || [])].some(
     isPendingOcrSlip
@@ -622,6 +618,10 @@ function isPendingOcrSlip(s) {
       fetchAppState(appState.currentDrawId);
     }, 4000);
   }
+}
+
+function isPendingOcrSlip(s) {
+  return s?.status === 'pending_antigravity' || s?.status === 'pending_gemini';
 }
 
 async function onSwitchDraw(drawId) {
