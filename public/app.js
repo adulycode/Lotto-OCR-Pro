@@ -456,6 +456,9 @@ function switchTab(tabId) {
   const btn = document.querySelector(`.nav-tab[data-tab="${tabId}"]`);
   if (btn) btn.classList.add('active');
 
+  const topKpiStrip = document.getElementById('topSummaryKpiStrip');
+  if (topKpiStrip) topKpiStrip.classList.toggle('hidden', tabId === 'tab-inspector');
+
   if (tabId !== 'tab-inspector' && inspectorFullscreen) {
     inspectorFullscreen = false;
     document.body.classList.remove('inspector-fs');
