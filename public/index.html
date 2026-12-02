@@ -8,18 +8,18 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261120_71" />
   <script>
     try {
-      var t = localStorage.getItem('lotto_theme_v2');
+      var t = localStorage.getItem('lotto_theme_v3');
       if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t);
       var fs = localStorage.getItem('lotto_font_scale_v1');
       if (fs === '100' || fs === '112' || fs === '125' || fs === '138') document.documentElement.setAttribute('data-font-scale', fs);
-      var ff = localStorage.getItem('lotto_font_family_v1');
-      if (ff === 'sarabun' || ff === 'noto') document.documentElement.setAttribute('data-font-family', ff);
+      var ff = localStorage.getItem('lotto_font_family_v2');
+      if (ff === 'cute' || ff === 'sarabun' || ff === 'noto') document.documentElement.setAttribute('data-font-family', ff);
     } catch (e) {}
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261202_93" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css?v=20261202_94" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -208,8 +208,8 @@
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:4px;">
           <span style="font-size:11px;color:var(--text-muted);">แบบฟอนต์:</span>
-          <button type="button" class="btn btn-outline btn-sm" id="btnFontFamilyToggle" onclick="toggleFontFamily()" style="padding:2px 8px;font-size:11px;" title="สลับระหว่างฟอนต์มีหัว (Sarabun) และฟอนต์ไม่มีหัว (Noto Sans Thai)">
-            🔤 มีหัว (Sarabun)
+          <button type="button" class="btn btn-outline btn-sm" id="btnFontFamilyToggle" onclick="toggleFontFamily()" style="padding:2px 8px;font-size:11px;" title="สลับแบบฟอนต์: กลมมน (Mitr), ไม่มีหัว (Noto), มีหัว (Sarabun)">
+            ✨ กลมมน (Mitr)
           </button>
         </div>
         <div style="background:var(--bg-input);border:1px solid var(--border);border-radius:14px;padding:7px 10px;display:flex;justify-content:space-between;align-items:center;gap:6px;">
@@ -293,12 +293,12 @@
 
         <!-- ช่องค้นหา การกรองรายคน การเรียงลำดับ และตัวกรอง -->
         <div class="filter-bar">
-          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;width:100%;">
-            <input type="text" id="searchNumberInput" class="input-search" style="flex:1;min-width:170px;padding:6px 10px;font-size:12.5px;" placeholder="🔎 ค้นหาเลข เช่น 21, 583, 154, 072..." oninput="renderAggregatedTable()" />
-            <select id="dashRunnerFilterSelect" class="input" style="max-width:240px;padding:6px 8px;font-size:12px;" onchange="onDashRunnerFilterChange(this.value)">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;width:100%;">
+            <input type="text" id="searchNumberInput" class="input-search" style="flex:1;min-width:170px;font-size:13px;" placeholder="🔎 ค้นหาเลข เช่น 21, 583, 154, 072..." oninput="renderAggregatedTable()" />
+            <select id="dashRunnerFilterSelect" class="input" style="max-width:240px;font-size:12.5px;" onchange="onDashRunnerFilterChange(this.value)">
               <option value="">👥 ทุกเด็กโพยในงวดนี้</option>
             </select>
-            <select id="sortAggSelect" class="input" style="max-width:230px;padding:6px 8px;font-size:12px;" onchange="onAggSortDropdownChange(this.value)">
+            <select id="sortAggSelect" class="input" style="max-width:230px;font-size:12.5px;" onchange="onAggSortDropdownChange(this.value)">
               <option value="total_desc">🔃 เรียง: ยอดซื้อรวม (มาก ➔ น้อย)</option>
               <option value="kept_desc">🏠 เรียง: ยอดเก็บไว้เอง (มาก ➔ น้อย)</option>
               <option value="sent_desc">📤 เรียง: ยอดส่งเจ้ามือ (มาก ➔ น้อย)</option>
@@ -1494,6 +1494,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261202_92"></script>
+  <script src="/app.js?v=20261202_94"></script>
 </body>
 </html>

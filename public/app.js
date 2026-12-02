@@ -77,7 +77,7 @@ let uploadedBase64Image = '';
 let uploadedColumnSlices = null;
 
 // Theme & User Authentication State
-let currentTheme = localStorage.getItem('lotto_theme_v2') || 'light';
+let currentTheme = localStorage.getItem('lotto_theme_v3') || 'light';
 let currentUser = null;
 
 // Wrap window.fetch to automatically inject actorName into JSON POST/PUT requests for Audit Logging
@@ -98,7 +98,7 @@ window.fetch = async function (input, init) {
 function applyTheme(theme) {
   currentTheme = theme === 'dark' ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', currentTheme);
-  localStorage.setItem('lotto_theme_v2', currentTheme);
+  localStorage.setItem('lotto_theme_v3', currentTheme);
   const btn = document.getElementById('btnThemeToggle');
   if (btn) {
     btn.textContent = currentTheme === 'light' ? '🌙 โหมดมืด' : '☀️ โหมดสว่าง';
@@ -127,9 +127,10 @@ let currentFontScale = (() => {
 })();
 let currentFontFamily = (() => {
   try {
-    return localStorage.getItem('lotto_font_family_v1') || 'sarabun';
+    const saved = localStorage.getItem('lotto_font_family_v2');
+    return (saved === 'cute' || saved === 'noto' || saved === 'sarabun') ? saved : 'cute';
   } catch {
-    return 'sarabun';
+    return 'cute';
   }
 })();
 
@@ -160,27 +161,34 @@ function stepFontScale(delta) {
 }
 
 function applyFontFamily(family, showMsg = false) {
-  const valid = family === 'noto' ? 'noto' : 'sarabun';
+  const valid = (family === 'noto' || family === 'sarabun' || family === 'cute') ? family : 'cute';
   currentFontFamily = valid;
   document.documentElement.setAttribute('data-font-family', valid);
   try {
-    localStorage.setItem('lotto_font_family_v1', valid);
+    localStorage.setItem('lotto_font_family_v2', valid);
   } catch {}
   const btn = document.getElementById('btnFontFamilyToggle');
   if (btn) {
-    btn.textContent = valid === 'sarabun' ? '🔤 มีหัว (Sarabun)' : '🔤 ไม่มีหัว (Noto)';
+    btn.textContent =
+      valid === 'cute' ? '✨ กลมมน (Mitr)' :
+      valid === 'noto' ? '🔤 ไม่มีหัว (Noto)' :
+      '🔤 มีหัว (Sarabun)';
   }
   if (showMsg) {
     showToast(
-      valid === 'sarabun'
-        ? '🔤 เปลี่ยนเป็นฟอนต์ไทยมีหัว (Sarabun — อ่านตัวเลขและสระชัดเจน)'
-        : '🔤 เปลี่ยนเป็นฟอนต์ทันสมัยไม่มีหัว (Noto Sans Thai)'
+      valid === 'cute'
+        ? '✨ เปลี่ยนเป็นฟอนต์กลมมนน่ารัก (Mitr + Nunito)'
+        : valid === 'noto'
+          ? '🔤 เปลี่ยนเป็นฟอนต์ทันสมัยไม่มีหัว (Noto Sans Thai)'
+          : '🔤 เปลี่ยนเป็นฟอนต์ไทยมีหัว (Sarabun)'
     );
   }
 }
 
 function toggleFontFamily() {
-  applyFontFamily(currentFontFamily === 'sarabun' ? 'noto' : 'sarabun', true);
+  const order = ['cute', 'noto', 'sarabun'];
+  const next = order[(order.indexOf(currentFontFamily) + 1) % order.length];
+  applyFontFamily(next, true);
 }
 
 function updateCurrentUserUi() {
