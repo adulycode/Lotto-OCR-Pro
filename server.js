@@ -926,6 +926,7 @@ function checkAndAutoOpenNextDraw(db, nowDate = new Date()) {
           createdAt: nowDate.toISOString()
         };
         db.draws.unshift(existingNext);
+        normalizeDrawsList(db.draws);
         created = true;
       }
 
@@ -1027,6 +1028,7 @@ function resolveTargetDrawForSubmission(db, submittedAtIso, explicitDrawId = '',
           restrictedNumbers: []
         };
         db.draws.unshift(existingNext);
+        normalizeDrawsList(db.draws);
       }
       db.currentDrawId = existingNext.id;
       return {
@@ -1200,7 +1202,7 @@ function buildInitialDb() {
     },
     {
       id: 'DRAW-2026-12-01',
-      title: 'งวดวันที่ 1 ธ.ค. 2569 (งวดหน้า)',
+      title: 'งวดวันที่ 1 ธ.ค. 2569',
       drawDate: '2026-12-01',
       status: 'open',
       restrictedNumbers: []
@@ -1587,6 +1589,33 @@ function normalizeSlipVerificationStatus(slip) {
 let dbCache = null;
 let lastHeartbeatPersistAt = 0;
 
+function normalizeDrawsList(draws) {
+  if (!Array.isArray(draws) || draws.length === 0) return false;
+  let changed = false;
+  for (const d of draws) {
+    if (d && typeof d.title === 'string') {
+      const cleaned = d.title.replace(/\s*\(งวดหน้า\)\s*/g, ' ').trim();
+      if (cleaned !== d.title) {
+        d.title = cleaned;
+        changed = true;
+      }
+    }
+  }
+  const sorted = draws.slice().sort((a, b) =>
+    String(b?.drawDate || '').localeCompare(String(a?.drawDate || ''))
+  );
+  for (let i = 0; i < sorted.length; i += 1) {
+    if (sorted[i] !== draws[i]) {
+      changed = true;
+      break;
+    }
+  }
+  if (changed) {
+    draws.splice(0, draws.length, ...sorted);
+  }
+  return changed;
+}
+
 function loadDb() {
   if (dbCache) {
     return dbCache;
@@ -1634,6 +1663,9 @@ function loadDb() {
   }
   if (Array.isArray(db.slips)) {
     db.slips.forEach(normalizeSlipVerificationStatus);
+  }
+  if (normalizeDrawsList(db.draws)) {
+    needsSave = true;
   }
 
   if (Array.isArray(db.users)) {
@@ -3281,6 +3313,7 @@ const server = http.createServer(async (req, res) => {
         restrictedNumbers: []
       };
       db.draws.unshift(newDraw);
+      normalizeDrawsList(db.draws);
       db.currentDrawId = newDraw.id;
       appendAuditLog(db, getActorFromReq(req, body), 'เปิดงวดหวยใหม่', `สร้างและเปิดรับโพย ${title} (${drawDate})`);
       saveDb(db);

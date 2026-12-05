@@ -468,7 +468,12 @@ function switchTab(tabId) {
   if (btn) btn.classList.add('active');
 
   const topKpiStrip = document.getElementById('topSummaryKpiStrip');
-  if (topKpiStrip) topKpiStrip.classList.toggle('hidden', tabId === 'tab-inspector' || tabId === 'tab-payments');
+  if (topKpiStrip) {
+    topKpiStrip.classList.toggle(
+      'hidden',
+      tabId === 'tab-inspector' || tabId === 'tab-winners' || tabId === 'tab-payments'
+    );
+  }
 
   if (tabId !== 'tab-inspector' && inspectorFullscreen) {
     inspectorFullscreen = false;
