@@ -191,6 +191,141 @@ function toggleFontFamily() {
   applyFontFamily(next, true);
 }
 
+const ALL_MENU_TABS = [
+  'tab-dashboard',
+  'tab-line',
+  'tab-inspector',
+  'tab-layoff',
+  'tab-winners',
+  'tab-payments',
+  'tab-restricted',
+  'tab-template'
+];
+const STAFF_ASSIGNABLE_TABS = ALL_MENU_TABS.filter(t => t !== 'tab-template');
+const MENU_TAB_LABELS = {
+  'tab-dashboard': '📊 ภาพรวม',
+  'tab-line': '💬 แชท LINE',
+  'tab-inspector': '① ตรวจบิล OCR',
+  'tab-layoff': '② ตัดยอดส่งเจ้ามือ',
+  'tab-winners': '③ ตรวจผลกองสลาก',
+  'tab-payments': '④ เคลียร์เงิน',
+  'tab-restricted': '🔒 เลขอั้น 50%',
+  'tab-template': '⚙️ ตั้งค่า & Log'
+};
+const STAFF_PERM_PRESETS = {
+  ocr_staff: ['tab-line', 'tab-inspector'],
+  settlement: ['tab-dashboard', 'tab-layoff', 'tab-winners', 'tab-payments'],
+  all_staff: [...STAFF_ASSIGNABLE_TABS]
+};
+
+function getAllowedTabsForUser(user = currentUser) {
+  if (!user) return [...ALL_MENU_TABS];
+  if (user.role === 'admin') return [...ALL_MENU_TABS];
+  if (Array.isArray(user.allowedTabs)) {
+    const clean = user.allowedTabs.filter(t => STAFF_ASSIGNABLE_TABS.includes(t));
+    return clean.length > 0 ? clean : ['tab-inspector'];
+  }
+  return [...STAFF_PERM_PRESETS.ocr_staff];
+}
+
+function canAccessTab(tabId, user = currentUser) {
+  if (!user) return true;
+  return getAllowedTabsForUser(user).includes(tabId);
+}
+
+function applyRolePermissionsUi() {
+  if (!currentUser) return;
+  const allowed = getAllowedTabsForUser(currentUser);
+  const isAdmin = currentUser.role === 'admin';
+
+  document.querySelectorAll('.sidebar-nav .nav-tab[data-tab]').forEach(btn => {
+    const tid = btn.getAttribute('data-tab');
+    btn.classList.toggle('hidden', !allowed.includes(tid));
+  });
+
+  const groupTabsMap = {
+    overview: ['tab-dashboard', 'tab-line'],
+    steps: ['tab-inspector', 'tab-layoff', 'tab-winners', 'tab-payments'],
+    system: ['tab-restricted', 'tab-template']
+  };
+  Object.entries(groupTabsMap).forEach(([groupKey, tabs]) => {
+    const hasAny = tabs.some(t => allowed.includes(t));
+    document.querySelectorAll(`[data-sidebar-group="${groupKey}"]`).forEach(el => {
+      el.classList.toggle('hidden', !hasAny);
+    });
+  });
+
+  document.getElementById('btnTopbarRestricted')?.classList.toggle('hidden', !allowed.includes('tab-restricted'));
+  document.getElementById('btnSidebarNewDraw')?.classList.toggle('hidden', !isAdmin);
+  document.getElementById('btnSidebarAddSlip')?.classList.toggle('hidden', !allowed.includes('tab-line'));
+  document.getElementById('btnLineJumpToOcr')?.classList.toggle('hidden', !allowed.includes('tab-inspector'));
+
+  if (!allowed.includes(activeTabId) && allowed.length > 0) {
+    switchTab(allowed[0]);
+  } else {
+    const topKpiStrip = document.getElementById('topSummaryKpiStrip');
+    if (topKpiStrip) {
+      topKpiStrip.classList.toggle(
+        'hidden',
+        !allowed.includes('tab-dashboard') ||
+          activeTabId === 'tab-inspector' ||
+          activeTabId === 'tab-layoff' ||
+          activeTabId === 'tab-winners' ||
+          activeTabId === 'tab-payments'
+      );
+    }
+  }
+}
+
+function setPermissionCheckboxes(group, role, allowedTabs) {
+  const isAdmin = role === 'admin';
+  const effective = isAdmin ? ALL_MENU_TABS : getAllowedTabsForUser({ role: 'staff', allowedTabs });
+
+  document.querySelectorAll(`input[type="checkbox"][data-perm-group="${group}"]`).forEach(chk => {
+    const tid = chk.getAttribute('data-tab');
+    const isAdminOnlyTab = tid === 'tab-template';
+    chk.checked = effective.includes(tid);
+    chk.disabled = isAdmin || isAdminOnlyTab;
+    chk.closest('.perm-check-item')?.classList.toggle('is-disabled', chk.disabled);
+  });
+
+  const presetsEl = document.getElementById(`${group}PermPresets`);
+  if (presetsEl) presetsEl.classList.toggle('hidden', isAdmin);
+  const hintEl = document.getElementById(`${group}PermHint`);
+  if (hintEl) {
+    hintEl.textContent = isAdmin
+      ? '(เจ้าของระบบเข้าได้ทุกเมนู)'
+      : '(เลือกเมนูที่ให้พนักงานเห็นได้)';
+  }
+}
+
+function getSelectedPermissionTabs(group, role) {
+  if (role === 'admin') return [...ALL_MENU_TABS];
+  const selected = [];
+  document.querySelectorAll(`input[type="checkbox"][data-perm-group="${group}"]`).forEach(chk => {
+    const tid = chk.getAttribute('data-tab');
+    if (chk.checked && STAFF_ASSIGNABLE_TABS.includes(tid)) {
+      selected.push(tid);
+    }
+  });
+  return selected;
+}
+
+function applyPermissionPreset(group, presetKey) {
+  const roleSelectId = group === 'create' ? 'newRoleSelect' : 'editUserRoleSelect';
+  const roleEl = document.getElementById(roleSelectId);
+  if (roleEl) roleEl.value = 'staff';
+  const tabs = STAFF_PERM_PRESETS[presetKey] || STAFF_PERM_PRESETS.ocr_staff;
+  setPermissionCheckboxes(group, 'staff', tabs);
+}
+
+function onUserRoleSelectChange(group) {
+  const roleSelectId = group === 'create' ? 'newRoleSelect' : 'editUserRoleSelect';
+  const role = document.getElementById(roleSelectId)?.value === 'admin' ? 'admin' : 'staff';
+  const prev = getSelectedPermissionTabs(group, 'staff');
+  setPermissionCheckboxes(group, role, prev.length > 0 ? prev : STAFF_PERM_PRESETS.ocr_staff);
+}
+
 function updateCurrentUserUi() {
   const el = document.getElementById('currentUserDisplayName');
   if (el) {
@@ -204,6 +339,7 @@ function updateCurrentUserUi() {
       avatarEl.textContent = currentUser?.role === 'admin' ? '👑' : '👤';
     }
   }
+  applyRolePermissionsUi();
 }
 
 function showAuthenticatedApp(user) {
@@ -457,6 +593,10 @@ function renderActiveTabOnly(tabId) {
 }
 
 function switchTab(tabId) {
+  if (currentUser && !canAccessTab(tabId)) {
+    showToast('🔒 บัญชีของคุณไม่ได้รับสิทธิ์เข้าเมนูนี้');
+    return;
+  }
   activeTabId = tabId;
   updateWorkflowStepIndicators();
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
@@ -472,7 +612,8 @@ function switchTab(tabId) {
   if (topKpiStrip) {
     topKpiStrip.classList.toggle(
       'hidden',
-      tabId === 'tab-inspector' ||
+      !canAccessTab('tab-dashboard') ||
+        tabId === 'tab-inspector' ||
         tabId === 'tab-layoff' ||
         tabId === 'tab-winners' ||
         tabId === 'tab-payments'
@@ -875,7 +1016,12 @@ function updateWorkflowStepIndicators() {
     if (layoffRounds > 0) {
       nextLayoffBadge.textContent = `${layoffRounds} รอบ`;
       nextLayoffBadge.classList.remove('hidden');
-    } else if (readyForLayoff && !hasOfficialResult && activeTabId !== 'tab-layoff') {
+    } else if (
+      readyForLayoff &&
+      !hasOfficialResult &&
+      activeTabId !== 'tab-layoff' &&
+      canAccessTab('tab-layoff')
+    ) {
       nextLayoffBadge.textContent = 'ถัดไป';
       nextLayoffBadge.classList.remove('hidden');
     } else {
@@ -885,12 +1031,12 @@ function updateWorkflowStepIndicators() {
 
   const inspectorNextBanner = document.getElementById('inspectorNextStepBanner');
   if (inspectorNextBanner) {
-    inspectorNextBanner.classList.toggle('hidden', !readyForLayoff);
+    inspectorNextBanner.classList.toggle('hidden', !readyForLayoff || !canAccessTab('tab-layoff'));
   }
 
   const winnersNextBtn = document.getElementById('btnWinnersNextPayments');
   if (winnersNextBtn) {
-    winnersNextBtn.classList.toggle('hidden', !hasOfficialResult);
+    winnersNextBtn.classList.toggle('hidden', !hasOfficialResult || !canAccessTab('tab-payments'));
   }
 }
 
@@ -7271,6 +7417,9 @@ function clearNewUserAvatar() {
 }
 
 function openCreateUserModal() {
+  const roleEl = document.getElementById('newRoleSelect');
+  if (roleEl) roleEl.value = 'staff';
+  setPermissionCheckboxes('create', 'staff', STAFF_PERM_PRESETS.ocr_staff);
   document.getElementById('createUserModalOverlay')?.classList.remove('hidden');
   setTimeout(() => document.getElementById('newUsernameInput')?.focus(), 40);
 }
@@ -7301,6 +7450,7 @@ async function addUserAccount() {
   const role = document.getElementById('newRoleSelect')?.value || 'staff';
   const phone = (document.getElementById('newUserPhoneInput')?.value || '').trim();
   const note = (document.getElementById('newUserNoteInput')?.value || '').trim();
+  const allowedTabs = getSelectedPermissionTabs('create', role);
 
   if (!username) {
     showToast('กรุณาระบุชื่อผู้ใช้ (Username)');
@@ -7308,6 +7458,10 @@ async function addUserAccount() {
   }
   if (password.length < 6) {
     showToast('กรุณาตั้งรหัสผ่านอย่างน้อย 6 ตัวอักษร');
+    return;
+  }
+  if (role !== 'admin' && allowedTabs.length === 0) {
+    showToast('กรุณาเลือกเมนูที่อนุญาตให้ผู้ใช้งานอย่างน้อย 1 เมนู');
     return;
   }
 
@@ -7320,6 +7474,7 @@ async function addUserAccount() {
       password,
       displayName,
       role,
+      allowedTabs,
       phone,
       note,
       avatarBase64: pendingNewUserAvatarDataUrl || ''
@@ -7403,6 +7558,27 @@ function openEditUserModal(userId) {
     pwGroupEl.classList.toggle('hidden', !isAdmin);
   }
 
+  const permBoxEl = document.getElementById('editUserPermissionsBox');
+  if (permBoxEl) {
+    permBoxEl.classList.toggle('hidden', !isAdmin);
+    if (isAdmin) {
+      setPermissionCheckboxes(
+        'edit',
+        user.role === 'admin' ? 'admin' : 'staff',
+        user.allowedTabs
+      );
+    }
+  }
+
+  const isSelfUser =
+    currentUser &&
+    (currentUser.id === user.id ||
+      String(currentUser.username || '').toLowerCase() === String(user.username || '').toLowerCase());
+  const selfPwBtn = document.getElementById('btnSelfChangePasswordInEdit');
+  if (selfPwBtn) {
+    selfPwBtn.classList.toggle('hidden', !isSelfUser);
+  }
+
   document.getElementById('editUserModalOverlay')?.classList.remove('hidden');
   setTimeout(() => document.getElementById('editUserDisplayNameInput')?.focus(), 50);
 }
@@ -7445,6 +7621,8 @@ async function submitEditUserAccount() {
   const phone = (document.getElementById('editUserPhoneInput')?.value || '').trim();
   const note = (document.getElementById('editUserNoteInput')?.value || '').trim();
   const password = (document.getElementById('editUserPasswordInput')?.value || '').trim();
+  const isAdminEditing = currentUser?.role === 'admin';
+  const allowedTabs = isAdminEditing ? getSelectedPermissionTabs('edit', role) : undefined;
 
   if (!id) return;
   if (!displayName) {
@@ -7453,6 +7631,10 @@ async function submitEditUserAccount() {
   }
   if (!username) {
     showToast('กรุณาระบุชื่อผู้ใช้ (Username)');
+    return;
+  }
+  if (isAdminEditing && role !== 'admin' && allowedTabs.length === 0) {
+    showToast('กรุณาเลือกเมนูที่อนุญาตอย่างน้อย 1 เมนู');
     return;
   }
   if (password && password.length < 6) {
@@ -7472,6 +7654,7 @@ async function submitEditUserAccount() {
         displayName,
         username,
         role,
+        allowedTabs,
         phone,
         note,
         password: password || undefined,
@@ -7570,6 +7753,12 @@ function renderUsersAndAuditLogs() {
         const metaParts = [];
         if (u.phone) metaParts.push(`📞 ${escapeHtml(u.phone)}`);
         if (u.note) metaParts.push(`📝 ${escapeHtml(u.note)}`);
+        const permChipsHtml =
+          u.role === 'admin'
+            ? `<span class="user-perm-chip is-admin">✅ เข้าได้ทุกเมนู (8/8)</span>`
+            : getAllowedTabsForUser(u)
+                .map(tid => `<span class="user-perm-chip">${escapeHtml(MENU_TAB_LABELS[tid] || tid)}</span>`)
+                .join('');
         return `
           <div class="contributor-item" style="margin-bottom:8px;border-color:${isCurrent ? 'var(--primary)' : 'var(--border)'};gap:12px;">
             <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1;">
@@ -7581,8 +7770,9 @@ function renderUsersAndAuditLogs() {
                   ${isCurrent ? `<span class="badge-50">กำลังใช้งานอยู่</span>` : ''}
                 </div>
                 <div class="text-muted" style="font-size:11.5px;margin-top:2px;">
-                  สิทธิ์: ${u.role === 'admin' ? 'เจ้าของระบบ (Admin)' : 'พนักงานคีย์โพย (Staff)'}
+                  สิทธิ์: ${u.role === 'admin' ? 'เจ้าของระบบ (Admin)' : 'พนักงาน (Staff)'}
                 </div>
+                <div class="user-perm-chips">${permChipsHtml}</div>
                 ${
                   metaParts.length
                     ? `<div class="text-muted" style="font-size:11.5px;margin-top:2px;word-break:break-word;">${metaParts.join(' • ')}</div>`

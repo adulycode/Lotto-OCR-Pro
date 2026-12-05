@@ -197,13 +197,39 @@ function verifyPassword(plain, stored) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+const ALL_MENU_TABS = [
+  'tab-dashboard',
+  'tab-line',
+  'tab-inspector',
+  'tab-layoff',
+  'tab-winners',
+  'tab-payments',
+  'tab-restricted',
+  'tab-template'
+];
+const STAFF_ASSIGNABLE_TABS = ALL_MENU_TABS.filter(t => t !== 'tab-template');
+const DEFAULT_STAFF_TABS = ['tab-line', 'tab-inspector'];
+
+function normalizeUserAllowedTabs(role, rawTabs) {
+  if (role === 'admin') return [...ALL_MENU_TABS];
+  if (Array.isArray(rawTabs)) {
+    const clean = [...new Set(rawTabs.map(t => String(t || '').trim()))].filter(t =>
+      STAFF_ASSIGNABLE_TABS.includes(t)
+    );
+    return clean.length > 0 ? clean : ['tab-inspector'];
+  }
+  return [...DEFAULT_STAFF_TABS];
+}
+
 function resolvePublicUser(u) {
   if (!u) return null;
+  const role = u.role === 'admin' ? 'admin' : 'staff';
   return {
     id: u.id,
     username: u.username,
     displayName: u.displayName,
-    role: u.role === 'admin' ? 'admin' : 'staff',
+    role,
+    allowedTabs: normalizeUserAllowedTabs(role, u.allowedTabs),
     avatarUrl: u.avatarUrl || '',
     phone: u.phone || '',
     note: u.note || ''
@@ -712,6 +738,24 @@ function requireAdmin(req, res) {
     sendJson(res, 403, {
       ok: false,
       error: 'เฉพาะบัญชีเจ้าของระบบ (Admin) เท่านั้นที่ทำรายการนี้ได้'
+    });
+    return false;
+  }
+  return true;
+}
+
+function requireTabPermission(req, res, tabId) {
+  const u = getFreshSessionUser(req);
+  if (!u) {
+    sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+    return false;
+  }
+  if (u.role === 'admin') return true;
+  const allowed = normalizeUserAllowedTabs('staff', u.allowedTabs);
+  if (!allowed.includes(tabId)) {
+    sendJson(res, 403, {
+      ok: false,
+      error: 'บัญชีของคุณไม่ได้รับสิทธิ์เข้าถึงเมนูหรือทำรายการในส่วนนี้'
     });
     return false;
   }
@@ -3117,18 +3161,25 @@ const server = http.createServer(async (req, res) => {
           }
         }
 
+        const allowedTabs = normalizeUserAllowedTabs(role, body.allowedTabs);
         db.users.push({
           id: newId,
           username,
           password: hashPassword(password),
           displayName,
           role,
+          allowedTabs,
           phone,
           note,
           avatarUrl,
           tokenVersion: 1
         });
-        appendAuditLog(db, actor, 'จัดการบัญชีผู้ใช้', `สร้างบัญชีผู้ใช้ใหม่: ${displayName} (@${username})`);
+        appendAuditLog(
+          db,
+          actor,
+          'จัดการบัญชีผู้ใช้',
+          `สร้างบัญชีผู้ใช้ใหม่: ${displayName} (@${username}, ${role}, เมนู ${allowedTabs.length} รายการ)`
+        );
         saveDb(db);
         return sendJson(res, 200, { ok: true, users: sanitizeUsers(db.users) });
       }
@@ -3188,6 +3239,18 @@ const server = http.createServer(async (req, res) => {
             shouldRevokeTarget = true;
           }
           target.role = nextRole;
+        }
+
+        if (isAdmin) {
+          const prevTabs = normalizeUserAllowedTabs(target.role, target.allowedTabs).join(',');
+          const nextTabs = normalizeUserAllowedTabs(
+            target.role,
+            body.allowedTabs !== undefined ? body.allowedTabs : target.allowedTabs
+          );
+          target.allowedTabs = nextTabs;
+          if (nextTabs.join(',') !== prevTabs) {
+            changes.push('ปรับสิทธิ์เมนู');
+          }
         }
 
         if (body.phone !== undefined) {
@@ -3320,9 +3383,9 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, draw: newDraw });
     }
 
-    // API: Record Manual Cash / Bank Transfer Payment (Admin only)
+    // API: Record Manual Cash / Bank Transfer Payment
     if (req.method === 'POST' && pathname === '/api/payments/manual') {
-      if (!requireAdmin(req, res)) return;
+      if (!requireTabPermission(req, res, 'tab-payments')) return;
       const body = await parseJsonBody(req);
       const db = loadDb();
       db.payments = Array.isArray(db.payments) ? db.payments : [];
@@ -3401,7 +3464,7 @@ const server = http.createServer(async (req, res) => {
     // API: Confirm / Reject / Delete Payment Slip
     const payConfirmMatch = pathname.match(/^\/api\/payments\/([^/]+)\/confirm$/);
     if (req.method === 'POST' && payConfirmMatch) {
-      if (!requireAdmin(req, res)) return;
+      if (!requireTabPermission(req, res, 'tab-payments')) return;
       const paymentId = decodeURIComponent(payConfirmMatch[1]);
       const body = await parseJsonBody(req);
       const db = loadDb();
@@ -3448,7 +3511,7 @@ const server = http.createServer(async (req, res) => {
 
     const payRejectMatch = pathname.match(/^\/api\/payments\/([^/]+)\/reject$/);
     if (req.method === 'POST' && payRejectMatch) {
-      if (!requireAdmin(req, res)) return;
+      if (!requireTabPermission(req, res, 'tab-payments')) return;
       const paymentId = decodeURIComponent(payRejectMatch[1]);
       const body = await parseJsonBody(req);
       const db = loadDb();
@@ -3476,7 +3539,7 @@ const server = http.createServer(async (req, res) => {
 
     const payDeleteMatch = pathname.match(/^\/api\/payments\/([^/]+)$/);
     if (req.method === 'DELETE' && payDeleteMatch) {
-      if (!requireAdmin(req, res)) return;
+      if (!requireTabPermission(req, res, 'tab-payments')) return;
       const paymentId = decodeURIComponent(payDeleteMatch[1]);
       const db = loadDb();
       const target = (db.payments || []).find(p => p.id === paymentId);
@@ -3497,7 +3560,7 @@ const server = http.createServer(async (req, res) => {
 
     // API: Fetch GLO Lottery Results or Save/Clear Winning Numbers
     if (req.method === 'POST' && pathname === '/api/draws/winning-result') {
-      if (!requireAdmin(req, res)) return;
+      if (!requireTabPermission(req, res, 'tab-winners')) return;
       const body = await parseJsonBody(req);
       const db = loadDb();
       const draw = db.draws.find(d => d.id === (body.drawId || db.currentDrawId)) || db.draws[0];
@@ -3646,9 +3709,9 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
-    // API: OCR Restricted Number Notice Image (Admin only)
+    // API: OCR Restricted Number Notice Image
     if (req.method === 'POST' && pathname === '/api/draws/restrictions/ocr') {
-      if (!requireAdmin(req, res)) return;
+      if (!requireTabPermission(req, res, 'tab-restricted')) return;
       const body = await parseJsonBody(req);
       const db = loadDb();
       const base64Image = String(body.base64Image || '');
@@ -3701,7 +3764,7 @@ const server = http.createServer(async (req, res) => {
 
     // API: Manage Restricted Numbers & Attached Notice Images
     if (req.method === 'POST' && pathname === '/api/draws/restrictions') {
-      if (!requireAdmin(req, res)) return;
+      if (!requireTabPermission(req, res, 'tab-restricted')) return;
       const body = await parseJsonBody(req);
       const db = loadDb();
       const draw = db.draws.find(d => d.id === (body.drawId || db.currentDrawId)) || db.draws[0];
@@ -5651,6 +5714,7 @@ const server = http.createServer(async (req, res) => {
 
     // API: Save Dealer Layoff Bill (ทยอยส่งเจ้ามือเป็นรอบๆ + บันทึกยอดส่งและยอดเก็บไว้ที่เราเพื่อไม่ให้ส่งซ้ำ)
     if (req.method === 'POST' && pathname === '/api/layoffs') {
+      if (!requireTabPermission(req, res, 'tab-layoff')) return;
       const body = await parseJsonBody(req);
       const db = loadDb();
       const drawId = body.drawId || db.currentDrawId;
@@ -5705,7 +5769,7 @@ const server = http.createServer(async (req, res) => {
 
     // API: Delete / Undo a Layoff Round
     if (req.method === 'DELETE' && pathname.startsWith('/api/layoffs/')) {
-      if (!requireAdmin(req, res)) return;
+      if (!requireTabPermission(req, res, 'tab-layoff')) return;
       const layoffId = decodeURIComponent(pathname.replace('/api/layoffs/', ''));
       const db = loadDb();
       const target = (db.layoffs || []).find(l => l.id === layoffId);

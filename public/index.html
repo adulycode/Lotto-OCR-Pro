@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261206_103" />
+  <link rel="stylesheet" href="/styles.css?v=20261206_104" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -69,11 +69,11 @@
         <label class="sidebar-section-label">📅 งวดหวยที่กำลังดู</label>
         <select id="drawSelect" class="input draw-select" style="min-width:0;width:100%;margin-bottom:5px;padding:5px 8px;font-size:12px;" onchange="onSwitchDraw(this.value)"></select>
         <div style="display:flex;gap:5px;">
-          <button class="btn btn-outline btn-sm" style="flex:1;min-width:0;padding:4px 6px;font-size:11.5px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px;" onclick="openNewDrawModal()">
+          <button id="btnSidebarNewDraw" class="btn btn-outline btn-sm" style="flex:1;min-width:0;padding:4px 6px;font-size:11.5px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px;" onclick="openNewDrawModal()">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="4" fill="currentColor" fill-opacity="0.14"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="12" y1="10" x2="12" y2="16"/><line x1="9" y1="13" x2="15" y2="13"/></svg>
             <span>เปิดงวดใหม่</span>
           </button>
-          <button class="btn btn-primary btn-sm" style="flex:1;min-width:0;padding:4px 6px;font-size:11.5px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px;" onclick="switchTab('tab-line')" title="อัปโหลดรูปโพยกระดาษแผ่นใหม่เข้าสู่งวดนี้">
+          <button id="btnSidebarAddSlip" class="btn btn-primary btn-sm" style="flex:1;min-width:0;padding:4px 6px;font-size:11.5px;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px;" onclick="switchTab('tab-line')" title="อัปโหลดรูปโพยกระดาษแผ่นใหม่เข้าสู่งวดนี้">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" fill="currentColor" fill-opacity="0.2"/><circle cx="12" cy="13" r="3.2"/></svg>
             <span>+ เพิ่มโพย</span>
           </button>
@@ -82,7 +82,7 @@
 
       <!-- เมนูหลักแบ่ง 3 กลุ่ม: ภาพรวม & แชท / ขั้นตอนทำงานหลัก ①→④ / ตั้งค่างวด & ระบบ -->
       <nav class="sidebar-nav">
-        <div class="sidebar-section-label sidebar-hide-on-collapse">ภาพรวม &amp; แชท</div>
+        <div class="sidebar-section-label sidebar-hide-on-collapse" data-sidebar-group="overview">ภาพรวม &amp; แชท</div>
         <button class="nav-tab active" data-tab="tab-dashboard" onclick="switchTab('tab-dashboard')"
           title="ภาพรวมงวดนี้ — ดูรายชื่อเด็กโพยที่ส่งในงวดนี้ และตารางสรุปผลรวมยอดเงินเดียวของแต่ละเลข">
           <span class="nav-icon-badge nav-icon-gold" aria-hidden="true">
@@ -108,11 +108,11 @@
           <span class="tab-badge warn" id="badgeLineUnread" style="display:none;background:#16a34a;color:#fff;">0</span>
         </button>
 
-        <div class="sidebar-section-label sidebar-step-heading sidebar-hide-on-collapse">
+        <div class="sidebar-section-label sidebar-step-heading sidebar-hide-on-collapse" data-sidebar-group="steps">
           <span>ขั้นตอนทำงานหลัก</span>
           <span class="sidebar-step-range">① → ④</span>
         </div>
-        <div class="sidebar-step-list">
+        <div class="sidebar-step-list" data-sidebar-group="steps">
           <button class="nav-tab" data-tab="tab-inspector" onclick="switchTab('tab-inspector')"
             title="ขั้นที่ 1: ตรวจบิล OCR — ตรวจสอบ แก้ไข และยืนยันตัวเลขนำเข้า Pool">
             <span class="nav-step-dot" id="stepDotInspector" data-step="1">1</span>
@@ -138,8 +138,8 @@
           </button>
         </div>
 
-        <div class="sidebar-group-divider sidebar-hide-on-collapse"></div>
-        <div class="sidebar-section-label sidebar-hide-on-collapse">ตั้งค่างวด &amp; ระบบ</div>
+        <div class="sidebar-group-divider sidebar-hide-on-collapse" data-sidebar-group="system"></div>
+        <div class="sidebar-section-label sidebar-hide-on-collapse" data-sidebar-group="system">ตั้งค่างวด &amp; ระบบ</div>
         <button class="nav-tab" data-tab="tab-restricted" onclick="switchTab('tab-restricted')"
           title="ตั้งเลขอั้น 50% — กำหนดชุดเลขอั้นที่เจ้ามือแจ้ง เพื่อแยกบิลจ่ายเต็ม 100% กับจ่ายครึ่ง 50%">
           <span class="nav-icon-badge nav-icon-rose" aria-hidden="true">
@@ -1422,7 +1422,7 @@
 
   <!-- หน้าต่างแก้ไขข้อมูลและแนบรูปโปรไฟล์ผู้ใช้งาน -->
   <div id="editUserModalOverlay" class="modal-overlay hidden no-print" onclick="closeEditUserModal()">
-    <div class="modal-card" style="max-width:480px;" onclick="event.stopPropagation()">
+    <div class="modal-card" style="max-width:540px;max-height:92vh;overflow-y:auto;" onclick="event.stopPropagation()">
       <div class="card-header">
         <div>
           <h3>✏️ แก้ไขข้อมูลบัญชีผู้ใช้งาน</h3>
@@ -1458,10 +1458,32 @@
           </div>
           <div>
             <label class="small-label">สิทธิ์การใช้งาน:</label>
-            <select id="editUserRoleSelect" class="input">
-              <option value="staff">👤 พนักงานคีย์โพย (staff)</option>
+            <select id="editUserRoleSelect" class="input" onchange="onUserRoleSelectChange('edit')">
+              <option value="staff">👤 พนักงาน (staff)</option>
               <option value="admin">👑 เจ้าของระบบ (admin)</option>
             </select>
+          </div>
+        </div>
+
+        <div id="editUserPermissionsBox" class="perm-box">
+          <div class="perm-box-header">
+            <span>🔐 เมนูที่อนุญาตให้มองเห็นและใช้งาน</span>
+            <span id="editPermHint" class="text-muted" style="font-size:11px;"></span>
+          </div>
+          <div id="editPermPresets" class="perm-preset-row">
+            <button type="button" class="perm-preset-btn" onclick="applyPermissionPreset('edit', 'ocr_staff')">👤 พนักงานตรวจโพย</button>
+            <button type="button" class="perm-preset-btn" onclick="applyPermissionPreset('edit', 'settlement')">💼 ฝ่ายตัดยอด/เคลียร์เงิน</button>
+            <button type="button" class="perm-preset-btn" onclick="applyPermissionPreset('edit', 'all_staff')">🔓 เปิดทั้งหมด (ยกเว้นตั้งค่า)</button>
+          </div>
+          <div class="perm-grid">
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-dashboard" /> <span>📊 ภาพรวมงวดนี้</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-line" /> <span>💬 แชท LINE / เพิ่มโพย</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-inspector" /> <span>① ตรวจบิล OCR</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-layoff" /> <span>② ตัดยอดส่งเจ้ามือ</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-winners" /> <span>③ ตรวจผลกองสลาก</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-payments" /> <span>④ เคลียร์เงิน &amp; สลิปโอน</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-restricted" /> <span>🔒 ตั้งเลขอั้น 50%</span></label>
+            <label class="perm-check-item is-disabled"><input type="checkbox" data-perm-group="edit" data-tab="tab-template" disabled /> <span>⚙️ ตั้งค่า &amp; Log (Admin)</span></label>
           </div>
         </div>
 
@@ -1482,7 +1504,8 @@
         </div>
       </div>
 
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap;">
+        <button type="button" id="btnSelfChangePasswordInEdit" class="btn btn-outline btn-sm hidden" onclick="closeEditUserModal(); openChangePasswordModal();" style="margin-right:auto;">🔑 เปลี่ยนรหัสผ่านของฉัน</button>
         <button type="button" class="btn btn-ghost" onclick="closeEditUserModal()">ยกเลิก</button>
         <button type="button" id="btnSaveEditUser" class="btn btn-primary" onclick="submitEditUserAccount()">💾 บันทึกข้อมูล</button>
       </div>
@@ -1491,7 +1514,7 @@
 
   <!-- หน้าต่างสร้างบัญชีผู้ใช้งานใหม่ (Modal Popup) -->
   <div id="createUserModalOverlay" class="modal-overlay hidden no-print" onclick="closeCreateUserModal()">
-    <div class="modal-card" style="max-width:480px;" onclick="event.stopPropagation()">
+    <div class="modal-card" style="max-width:540px;max-height:92vh;overflow-y:auto;" onclick="event.stopPropagation()">
       <div class="card-header">
         <div>
           <h3>➕ สร้างบัญชีผู้ใช้งานใหม่</h3>
@@ -1530,10 +1553,32 @@
           </div>
           <div>
             <label class="small-label">สิทธิ์การใช้งาน:</label>
-            <select id="newRoleSelect" class="input">
-              <option value="staff">👤 พนักงานคีย์โพย (staff)</option>
+            <select id="newRoleSelect" class="input" onchange="onUserRoleSelectChange('create')">
+              <option value="staff">👤 พนักงาน (staff)</option>
               <option value="admin">👑 เจ้าของระบบ (admin)</option>
             </select>
+          </div>
+        </div>
+
+        <div id="createUserPermissionsBox" class="perm-box">
+          <div class="perm-box-header">
+            <span>🔐 เมนูที่อนุญาตให้มองเห็นและใช้งาน</span>
+            <span id="createPermHint" class="text-muted" style="font-size:11px;"></span>
+          </div>
+          <div id="createPermPresets" class="perm-preset-row">
+            <button type="button" class="perm-preset-btn" onclick="applyPermissionPreset('create', 'ocr_staff')">👤 พนักงานตรวจโพย</button>
+            <button type="button" class="perm-preset-btn" onclick="applyPermissionPreset('create', 'settlement')">💼 ฝ่ายตัดยอด/เคลียร์เงิน</button>
+            <button type="button" class="perm-preset-btn" onclick="applyPermissionPreset('create', 'all_staff')">🔓 เปิดทั้งหมด (ยกเว้นตั้งค่า)</button>
+          </div>
+          <div class="perm-grid">
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-dashboard" /> <span>📊 ภาพรวมงวดนี้</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-line" /> <span>💬 แชท LINE / เพิ่มโพย</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-inspector" /> <span>① ตรวจบิล OCR</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-layoff" /> <span>② ตัดยอดส่งเจ้ามือ</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-winners" /> <span>③ ตรวจผลกองสลาก</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-payments" /> <span>④ เคลียร์เงิน &amp; สลิปโอน</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-restricted" /> <span>🔒 ตั้งเลขอั้น 50%</span></label>
+            <label class="perm-check-item is-disabled"><input type="checkbox" data-perm-group="create" data-tab="tab-template" disabled /> <span>⚙️ ตั้งค่า &amp; Log (Admin)</span></label>
           </div>
         </div>
         <div class="form-row-2">
@@ -1743,6 +1788,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261206_103"></script>
+  <script src="/app.js?v=20261206_104"></script>
 </body>
 </html>

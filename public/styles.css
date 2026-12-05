@@ -5337,3 +5337,118 @@ body.inspector-fs .workspace-topbar {
     font-size: 19px;
   }
 }
+
+/* Role & Menu Permission Selector Inside User Modals & Cards */
+.perm-box {
+  background: var(--bg-input);
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.perm-box-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.perm-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.perm-preset-btn {
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-main);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.perm-preset-btn:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
+.perm-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 520px) {
+  .perm-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.perm-check-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-main);
+  cursor: pointer;
+  user-select: none;
+}
+
+.perm-check-item input[type="checkbox"] {
+  accent-color: var(--primary);
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.perm-check-item.is-disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.perm-check-item.is-disabled input[type="checkbox"] {
+  cursor: not-allowed;
+}
+
+.user-perm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.user-perm-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--tile-lavender-bg);
+  color: var(--tile-lavender-accent);
+  border: 1px solid var(--tile-lavender-border);
+}
+
+.user-perm-chip.is-admin {
+  background: var(--tile-mint-bg);
+  color: var(--tile-mint-accent);
+  border-color: var(--tile-mint-border);
+}
