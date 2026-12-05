@@ -762,6 +762,34 @@ function requireTabPermission(req, res, tabId) {
   return true;
 }
 
+function collectReferencedUploadBasenames(db) {
+  const refs = new Set();
+  const addUrl = rawUrl => {
+    const s = String(rawUrl || '').trim();
+    if (s.startsWith('/uploads/')) {
+      const base = path.basename(s.split('?')[0]);
+      if (base) refs.add(base);
+    }
+  };
+  for (const sl of db?.slips || []) addUrl(sl?.imageUrl);
+  for (const pay of db?.payments || []) addUrl(pay?.imageUrl);
+  for (const msg of db?.lineChats || []) addUrl(msg?.imageUrl);
+  for (const dr of db?.draws || []) {
+    for (const att of dr?.restrictedAttachments || []) addUrl(att?.imageUrl);
+  }
+  for (const u of db?.users || []) addUrl(u?.avatarUrl);
+  return refs;
+}
+
+function countActiveRateLimitEntries(map, maxAttempts) {
+  const now = Date.now();
+  let count = 0;
+  for (const v of map.values()) {
+    if (v && now < v.resetAt && v.count >= maxAttempts) count += 1;
+  }
+  return count;
+}
+
 function safeIsoDate(val) {
   if (!val) return new Date().toISOString();
   const d = new Date(val);
@@ -3399,6 +3427,62 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 400, { error: 'คำสั่งจัดการบัญชีไม่ถูกต้อง' });
     }
 
+    // API: Force Logout All Devices (bump tokenVersion for target user)
+    if (req.method === 'POST' && pathname === '/api/users/revoke-sessions') {
+      const sessionUser = getFreshSessionUser(req);
+      if (!sessionUser) {
+        return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+      }
+      const body = await parseJsonBody(req);
+      const db = loadDb();
+      const targetId = String(body.userId || sessionUser.id || '').trim();
+      const target = (db.users || []).find(u => u.id === targetId) ||
+        (db.users || []).find(u => u.username === sessionUser.username);
+      if (!target) {
+        return sendJson(res, 404, { ok: false, error: 'ไม่พบบัญชีผู้ใช้งานนี้ในระบบ' });
+      }
+
+      const isSelf =
+        target.id === sessionUser.id ||
+        String(target.username || '').toLowerCase() === String(sessionUser.username || '').toLowerCase();
+      if (!isSelf && !requireAdmin(req, res)) return;
+
+      target.tokenVersion = (Number(target.tokenVersion) || 1) + 1;
+      const keepCurrent = Boolean(body.keepCurrent !== false && !body.logoutCurrent);
+      appendAuditLog(
+        db,
+        getActorFromReq(req, body),
+        'บังคับออกจากระบบทุกเครื่อง',
+        `รีเซ็ต Session ทั้งหมดของบัญชี ${target.displayName} (@${target.username})`
+      );
+      saveDb(db);
+
+      const extraHeaders = {};
+      if (isSelf) {
+        const isHttps = req.headers['x-forwarded-proto'] === 'https';
+        if (keepCurrent) {
+          const freshToken = createSessionToken(target);
+          extraHeaders['Set-Cookie'] =
+            `lotto_session=${freshToken}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${isHttps ? '; Secure' : ''}`;
+        } else {
+          extraHeaders['Set-Cookie'] =
+            `lotto_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${isHttps ? '; Secure' : ''}`;
+        }
+      }
+
+      return sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          targetUsername: target.username,
+          targetDisplayName: target.displayName,
+          loggedOutSelf: Boolean(isSelf && !keepCurrent)
+        },
+        extraHeaders
+      );
+    }
+
     // API: Log Custom Frontend Audit Event (e.g. Export Excel, Print, Logout)
     if (req.method === 'POST' && pathname === '/api/audit-event') {
       const body = await parseJsonBody(req);
@@ -4084,6 +4168,222 @@ const server = http.createServer(async (req, res) => {
       saveDb(db);
       broadcastSseEvent('state_updated', { source: 'restrictions', drawId: draw.id });
       return sendJson(res, 200, { ok: true, draw });
+    }
+
+    // API: Storage Stats, Orphan Cleanup, Archive Old Draws, Backup & Security Lockouts (Admin only)
+    if (req.method === 'POST' && pathname === '/api/admin/security/clear-lockouts') {
+      if (!requireAdmin(req, res)) return;
+      const db = loadDb();
+      loginAttempts.clear();
+      accountLoginAttempts.clear();
+      appendAuditLog(db, getActorFromReq(req, {}), 'ปลดล็อกความปลอดภัย', 'ล้างรายการ IP/บัญชีที่ถูกล็อกชั่วคราวจากการใส่รหัสผิด');
+      saveDb(db);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/admin/storage-stats') {
+      if (!requireAdmin(req, res)) return;
+      const db = loadDb();
+      let dbSizeBytes = 0;
+      try {
+        if (fs.existsSync(DB_FILE)) dbSizeBytes = fs.statSync(DB_FILE).size;
+      } catch {}
+
+      const refs = collectReferencedUploadBasenames(db);
+      let uploadsCount = 0;
+      let uploadsBytes = 0;
+      let orphanCount = 0;
+      let orphanBytes = 0;
+      try {
+        if (fs.existsSync(UPLOADS_DIR)) {
+          const entries = fs.readdirSync(UPLOADS_DIR, { withFileTypes: true });
+          for (const ent of entries) {
+            if (!ent.isFile() || ent.name.startsWith('.')) continue;
+            const fullPath = path.join(UPLOADS_DIR, ent.name);
+            let fsize = 0;
+            try {
+              fsize = fs.statSync(fullPath).size;
+            } catch {}
+            uploadsCount += 1;
+            uploadsBytes += fsize;
+            if (!refs.has(ent.name)) {
+              orphanCount += 1;
+              orphanBytes += fsize;
+            }
+          }
+        }
+      } catch {}
+
+      const cutoffDate = addDaysIsoDate(getBangkokDateIso(), -60);
+      const archivableDraws = (db.draws || [])
+        .filter(d => d && d.id !== db.currentDrawId && /^\d{4}-\d{2}-\d{2}$/.test(String(d.drawDate || '')) && d.drawDate < cutoffDate)
+        .map(d => {
+          const drawSlips = (db.slips || []).filter(
+            s => s.drawId === d.id && typeof s.imageUrl === 'string' && s.imageUrl.startsWith('/uploads/')
+          );
+          return {
+            id: d.id,
+            title: d.title,
+            drawDate: d.drawDate,
+            imageSlipsCount: drawSlips.length
+          };
+        })
+        .filter(d => d.imageSlipsCount > 0);
+
+      return sendJson(res, 200, {
+        ok: true,
+        dbSizeBytes,
+        totalDraws: (db.draws || []).length,
+        totalSlips: (db.slips || []).length,
+        totalPayments: (db.payments || []).length,
+        uploadsCount,
+        uploadsBytes,
+        orphanCount,
+        orphanBytes,
+        archivableDraws,
+        security: {
+          maxIpAttempts: MAX_LOGIN_ATTEMPTS,
+          maxAccountAttempts: MAX_ACCOUNT_LOGIN_ATTEMPTS,
+          windowMinutes: Math.round(LOGIN_WINDOW_MS / 60000),
+          activeIpLockouts: countActiveRateLimitEntries(loginAttempts, MAX_LOGIN_ATTEMPTS),
+          activeAccountLockouts: countActiveRateLimitEntries(accountLoginAttempts, MAX_ACCOUNT_LOGIN_ATTEMPTS)
+        }
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/admin/storage/cleanup-orphans') {
+      if (!requireAdmin(req, res)) return;
+      const db = loadDb();
+      const refs = collectReferencedUploadBasenames(db);
+      let deletedCount = 0;
+      let freedBytes = 0;
+      try {
+        if (fs.existsSync(UPLOADS_DIR)) {
+          const entries = fs.readdirSync(UPLOADS_DIR, { withFileTypes: true });
+          for (const ent of entries) {
+            if (!ent.isFile() || ent.name.startsWith('.')) continue;
+            if (refs.has(ent.name)) continue;
+            const fullPath = path.join(UPLOADS_DIR, ent.name);
+            try {
+              const fsize = fs.statSync(fullPath).size;
+              fs.unlinkSync(fullPath);
+              deletedCount += 1;
+              freedBytes += fsize;
+            } catch {}
+          }
+        }
+      } catch {}
+      appendAuditLog(
+        db,
+        getActorFromReq(req, {}),
+        'ล้างไฟล์รูปตกค้าง',
+        `ลบไฟล์รูปที่ไม่ได้ใช้งาน ${deletedCount} ไฟล์ (ประหยัดพื้นที่ ${(freedBytes / 1024).toFixed(1)} KB)`
+      );
+      saveDb(db);
+      return sendJson(res, 200, { ok: true, deletedCount, freedBytes });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/admin/storage/archive-old-draws') {
+      if (!requireAdmin(req, res)) return;
+      const body = await parseJsonBody(req);
+      const db = loadDb();
+      const rawDays = Number(body.daysOld);
+      const daysOld = Number.isFinite(rawDays) ? Math.max(30, Math.min(365, Math.round(rawDays))) : 60;
+      const cutoffDate = addDaysIsoDate(getBangkokDateIso(), -daysOld);
+
+      const backupsDir = path.join(DATA_DIR, 'backups');
+      if (!fs.existsSync(backupsDir)) fs.mkdirSync(backupsDir, { recursive: true });
+      const backupFile = `db-pre-archive-${Date.now()}.json`;
+      if (fs.existsSync(DB_FILE)) {
+        fs.copyFileSync(DB_FILE, path.join(backupsDir, backupFile));
+      }
+
+      const oldDrawIds = new Set(
+        (db.draws || [])
+          .filter(d => d && d.id !== db.currentDrawId && /^\d{4}-\d{2}-\d{2}$/.test(String(d.drawDate || '')) && d.drawDate < cutoffDate)
+          .map(d => d.id)
+      );
+
+      const keepRefs = new Set();
+      const keepUrl = u => {
+        const s = String(u || '').trim();
+        if (s.startsWith('/uploads/')) keepRefs.add(path.basename(s.split('?')[0]));
+      };
+      for (const pay of db.payments || []) keepUrl(pay?.imageUrl);
+      for (const u of db.users || []) keepUrl(u?.avatarUrl);
+      for (const dr of db.draws || []) {
+        for (const att of dr?.restrictedAttachments || []) keepUrl(att?.imageUrl);
+      }
+      for (const sl of db.slips || []) {
+        if (!oldDrawIds.has(sl.drawId)) keepUrl(sl?.imageUrl);
+      }
+
+      let archivedSlipsCount = 0;
+      let freedFiles = 0;
+      let freedBytes = 0;
+      const touchedDraws = new Set();
+
+      for (const sl of db.slips || []) {
+        if (!oldDrawIds.has(sl.drawId)) continue;
+        if (typeof sl.imageUrl === 'string' && sl.imageUrl.startsWith('/uploads/')) {
+          const base = path.basename(sl.imageUrl.split('?')[0]);
+          if (base && !keepRefs.has(base)) {
+            const fullPath = path.join(UPLOADS_DIR, base);
+            if (fullPath.startsWith(UPLOADS_DIR) && fs.existsSync(fullPath)) {
+              try {
+                const sz = fs.statSync(fullPath).size;
+                fs.unlinkSync(fullPath);
+                freedFiles += 1;
+                freedBytes += sz;
+              } catch {}
+            }
+          }
+          sl.imageUrl = '';
+          sl.imageArchived = true;
+          archivedSlipsCount += 1;
+          touchedDraws.add(sl.drawId);
+        }
+      }
+
+      for (const msg of db.lineChats || []) {
+        if (oldDrawIds.has(msg.drawId) && typeof msg.imageUrl === 'string' && msg.imageUrl.startsWith('/uploads/')) {
+          const base = path.basename(msg.imageUrl.split('?')[0]);
+          if (base && !keepRefs.has(base)) {
+            msg.imageUrl = '';
+          }
+        }
+      }
+
+      appendAuditLog(
+        db,
+        getActorFromReq(req, body),
+        'จัดเก็บรูปงวดเก่า',
+        `จัดเก็บรูปโพยงวดเก่ากว่า ${daysOld} วัน จำนวน ${touchedDraws.size} งวด (${archivedSlipsCount} บิล, ลบ ${freedFiles} ไฟล์, เก็บยอดตัวเลขทั้งหมดไว้ครบ)`
+      );
+      saveDb(db);
+      broadcastSseEvent('state_updated', { source: 'archive_old_draws' });
+      return sendJson(res, 200, {
+        ok: true,
+        archivedDrawsCount: touchedDraws.size,
+        archivedSlipsCount,
+        freedFiles,
+        freedBytes,
+        backupFile
+      });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/admin/backup-db') {
+      if (!requireAdmin(req, res)) return;
+      loadDb();
+      const rawJson = fs.existsSync(DB_FILE) ? fs.readFileSync(DB_FILE) : Buffer.from('{}');
+      const fname = `lotto-backup-${getBangkokDateIso()}.json`;
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${fname}"`,
+        'Cache-Control': 'no-store'
+      });
+      res.end(rawJson);
+      return;
     }
 
     // API: Reset Demo Database
@@ -5023,6 +5323,48 @@ const server = http.createServer(async (req, res) => {
         after,
         changedItemsCount
       });
+    }
+
+    // API: Batch Approve All Clean Unapproved Slips (0 warnings) in Draw
+    if (req.method === 'POST' && pathname === '/api/slips/batch-approve-clean') {
+      if (!requireTabPermission(req, res, 'tab-inspector')) return;
+      const body = await parseJsonBody(req);
+      const db = loadDb();
+      const targetDrawId = String(body.drawId || db.currentDrawId || '').trim();
+      const actor = getActorFromReq(req, body);
+      const nowIso = new Date().toISOString();
+      const approvedIds = [];
+
+      for (const s of db.slips || []) {
+        if (s.drawId !== targetDrawId || s.isTrainingOnly) continue;
+        if (s.humanApproved || isPendingOcrStatus(s.status)) continue;
+        if ((Number(s.reviewCount) || 0) > 0) continue;
+        const hasRealItems = Array.isArray(s.items) && s.items.some(it => !it.isEmpty && it.numText);
+        if (!hasRealItems) continue;
+
+        s.humanApproved = true;
+        s.status = 'verified';
+        s.reviewCount = 0;
+        s.approvedBy = actor;
+        s.approvedAt = nowIso;
+        approvedIds.push(s.id);
+      }
+
+      if (approvedIds.length > 0) {
+        appendAuditLog(
+          db,
+          actor,
+          'อนุมัติด่วนบิลไม่มีจุดเตือน',
+          `ยืนยันและนำเข้า Pool แบบกลุ่มจำนวน ${approvedIds.length} บิล (เฉพาะบิล 0 จุดเตือน)`
+        );
+        saveDb(db);
+        broadcastSseEvent('state_updated', {
+          source: 'batch_approve_clean',
+          drawId: targetDrawId,
+          approvedCount: approvedIds.length
+        });
+      }
+      return sendJson(res, 200, { ok: true, approvedCount: approvedIds.length, approvedIds });
     }
 
     // API: Update / Verify a Slip & Auto-Learn Handwriting Corrections!

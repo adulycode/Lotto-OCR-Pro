@@ -260,6 +260,14 @@ function applyRolePermissionsUi() {
   document.getElementById('btnSidebarAddSlip')?.classList.toggle('hidden', !allowed.includes('tab-line'));
   document.getElementById('btnLineJumpToOcr')?.classList.toggle('hidden', !allowed.includes('tab-inspector'));
 
+  const canQuick =
+    allowed.includes('tab-payments') || allowed.includes('tab-restricted');
+  document.getElementById('btnMobileQuickMode')?.classList.toggle('hidden', !canQuick);
+  document.getElementById('mobileQuickBottomBar')?.classList.toggle('hidden', !canQuick && !allowed.includes('tab-inspector'));
+  document.getElementById('mqBarBtnPending')?.classList.toggle('hidden', !allowed.includes('tab-payments'));
+  document.getElementById('mqBarBtnUnpaid')?.classList.toggle('hidden', !allowed.includes('tab-payments'));
+  document.getElementById('mqBarBtnRestrict')?.classList.toggle('hidden', !allowed.includes('tab-restricted'));
+
   if (!allowed.includes(activeTabId) && allowed.length > 0) {
     switchTab(allowed[0]);
   } else {
@@ -475,6 +483,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   applyTheme(currentTheme);
   applyFontScale(currentFontScale, false);
   applyFontFamily(currentFontFamily, false);
+  updateAlertSoundBtnUi();
+  initInspectorKeyboardShortcuts();
   initAiRobotPixelWidget();
   buildPrintable4x30Template();
   initPhotoViewportDragPan();
@@ -709,6 +719,12 @@ function connectRealtimeEvents() {
         if (d.customerName) {
           const preview = d.preview ? `: ${d.preview}` : '';
           showToast(`💬 LINE ใหม่จาก "${d.customerName}"${preview}`);
+          triggerRealtimeNotification(
+            `LINE ใหม่จาก ${d.customerName}`,
+            d.preview || 'ส่งข้อความหรือรูปโพยเข้ามาใหม่',
+            'line',
+            'tab-line'
+          );
         }
       } catch {}
       scheduleRealtimeRefresh();
@@ -719,6 +735,12 @@ function connectRealtimeEvents() {
         const d = JSON.parse(ev.data || '{}');
         if (d.customerName) {
           showToast(`✅ อ่านโพยของ "${d.customerName}" เสร็จแล้ว (${d.totalItems || 0} รายการ)`);
+          triggerRealtimeNotification(
+            `อ่านโพย ${d.customerName} เสร็จแล้ว`,
+            `พบทั้งหมด ${d.totalItems || 0} รายการ — พร้อมตรวจยืนยัน`,
+            'ocr',
+            'tab-inspector'
+          );
         }
       } catch {}
       scheduleRealtimeRefresh();
@@ -732,7 +754,13 @@ function connectRealtimeEvents() {
       try {
         const d = JSON.parse(ev.data || '{}');
         const amtStr = d.amount ? `${Number(d.amount).toLocaleString()} ฿` : '';
-        showToast(`💳 พบสลิปโอนเงิน ${d.bankName || ''} ${amtStr} จาก "${d.customerName || 'ลูกค้า'}" (รอแอดมินยืนยันในแท็บ 7)`);
+        showToast(`💳 พบสลิปโอนเงิน ${d.bankName || ''} ${amtStr} จาก "${d.customerName || 'ลูกค้า'}" (รอแอดมินยืนยันในหน้า ④ เคลียร์เงิน & สลิปโอน)`);
+        triggerRealtimeNotification(
+          `ได้รับสลิปโอน ${amtStr}`,
+          `${d.customerName || 'ลูกค้า'} (${d.bankName || 'โอนธนาคาร'})`,
+          'payment',
+          'tab-payments'
+        );
       } catch {}
       scheduleRealtimeRefresh();
     });
@@ -967,6 +995,18 @@ function renderHeaderAndKpis() {
 
   renderAntigravityStatusUi();
   updateWorkflowStepIndicators();
+  updateInspectorBatchCleanBtn();
+
+  const mqPendingBadge = document.getElementById('mobileQuickPendingBadge');
+  if (mqPendingBadge) {
+    const pendingPayCount = Number(appState.paymentSummary?.pendingCountAllDraws) || 0;
+    mqPendingBadge.textContent = pendingPayCount;
+    mqPendingBadge.classList.toggle('hidden', pendingPayCount === 0);
+  }
+  const mqOverlay = document.getElementById('mobileQuickOverlay');
+  if (mqOverlay && !mqOverlay.classList.contains('hidden')) {
+    renderMobileQuickMode();
+  }
 }
 
 function updateWorkflowStepIndicators() {
@@ -2098,8 +2138,8 @@ function handleRestrictedImageFile(file) {
     return;
   }
   const reader = new FileReader();
-  reader.onload = () => {
-    pendingRestrictImageDataUrl = String(reader.result || '');
+  reader.onload = async () => {
+    pendingRestrictImageDataUrl = await compressImageDataUrl(String(reader.result || ''), 1800, 0.84);
     pendingRestrictUploadedUrl = '';
     lastRestrictOcrData = null;
     const boxEl = document.getElementById('restrictImagePreviewBox');
@@ -4678,6 +4718,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
     `👤 ${slip.customerName} | 📌 รอบที่ ${slip.roundNumber || 1} (${formatThaiDateTime(slip.createdAt)}) | ยอดบิล: ${slip.totalMoney.toLocaleString()}฿`;
 
   const btnVerify = document.getElementById('btnVerifySlip');
+  const btnVerifyNext = document.getElementById('btnVerifyAndNextSlip');
   const btnUnverify = document.getElementById('btnUnverifySlip');
   if (btnVerify) {
     if (isPendingOcrSlip(slip)) {
@@ -4694,9 +4735,13 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
       btnVerify.className = 'btn btn-success btn-sm';
     }
   }
+  if (btnVerifyNext) {
+    btnVerifyNext.disabled = isPendingOcrSlip(slip);
+  }
   if (btnUnverify) {
     btnUnverify.classList.toggle('hidden', !slip.humanApproved);
   }
+  updateInspectorBatchCleanBtn();
 
   const banner = document.getElementById('validationSummaryBanner');
   const warnItems = (slip.items || []).filter(
@@ -5201,7 +5246,7 @@ async function promptColumnWrittenTotal(slipId, colNum, currentVal = 0) {
   }
 }
 
-async function saveAndVerifyCurrentSlip(markVerified = false) {
+async function saveAndVerifyCurrentSlip(markVerified = false, advanceToNext = false) {
   const allInspectableSlips = [...(appState.slips || []), ...(appState.trainingSlips || [])];
   const slip = allInspectableSlips.find(s => s.id === currentInspectedSlipId);
   if (!slip) return;
@@ -5256,7 +5301,22 @@ async function saveAndVerifyCurrentSlip(markVerified = false) {
   });
 
   if (res.ok) {
+    const prevId = slip.id;
     await fetchAppState();
+    if (markVerified && advanceToNext) {
+      const nextSlip = (appState.slips || []).find(
+        s => s.id !== prevId && !s.isTrainingOnly && !s.humanApproved && !isPendingOcrSlip(s)
+      );
+      if (nextSlip) {
+        currentInspectedSlipId = nextSlip.id;
+        currentInspectorRunner = nextSlip.customerName || '';
+        renderInspector();
+        showToast(`✅ ยืนยันแล้ว → เปิดบิลถัดไป: "${nextSlip.customerName}" (${nextSlip.title || ''})`);
+      } else {
+        showToast('🎉 ยืนยันและนำเข้า Pool ครบทุกบิลในงวดนี้แล้ว!');
+      }
+      return;
+    }
     showToast(
       markVerified
         ? '✅ ยืนยันความถูกต้องและนำตัวเลขบิลนี้เข้า Pool เรียบร้อยแล้ว!'
@@ -6758,7 +6818,8 @@ async function sendLineCustomPhoto(inputEl) {
     return;
   }
   const submittedAt = getSimSubmittedAt('simTimingSelect');
-  const base64Image = await fileToBase64(file);
+  const rawBase64 = await fileToBase64(file);
+  const base64Image = await compressImageDataUrl(rawBase64, 1800, 0.84);
 
   showToast(`📸 กำลังส่งรูปโพยของ "${customerName}" เข้าระบบ...`);
   await fetch('/api/line/simulate', {
@@ -6958,8 +7019,9 @@ async function previewUploadImage(inputEl) {
   const file = inputEl.files?.[0];
   if (!file) return;
 
-  uploadedBase64Image = await fileToBase64(file);
-  // Send full high-resolution image directly to Gemini 2.5 Pro so 2, 4, 5, and 8-column slips and sideways photos are never sliced through numbers
+  const rawBase64 = await fileToBase64(file);
+  uploadedBase64Image = await compressImageDataUrl(rawBase64, 1800, 0.84);
+  // Send compressed high-resolution image directly to Gemini Pro so multi-column slips stay readable without bloating uploads/
   uploadedColumnSlices = null;
   renderUploadFullImagePreview();
   showToast('📸 โหลดรูปโพยความละเอียดสูงเต็มใบพร้อมส่งให้ AI อ่านแล้ว (กดหมุนภาพได้หากรูปตะแคง)');
@@ -7426,6 +7488,9 @@ function switchSettingsSubTab(subTabId) {
   if (sheet) {
     sheet.classList.toggle('show-preview', subTabId === 'sub-print');
   }
+  if (subTabId === 'sub-storage') {
+    loadStorageAndSecurityStats();
+  }
 }
 
 function switchSettingsSubtab(subTabId) {
@@ -7658,6 +7723,10 @@ function openEditUserModal(userId) {
   if (selfPwBtn) {
     selfPwBtn.classList.toggle('hidden', !isSelfUser);
   }
+  const selfRevokeBtn = document.getElementById('btnSelfRevokeSessionsInEdit');
+  if (selfRevokeBtn) {
+    selfRevokeBtn.classList.toggle('hidden', !isSelfUser);
+  }
 
   document.getElementById('editUserModalOverlay')?.classList.remove('hidden');
   setTimeout(() => document.getElementById('editUserDisplayNameInput')?.focus(), 50);
@@ -7860,10 +7929,15 @@ function renderUsersAndAuditLogs() {
                 }
               </div>
             </div>
-            <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+            <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;flex-wrap:wrap;">
               ${
                 canEdit
                   ? `<button type="button" class="btn btn-outline btn-sm" onclick="openEditUserModal('${escapeJsArg(u.id)}')">✏️ แก้ไข</button>`
+                  : ''
+              }
+              ${
+                canEdit
+                  ? `<button type="button" class="btn btn-ghost btn-sm" onclick="revokeUserSessions('${escapeJsArg(u.id)}', '${escapeJsArg(u.displayName || u.username)}', ${isCurrent})" title="บังคับออกจากระบบทุกเครื่องที่ค้างไว้">🚪 ออกทุกเครื่อง</button>`
                   : ''
               }
               ${
@@ -8520,7 +8594,8 @@ function closeManualPaymentModal() {
 async function previewManualPaySlip(inputEl) {
   const file = inputEl?.files?.[0];
   if (!file) return;
-  manualPaySlipBase64 = await fileToBase64(file);
+  const rawBase64 = await fileToBase64(file);
+  manualPaySlipBase64 = await compressImageDataUrl(rawBase64, 1600, 0.82);
   const wrap = document.getElementById('manualPaySlipPreviewWrap');
   const img = document.getElementById('manualPaySlipPreviewImg');
   if (img) img.src = manualPaySlipBase64;
@@ -8633,4 +8708,570 @@ function exportPaymentsExcel() {
   a.download = `settlement-${appState.currentDraw?.drawDate || 'draw'}.xls`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+}
+
+// =========================================================================
+// 1. Real-Time Alert Sound + Browser Notification
+// =========================================================================
+let alertSoundEnabled = (() => {
+  try {
+    return localStorage.getItem('lotto_alert_sound_v1') !== '0';
+  } catch {
+    return true;
+  }
+})();
+let sharedAlertAudioCtx = null;
+
+function updateAlertSoundBtnUi() {
+  const btn = document.getElementById('btnSoundAlertToggle');
+  if (!btn) return;
+  btn.textContent = alertSoundEnabled ? '🔔 เสียงเตือน' : '🔕 ปิดเสียง';
+  btn.classList.toggle('is-muted', !alertSoundEnabled);
+}
+
+function playAlertChime(kind = 'line') {
+  if (!alertSoundEnabled) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!sharedAlertAudioCtx) sharedAlertAudioCtx = new AudioCtx();
+    if (sharedAlertAudioCtx.state === 'suspended') {
+      sharedAlertAudioCtx.resume().catch(() => {});
+    }
+    const ctx = sharedAlertAudioCtx;
+    const now = ctx.currentTime;
+    const freqs =
+      kind === 'payment' ? [659.25, 880, 1046.5] : kind === 'ocr' ? [523.25, 783.99] : [587.33, 880];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now + idx * 0.085);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.085);
+      gain.gain.exponentialRampToValueAtTime(0.09, now + idx * 0.085 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.085 + 0.22);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.085);
+      osc.stop(now + idx * 0.085 + 0.24);
+    });
+  } catch {}
+}
+
+async function toggleRealtimeAlertSound() {
+  alertSoundEnabled = !alertSoundEnabled;
+  try {
+    localStorage.setItem('lotto_alert_sound_v1', alertSoundEnabled ? '1' : '0');
+  } catch {}
+  updateAlertSoundBtnUi();
+  if (alertSoundEnabled) {
+    playAlertChime('payment');
+    if ('Notification' in window && Notification.permission === 'default') {
+      try {
+        await Notification.requestPermission();
+      } catch {}
+    }
+    showToast('🔔 เปิดเสียงเตือน & แจ้งเตือนเบราว์เซอร์แล้ว');
+  } else {
+    showToast('🔕 ปิดเสียงเตือนชั่วคราวแล้ว');
+  }
+}
+
+function triggerRealtimeNotification(title, body, kind = 'line', targetTab = '') {
+  playAlertChime(kind);
+  if (!alertSoundEnabled) return;
+  if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+    try {
+      const n = new Notification(title, { body, tag: `lotto-${kind}` });
+      n.onclick = () => {
+        window.focus();
+        if (targetTab && canAccessTab(targetTab)) switchTab(targetTab);
+        n.close();
+      };
+    } catch {}
+  }
+}
+
+// =========================================================================
+// 2. Inspector Power-User Shortcuts & Batch Approve Clean Slips
+// =========================================================================
+function updateInspectorBatchCleanBtn() {
+  const btn = document.getElementById('btnBatchApproveCleanSlips');
+  if (!btn || !appState) return;
+  const cleanSlips = (appState.slips || []).filter(
+    s =>
+      !s.isTrainingOnly &&
+      !s.humanApproved &&
+      !isPendingOcrSlip(s) &&
+      (Number(s.reviewCount) || 0) === 0 &&
+      Array.isArray(s.items) &&
+      s.items.some(it => !it.isEmpty && it.numText)
+  );
+  btn.classList.toggle('hidden', cleanSlips.length === 0);
+  if (cleanSlips.length > 0) {
+    btn.textContent = `⚡ อนุมัติด่วน 0 จุดเตือน (${cleanSlips.length} บิล)`;
+  }
+}
+
+async function batchApproveCleanSlips() {
+  const cleanSlips = (appState.slips || []).filter(
+    s =>
+      !s.isTrainingOnly &&
+      !s.humanApproved &&
+      !isPendingOcrSlip(s) &&
+      (Number(s.reviewCount) || 0) === 0 &&
+      Array.isArray(s.items) &&
+      s.items.some(it => !it.isEmpty && it.numText)
+  );
+  if (cleanSlips.length === 0) {
+    showToast('ไม่มีบิลรอตรวจที่ 0 จุดเตือนในงวดนี้ครับ');
+    return;
+  }
+  if (!confirm(`ยืนยันและนำเข้า Pool ทันที ${cleanSlips.length} บิล (เฉพาะบิลที่ AI อ่านผ่าน 100% ไม่มีจุดเตือน)?`)) {
+    return;
+  }
+  try {
+    const res = await fetch('/api/slips/batch-approve-clean', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ drawId: appState.currentDrawId })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ไม่สามารถอนุมัติด่วนได้'}`);
+      return;
+    }
+    await fetchAppState();
+    showToast(`⚡ ยืนยันด่วน ${data.approvedCount || 0} บิลเข้า Pool เรียบร้อย!`);
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+  }
+}
+
+function switchInspectorSlipByOffset(delta) {
+  const poolSlips = (appState.slips || []).filter(s => !s.isTrainingOnly);
+  if (poolSlips.length === 0) return;
+  const idx = poolSlips.findIndex(s => s.id === currentInspectedSlipId);
+  const nextIdx =
+    idx === -1 ? 0 : (idx + delta + poolSlips.length) % poolSlips.length;
+  const target = poolSlips[nextIdx];
+  if (!target) return;
+  currentInspectedSlipId = target.id;
+  currentInspectorRunner = target.customerName || '';
+  renderInspector();
+}
+
+function initInspectorKeyboardShortcuts() {
+  document.addEventListener('keydown', e => {
+    if (activeTabId !== 'tab-inspector') return;
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      saveAndVerifyCurrentSlip(true, true);
+      return;
+    }
+    if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      switchInspectorSlipByOffset(e.key === 'ArrowRight' ? 1 : -1);
+      return;
+    }
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const target = e.target;
+      if (target && target.classList && target.classList.contains('cell-input')) {
+        e.preventDefault();
+        const col = Number(target.getAttribute('data-col'));
+        const row = Number(target.getAttribute('data-row'));
+        const field = target.getAttribute('data-field');
+        const nextEl = document.querySelector(
+          `.cell-input[data-col="${col}"][data-row="${row + 1}"][data-field="${field}"]`
+        );
+        if (nextEl) {
+          nextEl.focus();
+          if (typeof nextEl.select === 'function') nextEl.select();
+        }
+      }
+    }
+  });
+}
+
+// =========================================================================
+// 3. Client-Side Upload Image Compression (< 450KB untouched)
+// =========================================================================
+function compressImageDataUrl(dataUrl, maxDim = 1800, quality = 0.84) {
+  return new Promise(resolve => {
+    const raw = String(dataUrl || '');
+    if (!raw.startsWith('data:image/') || raw.length < 620000) {
+      return resolve(raw);
+    }
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        if (w <= maxDim && h <= maxDim && raw.length < 1300000) {
+          return resolve(raw);
+        }
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const cw = Math.max(1, Math.round(w * scale));
+        const ch = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, cw, ch);
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        resolve(compressed && compressed.length < raw.length ? compressed : raw);
+      } catch {
+        resolve(raw);
+      }
+    };
+    img.onerror = () => resolve(raw);
+    img.src = raw;
+  });
+}
+
+// =========================================================================
+// 4. Session Revocation & Security Lockout Controls
+// =========================================================================
+async function revokeUserSessions(userId, displayName, isSelf = false) {
+  const msg = isSelf
+    ? 'ต้องการบังคับออกจากระบบในเครื่องอื่นทั้งหมดของบัญชีนี้ (เครื่องที่ใช้อยู่นี้จะยังล็อกอินต่อได้)?'
+    : `ต้องการบังคับออกจากระบบทุกเครื่องของบัญชี "${displayName}" ใช่ไหมครับ?`;
+  if (!confirm(msg)) return;
+  try {
+    const res = await fetch('/api/users/revoke-sessions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, keepCurrent: isSelf })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ไม่สามารถยกเลิก Session ได้'}`);
+      return;
+    }
+    showToast(`🚪 บังคับออกจากระบบทุกเครื่องของ "${displayName}" เรียบร้อยแล้ว`);
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+  }
+}
+
+async function clearSecurityLockouts() {
+  try {
+    const res = await fetch('/api/admin/security/clear-lockouts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ไม่สามารถปลดล็อกได้'}`);
+      return;
+    }
+    showToast('🔓 ปลดล็อก IP และบัญชีที่ถูกกันชั่วคราวเรียบร้อยแล้ว');
+    loadStorageAndSecurityStats();
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+  }
+}
+
+// =========================================================================
+// 5. Storage Dashboard, Orphan Cleanup, Archive Old Draws & Backup Download
+// =========================================================================
+function formatBytesReadable(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+async function loadStorageAndSecurityStats() {
+  if (currentUser?.role !== 'admin') return;
+  try {
+    const res = await fetch('/api/admin/storage-stats');
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) return;
+
+    const elDb = document.getElementById('statDbSize');
+    const elDbSub = document.getElementById('statDbCounts');
+    const elUp = document.getElementById('statUploadsInfo');
+    const elUpSub = document.getElementById('statUploadsSub');
+    const elOrph = document.getElementById('statOrphanInfo');
+    const elArch = document.getElementById('statArchivableInfo');
+    const elSec = document.getElementById('statSecuritySummary');
+
+    if (elDb) elDb.textContent = formatBytesReadable(data.dbSizeBytes);
+    if (elDbSub) elDbSub.textContent = `${data.totalDraws} งวด • ${data.totalSlips} บิล • ${data.totalPayments} สลิป`;
+    if (elUp) elUp.textContent = `${data.uploadsCount || 0} ไฟล์`;
+    if (elUpSub) elUpSub.textContent = `ใช้พื้นที่รวม ${formatBytesReadable(data.uploadsBytes)}`;
+    if (elOrph) elOrph.textContent = `${data.orphanCount || 0} ไฟล์ (${formatBytesReadable(data.orphanBytes)})`;
+    if (elArch) elArch.textContent = `${(data.archivableDraws || []).length} งวด`;
+    if (elSec && data.security) {
+      const s = data.security;
+      elSec.textContent =
+        `กันเดารหัสผิดเกิน ${s.maxIpAttempts} ครั้ง/${s.windowMinutes} นาที • ขณะนี้ถูกล็อก ${s.activeIpLockouts} IP / ${s.activeAccountLockouts} บัญชี`;
+    }
+  } catch {}
+}
+
+function downloadDbBackup() {
+  window.location.href = '/api/admin/backup-db';
+  showToast('💾 กำลังดาวน์โหลดไฟล์สำรองข้อมูล (.json)...');
+}
+
+async function runOrphanUploadsCleanup() {
+  if (!confirm('ยืนยันลบไฟล์รูปภาพตกค้างที่ไม่มีโพยหรือสลิปใดอ้างอิงอยู่?')) return;
+  try {
+    const res = await fetch('/api/admin/storage/cleanup-orphans', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ล้างไฟล์ไม่สำเร็จ'}`);
+      return;
+    }
+    showToast(`🧹 ลบไฟล์รูปตกค้างแล้ว ${data.deletedCount} ไฟล์ (${formatBytesReadable(data.freedBytes)})`);
+    loadStorageAndSecurityStats();
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+  }
+}
+
+async function runArchiveOldDraws() {
+  if (
+    !confirm(
+      'ระบบจะสำรอง db.json ไว้ก่อนแล้วลบรูปโพยกระดาษของงวดที่เก่ากว่า 60 วัน (ข้อมูลตัวเลข ยอดเงิน ถูกรางวัล และสลิปโอนยังคงอยู่ครบ 100%)\n\nยืนยันดำเนินการ?'
+    )
+  ) {
+    return;
+  }
+  try {
+    const res = await fetch('/api/admin/storage/archive-old-draws', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ daysOld: 60 })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'จัดเก็บรูปงวดเก่าไม่สำเร็จ'}`);
+      return;
+    }
+    showToast(
+      `📦 จัดเก็บ ${data.archivedDrawsCount} งวดเก่า (${data.freedFiles} รูป, ประหยัด ${formatBytesReadable(data.freedBytes)}) เรียบร้อย!`
+    );
+    await fetchAppState();
+    loadStorageAndSecurityStats();
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+  }
+}
+
+// =========================================================================
+// 6. Mobile Quick Mode (Pending Slips / Unpaid Runners / Quick Restricted)
+// =========================================================================
+let mobileQuickSection = 'pending_slips';
+
+function openMobileQuickMode(section = 'pending_slips') {
+  const canPay = canAccessTab('tab-payments');
+  const canRest = canAccessTab('tab-restricted');
+  if (section === 'pending_slips' && !canPay) section = canRest ? 'quick_restricted' : 'unpaid_runners';
+  if (section === 'unpaid_runners' && !canPay) section = canRest ? 'quick_restricted' : 'pending_slips';
+  if (section === 'quick_restricted' && !canRest) section = canPay ? 'pending_slips' : 'quick_restricted';
+
+  mobileQuickSection = section;
+  document.getElementById('mobileQuickOverlay')?.classList.remove('hidden');
+  renderMobileQuickMode();
+}
+
+function closeMobileQuickMode() {
+  document.getElementById('mobileQuickOverlay')?.classList.add('hidden');
+}
+
+function renderMobileQuickMode() {
+  const bodyEl = document.getElementById('mobileQuickBody');
+  const subEl = document.getElementById('mobileQuickDrawSubtitle');
+  if (!bodyEl) return;
+
+  const canPay = canAccessTab('tab-payments');
+  const canRest = canAccessTab('tab-restricted');
+  document.getElementById('mqTabPending')?.classList.toggle('hidden', !canPay);
+  document.getElementById('mqTabUnpaid')?.classList.toggle('hidden', !canPay);
+  document.getElementById('mqTabRestrict')?.classList.toggle('hidden', !canRest);
+
+  document.getElementById('mqTabPending')?.classList.toggle('active', mobileQuickSection === 'pending_slips');
+  document.getElementById('mqTabUnpaid')?.classList.toggle('active', mobileQuickSection === 'unpaid_runners');
+  document.getElementById('mqTabRestrict')?.classList.toggle('active', mobileQuickSection === 'quick_restricted');
+
+  if (subEl) {
+    subEl.textContent = `งวดที่ดูอยู่: ${appState.currentDraw?.title || '-'}`;
+  }
+
+  if (mobileQuickSection === 'pending_slips') {
+    const pendingInDraw = (appState.payments || []).filter(p => p.status === 'pending');
+    const pendingOther = (appState.pendingPaymentsByDraw || []).filter(d => d.drawId !== appState.currentDrawId);
+    let html = '';
+
+    if (pendingOther.length > 0) {
+      html += `<div class="mq-card" style="background:var(--tile-butter-bg);border-color:var(--tile-butter-border);">
+        <div style="font-size:12px;font-weight:700;">💡 มีสลิปรอยืนยันในงวดอื่น (${pendingOther.reduce((s, d) => s + d.count, 0)} รายการ):</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;">
+          ${pendingOther
+            .map(
+              d =>
+                `<button type="button" class="btn btn-outline btn-sm" onclick="onSwitchDraw('${escapeJsArg(d.drawId)}')">${escapeHtml(d.drawTitle)} (${d.count})</button>`
+            )
+            .join('')}
+        </div>
+      </div>`;
+    }
+
+    if (pendingInDraw.length === 0) {
+      html += `<div class="mq-card" style="text-align:center;padding:24px;">✅ ไม่มีสลิปโอนเงินรอยืนยันในงวดนี้</div>`;
+    } else {
+      html += pendingInDraw
+        .map(
+          p => `
+        <div class="mq-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <strong>👤 ${escapeHtml(p.customerName)}</strong>
+            <strong style="color:var(--primary);font-size:18px;">${(Number(p.amount) || 0).toLocaleString()} ฿</strong>
+          </div>
+          <div class="text-muted" style="font-size:11.5px;">
+            ${escapeHtml(p.bankName || 'ธนาคาร')} ${p.refNo ? `• Ref: ${escapeHtml(p.refNo)}` : ''}
+          </div>
+          ${
+            p.imageUrl
+              ? `<img src="${escapeHtml(p.imageUrl)}" class="mq-slip-thumb" alt="สลิปโอนเงิน" onclick="openPaymentSlipPreview('${escapeJsArg(p.imageUrl)}', '${escapeJsArg(p.customerName)}')" />`
+              : ''
+          }
+          <div style="display:flex;align-items:center;gap:8px;">
+            <label class="small-label" style="margin:0;white-space:nowrap;">ยอดโอนจริง:</label>
+            <input type="number" step="0.01" id="mqAmt_${p.id}" class="input" value="${Number(p.amount) || 0}" style="font-weight:700;" />
+          </div>
+          <div class="mq-action-row">
+            <button type="button" class="btn btn-success" onclick="mobileQuickConfirmPayment('${escapeJsArg(p.id)}', '${escapeJsArg(p.drawId)}')">✅ ยืนยันรับเงิน</button>
+            <button type="button" class="btn btn-outline" style="color:var(--danger);" onclick="mobileQuickRejectPayment('${escapeJsArg(p.id)}')">❌ ปฏิเสธ</button>
+          </div>
+        </div>`
+        )
+        .join('');
+    }
+    bodyEl.innerHTML = html;
+    return;
+  }
+
+  if (mobileQuickSection === 'unpaid_runners') {
+    const runners = (appState.runnerSettlements || []).filter(r => Math.abs(r.remainingDue) > 0.01 || r.pendingCount > 0);
+    if (runners.length === 0) {
+      bodyEl.innerHTML = `<div class="mq-card" style="text-align:center;padding:24px;">✅ ทุกคนในงวดนี้เคลียร์ยอดครบเรียบร้อยแล้ว</div>`;
+      return;
+    }
+    bodyEl.innerHTML = runners
+      .map(
+        r => `
+      <div class="mq-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <strong>👤 ${escapeHtml(r.customerName)}</strong>
+          <strong style="font-size:16px;color:${r.remainingDue > 0 ? 'var(--danger)' : 'var(--info)'};">
+            ${r.remainingDue > 0 ? `ค้าง ${r.remainingDue.toLocaleString()} ฿` : `โอนคืน ${Math.abs(r.remainingDue).toLocaleString()} ฿`}
+          </strong>
+        </div>
+        <div class="text-muted" style="font-size:11.5px;">
+          ซื้อ ${r.approvedBet.toLocaleString()} ฿ • ถูกรางวัล ${r.totalWinPrize.toLocaleString()} ฿ • โอนแล้ว ${r.confirmedPaid.toLocaleString()} ฿
+        </div>
+        <button type="button" class="btn btn-outline" style="width:100%;" onclick="closeMobileQuickMode(); switchTab('tab-payments'); openManualPaymentModal('${escapeJsArg(r.customerName)}', '${r.remainingDue > 0 ? r.remainingDue : ''}')">
+          💳 บันทึกรับเงิน / เคลียร์ยอด
+        </button>
+      </div>`
+      )
+      .join('');
+    return;
+  }
+
+  const restricted = appState.currentDraw?.restrictedNumbers || [];
+  bodyEl.innerHTML = `
+    <div class="mq-card">
+      <div style="font-weight:700;font-size:13px;">⚡ ประกาศเลขอั้น 50% ด่วน (เริ่มตั้งแต่ตอนนี้)</div>
+      <input type="text" id="mqRestrictInput" class="input" placeholder="พิมพ์เลขคั่นด้วยเว้นวรรค เช่น 21 583 09" />
+      <select id="mqRestrictPct" class="input">
+        <option value="50">🔒 จ่ายครึ่งเดียว (50%)</option>
+        <option value="70">จ่าย 70%</option>
+        <option value="0">⛔ ปิดรับ (0%)</option>
+      </select>
+      <button type="button" class="btn btn-primary" style="min-height:42px;" onclick="mobileQuickAddRestricted()">
+        ⚡ บันทึกเลขอั้นเดี๋ยวนี้
+      </button>
+    </div>
+    <div class="mq-card">
+      <div style="font-weight:700;font-size:12.5px;">📋 เลขอั้นในงวดนี้ (${restricted.length} ชุด)</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        ${
+          restricted.length > 0
+            ? restricted
+                .map(
+                  r =>
+                    `<span class="badge-50">${escapeHtml(r.number)} (${r.payoutPercent}%)</span>`
+                )
+                .join('')
+            : '<span class="text-muted" style="font-size:12px;">ยังไม่มีเลขอั้นในงวดนี้</span>'
+        }
+      </div>
+    </div>
+  `;
+}
+
+async function mobileQuickConfirmPayment(paymentId, drawId) {
+  const amtEl = document.getElementById(`mqAmt_${paymentId}`);
+  const amount = amtEl ? Number(amtEl.value) : undefined;
+  try {
+    const res = await fetch(`/api/payments/${encodeURIComponent(paymentId)}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount, drawId })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ไม่สามารถยืนยันสลิปได้'}`);
+      return;
+    }
+    await fetchAppState(appState.currentDrawId);
+    showToast(`✅ ยืนยันรับเงิน ${Number(data.payment?.amount || 0).toLocaleString()} บาทเรียบร้อย!`);
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+  }
+}
+
+async function mobileQuickRejectPayment(paymentId) {
+  await rejectPaymentSlip(paymentId);
+}
+
+async function mobileQuickAddRestricted() {
+  const numbersText = document.getElementById('mqRestrictInput')?.value?.trim() || '';
+  if (!numbersText) {
+    showToast('กรุณาพิมพ์ตัวเลขที่ต้องการอั้นก่อนครับ');
+    return;
+  }
+  const payoutPercent = Number(document.getElementById('mqRestrictPct')?.value ?? 50);
+  try {
+    const res = await fetch('/api/draws/restrictions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'add_batch',
+        drawId: appState.currentDrawId,
+        numbersText,
+        payoutPercent,
+        announcedAt: new Date().toISOString()
+      })
+    });
+    if (!res.ok) {
+      showToast(`❌ ${await readApiError(res, 'ไม่สามารถเพิ่มเลขอั้นได้')}`);
+      return;
+    }
+    await fetchAppState();
+    showToast('🔒 เพิ่มเลขอั้นด่วนเรียบร้อยแล้ว!');
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+  }
 }

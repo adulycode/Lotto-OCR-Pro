@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261206_105" />
+  <link rel="stylesheet" href="/styles.css?v=20261206_106" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -196,6 +196,16 @@
         </div>
 
         <div class="workspace-topbar-right">
+          <div class="topbar-control-group">
+            <button type="button" class="btn btn-outline btn-sm" id="btnMobileQuickMode" onclick="openMobileQuickMode('pending_slips')" style="padding:4px 10px;font-size:11.5px;" title="เปิดมุมมองงานด่วนสำหรับมือถือ (ยืนยันสลิป / ยอดค้าง / เลขอั้นด่วน)">
+              📱 งานด่วน
+            </button>
+          </div>
+          <div class="topbar-control-group">
+            <button type="button" class="btn btn-outline btn-sm" id="btnSoundAlertToggle" onclick="toggleRealtimeAlertSound()" style="padding:4px 10px;font-size:11.5px;" title="เปิด/ปิดเสียงเตือนและแจ้งเตือนเมื่อมีโพยหรือสลิปโอนเข้า">
+              🔔 เสียงเตือน
+            </button>
+          </div>
           <div class="topbar-control-group">
             <button type="button" class="btn btn-sm topbar-restricted-pill" id="btnTopbarRestricted" onclick="switchTab('tab-restricted')" title="เปิดหน้าตั้งเลขอั้น 50% ประจำงวดนี้ (กดได้จากทุกหน้า)">
               <span>🔒 เลขอั้น 50%</span>
@@ -737,6 +747,7 @@
             <div>
               <h3>📝 ตารางตัวเลขของบิลรอบนี้</h3>
               <p class="text-muted">คลิกแก้ไขตัวเลขได้ทุกช่อง (บันทึกอัตโนมัติ) • ตรวจเสร็จแล้วกดปุ่มสีเขียวเพื่อยืนยันบิล</p>
+              <div class="inspector-kbd-hint">⌨️ คีย์ลัด: <code>Ctrl+Enter</code> ยืนยัน &amp; ไปใบถัดไป • <code>Alt+←/→</code> สลับบิล • <code>Enter</code> ลงแถวถัดไป</div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               <button class="btn btn-outline btn-sm" id="btnReOcrSlip" onclick="reOcrCurrentSlip()" title="ส่งรูปโพยที่หมุนตั้งตรงแล้วให้ AI อ่านลายมือใหม่">
@@ -745,8 +756,14 @@
               <button class="btn btn-outline btn-sm" onclick="filterInspectorWarningsOnly()" id="btnFilterWarnings">
                 ⚠️ เฉพาะจุดแจ้งเตือน
               </button>
-              <button class="btn btn-success btn-sm" id="btnVerifySlip" onclick="saveAndVerifyCurrentSlip(true)">
-                ✅ ยืนยัน & นำเข้า Pool
+              <button class="btn btn-success btn-sm" id="btnVerifySlip" onclick="saveAndVerifyCurrentSlip(true, false)">
+                ✅ ยืนยัน &amp; นำเข้า Pool
+              </button>
+              <button class="btn btn-primary btn-sm" id="btnVerifyAndNextSlip" onclick="saveAndVerifyCurrentSlip(true, true)" title="ยืนยันบิลนี้แล้วเปิดบิลรอตรวจใบถัดไปทันที (คีย์ลัด Ctrl+Enter)">
+                ✅ ยืนยัน &amp; ไปใบถัดไป
+              </button>
+              <button class="btn btn-outline btn-sm hidden" id="btnBatchApproveCleanSlips" onclick="batchApproveCleanSlips()" title="ยืนยันบิลทั้งหมดในงวดนี้ที่ AI อ่านผ่าน 100% (0 จุดเตือน)">
+                ⚡ อนุมัติด่วน 0 จุดเตือน
               </button>
               <button class="btn btn-outline btn-sm hidden" id="btnUnverifySlip" onclick="unverifyCurrentSlip()" title="ยกเลิกการยืนยันและดึงตัวเลขของบิลนี้ออกจาก Pool ชั่วคราว">
                 ↩️ ดึงออกจาก Pool
@@ -1133,6 +1150,9 @@
             <button type="button" class="settings-subbtn" data-subtab="sub-audit" onclick="switchSettingsSubTab('sub-audit')">
               <span>📜 6. ประวัติการใช้งาน (Log)</span>
             </button>
+            <button type="button" class="settings-subbtn" data-subtab="sub-storage" onclick="switchSettingsSubTab('sub-storage')">
+              <span>💾 7. พื้นที่ &amp; ความปลอดภัย</span>
+            </button>
           </div>
         </div>
 
@@ -1385,6 +1405,62 @@
             </div>
           </div>
 
+          <!-- หมวดย่อยที่ 7: จัดการพื้นที่ สำรองข้อมูล & ความปลอดภัย -->
+          <div id="sub-storage" class="settings-subpanel card">
+            <div class="card-header">
+              <div>
+                <h3>💾 7. จัดการพื้นที่, สำรองข้อมูล &amp; ความปลอดภัย</h3>
+                <p class="text-muted">ดาวน์โหลดไฟล์ Backup ฐานข้อมูล, ล้างไฟล์รูปตกค้าง, ย่อเก็บรูปงวดเก่า (> 60 วัน) และตรวจสถานะล็อกอิน</p>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm" onclick="loadStorageAndSecurityStats()">🔄 รีเฟรชสถิติ</button>
+            </div>
+
+            <div class="storage-stats-grid">
+              <div class="storage-stat-card">
+                <div class="text-muted" style="font-size:11.5px;">ฐานข้อมูลหลัก (db.json)</div>
+                <strong id="statDbSize" style="font-size:20px;">-</strong>
+                <div id="statDbCounts" class="text-muted" style="font-size:11px;">กำลังโหลด...</div>
+              </div>
+              <div class="storage-stat-card">
+                <div class="text-muted" style="font-size:11.5px;">ไฟล์รูปโพย &amp; สลิปทั้งหมด</div>
+                <strong id="statUploadsInfo" style="font-size:20px;">-</strong>
+                <div id="statUploadsSub" class="text-muted" style="font-size:11px;">กำลังโหลด...</div>
+              </div>
+              <div class="storage-stat-card">
+                <div class="text-muted" style="font-size:11.5px;">ไฟล์รูปตกค้าง (ไม่ใช้งาน)</div>
+                <strong id="statOrphanInfo" style="font-size:20px;">-</strong>
+                <div class="text-muted" style="font-size:11px;">ลบได้โดยไม่กระทบข้อมูล</div>
+              </div>
+              <div class="storage-stat-card">
+                <div class="text-muted" style="font-size:11.5px;">งวดเก่าเกิน 60 วัน (พร้อมเก็บพื้นที่)</div>
+                <strong id="statArchivableInfo" style="font-size:20px;">-</strong>
+                <div class="text-muted" style="font-size:11px;">ลบรูปโพยเก่า • เก็บตัวเลขครบ</div>
+              </div>
+            </div>
+
+            <div class="storage-actions-row">
+              <button type="button" class="btn btn-primary" onclick="downloadDbBackup()">
+                💾 ดาวน์โหลด Backup ฐานข้อมูล (.json)
+              </button>
+              <button type="button" class="btn btn-outline" onclick="runOrphanUploadsCleanup()">
+                🧹 ล้างไฟล์รูปตกค้างที่ไม่ใช้งาน
+              </button>
+              <button type="button" class="btn btn-outline" onclick="runArchiveOldDraws()">
+                📦 จัดเก็บรูปโพยงวดเก่า (&gt; 60 วัน)
+              </button>
+            </div>
+
+            <div class="settings-form" style="margin-top:16px;background:var(--bg-input);padding:12px 14px;border-radius:14px;border:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <div>
+                <div style="font-weight:700;font-size:13.5px;">🔐 ระบบป้องกันการเดารหัสผ่าน &amp; Session</div>
+                <div id="statSecuritySummary" class="text-muted" style="font-size:12px;margin-top:2px;">กำลังโหลดสถานะความปลอดภัย...</div>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm" onclick="clearSecurityLockouts()">
+                🔓 ปลดล็อก IP ที่ถูกกันชั่วคราว
+              </button>
+            </div>
+          </div>
+
         </div>
       </div>
     </section>
@@ -1506,6 +1582,7 @@
 
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);flex-wrap:wrap;">
         <button type="button" id="btnSelfChangePasswordInEdit" class="btn btn-outline btn-sm hidden" onclick="closeEditUserModal(); openChangePasswordModal();" style="margin-right:auto;">🔑 เปลี่ยนรหัสผ่านของฉัน</button>
+        <button type="button" id="btnSelfRevokeSessionsInEdit" class="btn btn-ghost btn-sm hidden" style="color:var(--danger);" onclick="revokeUserSessions(currentUser?.id, currentUser?.displayName || currentUser?.username, true)">🚪 ออกเครื่องอื่นทั้งหมด</button>
         <button type="button" class="btn btn-ghost" onclick="closeEditUserModal()">ยกเลิก</button>
         <button type="button" id="btnSaveEditUser" class="btn btn-primary" onclick="submitEditUserAccount()">💾 บันทึกข้อมูล</button>
       </div>
@@ -1787,7 +1864,42 @@
     </div>
   </div>
 
+  <!-- แถบงานด่วนด้านล่างสำหรับหน้าจอมือถือ -->
+  <nav id="mobileQuickBottomBar" class="mobile-quick-bottom-bar no-print hidden" aria-label="แถบงานด่วนมือถือ">
+    <button type="button" id="mqBarBtnPending" class="mq-bar-btn" onclick="openMobileQuickMode('pending_slips')">
+      <span>💸 สลิป <span id="mobileQuickPendingBadge" class="mq-bar-badge hidden">0</span></span>
+    </button>
+    <button type="button" id="mqBarBtnUnpaid" class="mq-bar-btn" onclick="openMobileQuickMode('unpaid_runners')">
+      <span>📋 ยอดค้าง</span>
+    </button>
+    <button type="button" id="mqBarBtnRestrict" class="mq-bar-btn" onclick="openMobileQuickMode('quick_restricted')">
+      <span>🔒 เลขอั้น</span>
+    </button>
+    <button type="button" class="mq-bar-btn" onclick="closeMobileQuickMode(); if(canAccessTab('tab-inspector')) switchTab('tab-inspector');">
+      <span>🔍 ตรวจบิล</span>
+    </button>
+  </nav>
+
+  <!-- มุมมองงานด่วนบนมือถือ (Mobile Quick Triage Overlay) -->
+  <div id="mobileQuickOverlay" class="modal-overlay hidden no-print" onclick="closeMobileQuickMode()">
+    <div class="modal-card mobile-quick-sheet" onclick="event.stopPropagation()">
+      <div class="card-header" style="margin-bottom:8px;">
+        <div>
+          <h3>📱 มุมมองงานด่วนบนมือถือ</h3>
+          <p class="text-muted" id="mobileQuickDrawSubtitle" style="font-size:12px;">จัดการสลิปโอน ยอดค้าง และเลขอั้นด่วนด้วยมือเดียว</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeMobileQuickMode()">✕ ปิด</button>
+      </div>
+      <div class="mq-tabs">
+        <button type="button" id="mqTabPending" class="mq-tab-btn active" onclick="openMobileQuickMode('pending_slips')">💸 ยืนยันสลิป</button>
+        <button type="button" id="mqTabUnpaid" class="mq-tab-btn" onclick="openMobileQuickMode('unpaid_runners')">📋 ยอดค้างรายคน</button>
+        <button type="button" id="mqTabRestrict" class="mq-tab-btn" onclick="openMobileQuickMode('quick_restricted')">🔒 เลขอั้นด่วน</button>
+      </div>
+      <div id="mobileQuickBody" class="mq-body"></div>
+    </div>
+  </div>
+
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261206_105"></script>
+  <script src="/app.js?v=20261206_106"></script>
 </body>
 </html>
