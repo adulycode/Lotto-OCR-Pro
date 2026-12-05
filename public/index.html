@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261206_101" />
+  <link rel="stylesheet" href="/styles.css?v=20261206_102" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -450,8 +450,8 @@
     <!-- แท็บที่ 3: ระบบเลือกเลขตัดยอดส่งเจ้ามือเป็นรอบๆ (ไม่ส่งซ้ำ)            -->
     <!-- ================================================================= -->
     <section id="tab-layoff" class="tab-panel no-print">
-      <!-- แถบสรุปบัญชี 4 ช่อง: รับมาสะสม vs ตัดส่งเจ้ามือไปแล้ว vs ยอดคงเหลืออยู่ที่เราตอนนี้ vs กำลังเลือกตัดส่งในรอบนี้ -->
-      <div class="kpi-strip" style="padding:0 0 14px 0;">
+      <!-- แถบสรุปบัญชี 3 ช่อง: รับมาสะสม vs ตัดส่งเจ้ามือไปแล้ว vs ยอดคงเหลืออยู่ที่เราตอนนี้ -->
+      <div class="kpi-strip kpi-strip-3" style="padding:0 0 14px 0;">
         <div class="kpi-card">
           <div class="kpi-title">💰 1. ยอดรับจากลูกค้าสะสมทั้งงวด</div>
           <div class="kpi-value highlight-gold" id="layoffKpiGrandTotal">0 ฿</div>
@@ -467,11 +467,6 @@
           <div class="kpi-value text-success" id="layoffKpiAlreadyKept">0 ฿</div>
           <div class="kpi-sub">เก็บไว้รับกินเองอัตโนมัติ (หรือติ๊กเลือกด้านล่างเพื่อตัดส่งเจ้ามือเพิ่ม)</div>
         </div>
-        <div class="kpi-card" style="background:var(--primary-soft);">
-          <div class="kpi-title">🎯 4. กำลังเลือกตัดส่งในรอบนี้</div>
-          <div class="kpi-value highlight-warn" id="layoffKpiNewPending">0 ฿</div>
-          <div class="kpi-sub" id="layoffKpiNewPendingSub">ยอดที่ติ๊กเลือกเพื่อเตรียมส่งเจ้ามือในรอบนี้</div>
-        </div>
       </div>
 
       <div id="unapprovedPoolNoticeLayoff" class="validation-banner warn hidden" style="margin-bottom:12px;"></div>
@@ -486,46 +481,56 @@
             </div>
           </div>
 
-          <div class="filter-bar" style="margin-bottom:8px;flex-wrap:wrap;gap:8px;">
-            <div class="filter-chips" style="flex-wrap:wrap;gap:6px;align-items:center;">
-              <input
-                type="text"
-                id="layoffSearchInput"
-                class="input"
-                style="max-width:160px;height:32px;font-size:12.5px;"
-                placeholder="🔍 ค้นหาเลข..."
-                oninput="onLayoffSearchInput(this.value)"
-              />
-              <button class="chip active" id="btnFilterLayoffPending" onclick="setLayoffTableFilter('pending_only')">
-                🏠 มียอดคงเหลือ
-              </button>
-              <button class="chip" id="btnFilterLayoffFull100" onclick="setLayoffTableFilter('full_100')">
-                🟢 จ่ายเต็ม 100%
-              </button>
-              <button class="chip" id="btnFilterLayoffRestricted50" onclick="setLayoffTableFilter('restricted_50')">
-                🔒 อั้น 50%
-              </button>
-              <button class="chip" id="btnFilterLayoffAll" onclick="setLayoffTableFilter('all')">
-                📋 ทั้งหมด
-              </button>
-            </div>
-            <div style="display:flex;gap:6px;">
-              <button class="btn btn-outline btn-sm" onclick="selectAllNewPendingForDealer()">
-                ⚡ เลือกที่แสดงทั้งหมด
-              </button>
-              <button class="btn btn-ghost btn-sm" onclick="clearLayoffSelection()">
-                ล้างที่เลือก
-              </button>
-            </div>
-          </div>
+          <div class="layoff-controls-summary-row">
+            <div class="layoff-controls-col">
+              <div class="filter-bar" style="flex-wrap:wrap;gap:8px;">
+                <div class="filter-chips" style="flex-wrap:wrap;gap:6px;align-items:center;">
+                  <input
+                    type="text"
+                    id="layoffSearchInput"
+                    class="input"
+                    style="max-width:160px;height:32px;font-size:12.5px;"
+                    placeholder="🔍 ค้นหาเลข..."
+                    oninput="onLayoffSearchInput(this.value)"
+                  />
+                  <button class="chip active" id="btnFilterLayoffPending" onclick="setLayoffTableFilter('pending_only')">
+                    🏠 มียอดคงเหลือ
+                  </button>
+                  <button class="chip" id="btnFilterLayoffFull100" onclick="setLayoffTableFilter('full_100')">
+                    🟢 จ่ายเต็ม 100%
+                  </button>
+                  <button class="chip" id="btnFilterLayoffRestricted50" onclick="setLayoffTableFilter('restricted_50')">
+                    🔒 อั้น 50%
+                  </button>
+                  <button class="chip" id="btnFilterLayoffAll" onclick="setLayoffTableFilter('all')">
+                    📋 ทั้งหมด
+                  </button>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button class="btn btn-outline btn-sm" onclick="selectAllNewPendingForDealer()">
+                    ⚡ เลือกที่แสดงทั้งหมด
+                  </button>
+                  <button class="btn btn-ghost btn-sm" onclick="clearLayoffSelection()">
+                    ล้างที่เลือก
+                  </button>
+                </div>
+              </div>
 
-          <div class="filter-chips" style="margin-bottom:10px;flex-wrap:wrap;gap:6px;">
-            <button class="chip active" id="btnLayoffChAll" onclick="setLayoffChannelFilter('all')">ทุกประเภท</button>
-            <button class="chip" id="btnLayoffChTwoTop" onclick="setLayoffChannelFilter('two_top')">2 ตัวบน</button>
-            <button class="chip" id="btnLayoffChTwoBottom" onclick="setLayoffChannelFilter('two_bottom')">2 ตัวล่าง</button>
-            <button class="chip" id="btnLayoffChThreeStraight" onclick="setLayoffChannelFilter('three_straight')">3 ตัวเต็ง</button>
-            <button class="chip" id="btnLayoffChThreeToad" onclick="setLayoffChannelFilter('three_toad')">3 ตัวโต๊ด</button>
-            <button class="chip" id="btnLayoffChPerm" onclick="setLayoffChannelFilter('perm')">ชุดกลับ</button>
+              <div class="filter-chips" style="flex-wrap:wrap;gap:6px;">
+                <button class="chip active" id="btnLayoffChAll" onclick="setLayoffChannelFilter('all')">ทุกประเภท</button>
+                <button class="chip" id="btnLayoffChTwoTop" onclick="setLayoffChannelFilter('two_top')">2 ตัวบน</button>
+                <button class="chip" id="btnLayoffChTwoBottom" onclick="setLayoffChannelFilter('two_bottom')">2 ตัวล่าง</button>
+                <button class="chip" id="btnLayoffChThreeStraight" onclick="setLayoffChannelFilter('three_straight')">3 ตัวเต็ง</button>
+                <button class="chip" id="btnLayoffChThreeToad" onclick="setLayoffChannelFilter('three_toad')">3 ตัวโต๊ด</button>
+                <button class="chip" id="btnLayoffChPerm" onclick="setLayoffChannelFilter('perm')">ชุดกลับ</button>
+              </div>
+            </div>
+
+            <div class="layoff-pending-inline-card">
+              <div class="layoff-pending-inline-title">🎯 กำลังเลือกตัดส่งในรอบนี้</div>
+              <div class="layoff-pending-inline-value" id="layoffKpiNewPending">0 ฿</div>
+              <div class="layoff-pending-inline-sub" id="layoffKpiNewPendingSub">ยอดที่ติ๊กเลือกเพื่อเตรียมส่งเจ้ามือในรอบนี้</div>
+            </div>
           </div>
 
           <div class="table-scroll" style="max-height:600px;">
@@ -1711,6 +1716,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261206_101"></script>
+  <script src="/app.js?v=20261206_102"></script>
 </body>
 </html>
