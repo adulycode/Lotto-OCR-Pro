@@ -5452,3 +5452,76 @@ body.inspector-fs .workspace-topbar {
   color: var(--tile-mint-accent);
   border-color: var(--tile-mint-border);
 }
+
+/* Previous-draw unpaid pills in LINE header & image-to-payment action button */
+.line-unpaid-strip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.line-unpaid-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  background: var(--tile-blush-bg);
+  color: var(--tile-blush-accent);
+  border: 1px solid var(--tile-blush-border);
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.line-unpaid-chip.is-pending {
+  background: var(--tile-butter-bg);
+  color: var(--tile-butter-accent);
+  border-color: var(--tile-butter-border);
+}
+
+.line-unpaid-chip:hover {
+  transform: translateY(-1px);
+  filter: brightness(0.96);
+}
+
+.chat-img-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.chat-img-pay-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-sans);
+  cursor: pointer;
+  background: var(--tile-mint-bg);
+  color: var(--tile-mint-accent);
+  border: 1px solid var(--tile-mint-border);
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.chat-img-pay-btn.is-linked {
+  background: var(--tile-sky-bg);
+  color: var(--tile-sky-accent);
+  border-color: var(--tile-sky-border);
+}
+
+.chat-img-pay-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  filter: brightness(0.96);
+}
+
+.chat-img-pay-btn:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}

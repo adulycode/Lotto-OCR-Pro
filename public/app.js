@@ -6460,10 +6460,28 @@ function renderLineSimulator() {
         </div>
       `;
     } else {
+      const otherUnpaid = (appState.customerUnpaidAcrossDraws || {})[activeThread.customerName] || [];
+      const unpaidChipsHtml = otherUnpaid
+        .map(u => {
+          const shortTitle = String(u.drawTitle || u.drawId || '').replace(/^งวดวันที่\s*/, '');
+          const goTab = u.remainingDue > 0 || u.pendingCount > 0 ? 'tab-payments' : 'tab-inspector';
+          if (u.remainingDue > 0.01) {
+            return `<button type="button" class="line-unpaid-chip" onclick="jumpToDrawAndTab('${escapeJsArg(u.drawId)}', '${goTab}')" title="คลิกเพื่อสลับไปเปิดหน้าเคลียร์เงินของงวดนี้ทันที">⚠️ ค้าง${escapeHtml(shortTitle)}: ${u.remainingDue.toLocaleString()} ฿</button>`;
+          }
+          if (u.pendingCount > 0) {
+            return `<button type="button" class="line-unpaid-chip is-pending" onclick="jumpToDrawAndTab('${escapeJsArg(u.drawId)}', 'tab-payments')" title="คลิกเพื่อดูสลิปที่รอยืนยันในงวดนี้">⏳ สลิปรอยืนยัน ${escapeHtml(shortTitle)} (${u.pendingCount})</button>`;
+          }
+          return `<button type="button" class="line-unpaid-chip is-pending" onclick="jumpToDrawAndTab('${escapeJsArg(u.drawId)}', 'tab-inspector')" title="คลิกเพื่อเปิดตรวจบิลในงวดนี้">📝 รอตรวจบิล ${escapeHtml(shortTitle)} (${u.unapprovedCount} ใบ)</button>`;
+        })
+        .join('');
+
       threadHeaderEl.innerHTML = `
-        <div style="min-width:0;">
-          <strong style="font-size:13.5px;">👤 ${escapeHtml(activeThread.customerName)}</strong>
-          <div class="text-muted" style="font-size:11.5px;">
+        <div style="min-width:0;flex:1;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:13.5px;">👤 ${escapeHtml(activeThread.customerName)}</strong>
+            ${unpaidChipsHtml ? `<span class="line-unpaid-strip">${unpaidChipsHtml}</span>` : ''}
+          </div>
+          <div class="text-muted" style="font-size:11.5px;margin-top:2px;">
             ${activeThread.messages.length} ข้อความ • ${activeThread.slipCount} บิลในงวดนี้
             ${activeThread.unapprovedCount > 0 ? `• <span style="color:#f59e0b;font-weight:700;">รอตรวจ ${activeThread.unapprovedCount} บิล</span>` : ''}
           </div>
@@ -6486,6 +6504,8 @@ function renderLineSimulator() {
   if (filteredChats.length === 0) {
     stream.innerHTML = `<div class="text-muted" style="margin:auto;text-align:center;font-size:13px;padding:24px;">ยังไม่มีข้อความแชทในห้องนี้</div>`;
   } else {
+    const canManagePay = canAccessTab('tab-payments');
+    const payMap = appState.paymentImageMap || {};
     stream.innerHTML = filteredChats
       .map(msg => {
         const isCustomer = msg.sender === 'customer';
@@ -6496,12 +6516,24 @@ function renderLineSimulator() {
           : isAdmin
             ? `🧑‍💼 ${escapeHtml(msg.actorName || 'แอดมิน')} • ส่งไป LINE OA ✓ (${formatThaiDateTime(msg.timestamp)})`
             : `🤖 ระบบตอบรับอัตโนมัติ (${formatThaiDateTime(msg.timestamp)})`;
+        const payLink =
+          msg.imageUrl &&
+          (payMap[msg.imageUrl] ||
+            (msg.paymentId
+              ? { paymentId: msg.paymentId, drawId: msg.paymentDrawId || appState.currentDrawId }
+              : null));
+        let imageActionsHtml = '';
+        if (msg.imageUrl && canManagePay) {
+          imageActionsHtml = payLink
+            ? `<div class="chat-img-actions"><button type="button" class="chat-img-pay-btn is-linked" onclick="jumpToDrawAndTab('${escapeJsArg(payLink.drawId || appState.currentDrawId)}', 'tab-payments')">💸 ดูสลิปในหน้าเคลียร์เงิน ➔</button></div>`
+            : `<div class="chat-img-actions"><button type="button" class="chat-img-pay-btn" onclick="convertLineChatImageToPayment('${escapeJsArg(msg.imageUrl)}', '${escapeJsArg(msg.customerName || '')}', this)">💸 บันทึกเป็นสลิปโอน</button></div>`;
+        }
         return `
           <div class="chat-bubble-wrap ${wrapClass}">
             <div class="chat-sender-name">${senderLabel}</div>
             <div class="chat-bubble">${escapeHtml(msg.text || '')}${
           msg.imageUrl
-            ? `<br/><img src="${escapeHtml(msg.imageUrl)}" class="chat-thumb" alt="รูปโพย" onclick="openSlipFromLineChat('${escapeJsArg(msg.imageUrl)}', '${escapeJsArg(msg.customerName || '')}')" title="คลิกเพื่อเปิดตรวจบิลนี้" />`
+            ? `<br/><img src="${escapeHtml(msg.imageUrl)}" class="chat-thumb" alt="รูปโพย" onclick="openSlipFromLineChat('${escapeJsArg(msg.imageUrl)}', '${escapeJsArg(msg.customerName || '')}')" title="คลิกเพื่อเปิดตรวจบิลนี้" />${imageActionsHtml}`
             : ''
         }</div>
           </div>
@@ -6512,6 +6544,54 @@ function renderLineSimulator() {
 
   stream.scrollTop = stream.scrollHeight;
   updateLineReplyComposerUi();
+}
+
+async function jumpToDrawAndTab(drawId, tabId) {
+  if (drawId && drawId !== appState.currentDrawId) {
+    await onSwitchDraw(drawId);
+  }
+  if (tabId) {
+    switchTab(tabId);
+  }
+}
+
+async function convertLineChatImageToPayment(imageUrl, customerName, btnEl) {
+  if (!imageUrl) return;
+  const origText = btnEl ? btnEl.textContent : '';
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = '⏳ AI กำลังอ่านสลิป...';
+  }
+  try {
+    const res = await fetch('/api/payments/from-chat-image', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ imageUrl, customerName })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ไม่สามารถแปลงเป็นสลิปโอนเงินได้'}`);
+      return;
+    }
+    const targetDrawId = data.payment?.drawId || appState.currentDrawId;
+    await fetchAppState(targetDrawId);
+    switchTab('tab-payments');
+    const amt = Number(data.payment?.amount || 0);
+    const bank = data.payment?.bankName || 'โอนธนาคาร';
+    const drawTitle = data.matchedDrawTitle || appState.currentDraw?.title || '';
+    showToast(
+      amt > 0
+        ? `💸 บันทึกสลิป ${bank} ${amt.toLocaleString()} ฿ → ผูกเข้า ${drawTitle} แล้ว!`
+        : `💸 บันทึกรูปเข้าคิวสลิปใน ${drawTitle} แล้ว (กรุณาระบุยอดเงินและกดยืนยัน)`
+    );
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err?.message || err}`);
+  } finally {
+    if (btnEl && btnEl.isConnected) {
+      btnEl.disabled = false;
+      btnEl.textContent = origText;
+    }
+  }
 }
 
 function setLineComposerMode(mode) {

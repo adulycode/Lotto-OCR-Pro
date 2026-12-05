@@ -1898,9 +1898,13 @@ async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
             createdAt: targetSlip.createdAt
           });
           if (targetSlip.imageUrl) {
+            const matchedDrawTitle =
+              (latestDb.draws || []).find(d => d.id === payment.drawId)?.title || payment.drawId;
             for (const msg of latestDb.lineChats || []) {
               if (msg.imageUrl === targetSlip.imageUrl && msg.type === 'image') {
-                msg.text = `💳 สลิปโอนเงิน ${payment.bankName || 'ธนาคาร'} ${payment.amount.toLocaleString()} ฿ (รอแอดมินยืนยัน)`;
+                msg.text = `💸 สลิปโอนเงิน ${payment.bankName || 'ธนาคาร'} ${payment.amount.toLocaleString()} ฿ → จับคู่เข้า ${matchedDrawTitle} (รอแอดมินยืนยัน)`;
+                msg.paymentId = payment.id;
+                msg.paymentDrawId = payment.drawId;
               }
             }
           }
@@ -2517,6 +2521,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       const otherDrawsUnpaidSummary = [];
+      const customerUnpaidAcrossDraws = {};
       const sortedOtherDraws = (db.draws || [])
         .filter(d => d.id !== currentDraw.id)
         .slice()
@@ -2530,15 +2535,55 @@ const server = http.createServer(async (req, res) => {
         if (dSlips.length === 0 && dPendingPay.length === 0) continue;
 
         let dWin = 0;
+        const dWinByRunner = new Map();
         if (d.winningResult?.firstPrize) {
           const dLayoffs = (db.layoffs || []).filter(l => (l.drawId || d.id) === d.id);
           const dWc = checkDrawWinners(dApproved, d, db.settings, dLayoffs);
           dWin = round2(dWc.financialSummary?.totalCustomerPayout || 0);
+          for (const rw of dWc?.winnersByRunner || []) {
+            dWinByRunner.set(
+              rw.customerName,
+              round2((dWinByRunner.get(rw.customerName) || 0) + (Number(rw.totalPrize) || 0))
+            );
+          }
         }
         const dBet = round2(dApproved.reduce((s, x) => s + (Number(x.totalMoney) || 0), 0));
         const dPaid = round2(dConfirmedPay.reduce((s, p) => s + (Number(p.amount) || 0), 0));
         const dRemaining = round2(Math.max(0, dBet - dWin - dPaid));
-        const runnersInD = new Set(dSlips.map(s => s.customerName));
+        const runnersInD = new Set([
+          ...dSlips.map(s => String(s.customerName || '').trim()).filter(Boolean),
+          ...dPendingPay.map(p => String(p.customerName || '').trim()).filter(Boolean),
+          ...dConfirmedPay.map(p => String(p.customerName || '').trim()).filter(Boolean)
+        ]);
+        for (const cname of runnersInD) {
+          const cAllSlips = dSlips.filter(s => String(s.customerName || '').trim() === cname);
+          const cAppSlips = cAllSlips.filter(s => Boolean(s.humanApproved) && !isPendingOcrStatus(s.status));
+          const cUnappSlips = cAllSlips.filter(s => !s.humanApproved || isPendingOcrStatus(s.status));
+          const cApprovedBet = round2(cAppSlips.reduce((s, x) => s + (Number(x.totalMoney) || 0), 0));
+          const cUnapprovedBet = round2(cUnappSlips.reduce((s, x) => s + (Number(x.totalMoney) || 0), 0));
+          const cWin = round2(dWinByRunner.get(cname) || 0);
+          const cConfirmedPaid = round2(
+            dConfirmedPay.filter(p => p.customerName === cname).reduce((s, p) => s + (Number(p.amount) || 0), 0)
+          );
+          const cPendingList = dPendingPay.filter(p => p.customerName === cname);
+          const cPendingAmt = round2(cPendingList.reduce((s, p) => s + (Number(p.amount) || 0), 0));
+          const cRemaining = round2(cApprovedBet - cWin - cConfirmedPaid);
+          if (cRemaining > 0.01 || cPendingList.length > 0 || cUnappSlips.length > 0) {
+            if (!customerUnpaidAcrossDraws[cname]) customerUnpaidAcrossDraws[cname] = [];
+            customerUnpaidAcrossDraws[cname].push({
+              drawId: d.id,
+              drawTitle: d.title,
+              drawDate: d.drawDate,
+              approvedBet: cApprovedBet,
+              unapprovedBet: cUnapprovedBet,
+              unapprovedCount: cUnappSlips.length,
+              confirmedPaid: cConfirmedPaid,
+              pendingCount: cPendingList.length,
+              pendingAmount: cPendingAmt,
+              remainingDue: cRemaining
+            });
+          }
+        }
         if (dRemaining > 0 || dPendingPay.length > 0 || dSlips.some(s => !s.humanApproved)) {
           otherDrawsUnpaidSummary.push({
             drawId: d.id,
@@ -2551,6 +2596,20 @@ const server = http.createServer(async (req, res) => {
             pendingPaymentsAmount: round2(dPendingPay.reduce((s, p) => s + (Number(p.amount) || 0), 0)),
             totalRemainingDue: dRemaining
           });
+        }
+      }
+
+      const paymentImageMap = {};
+      for (const p of allPayments) {
+        if (!p.imageUrl || p.status === 'rejected') continue;
+        if (!paymentImageMap[p.imageUrl]) {
+          paymentImageMap[p.imageUrl] = {
+            paymentId: p.id,
+            drawId: p.drawId,
+            status: p.status,
+            amount: p.amount,
+            bankName: p.bankName || ''
+          };
         }
       }
 
@@ -2600,6 +2659,8 @@ const server = http.createServer(async (req, res) => {
         knownCustomers,
         pendingPaymentsByDraw: Array.from(pendingByDrawMap.values()),
         otherDrawsUnpaidSummary,
+        customerUnpaidAcrossDraws,
+        paymentImageMap,
         runnerSettlements,
         paymentSummary,
         lineChats: drawLineChats,
@@ -2750,9 +2811,13 @@ const server = http.createServer(async (req, res) => {
             createdAt: slip.createdAt
           });
           if (slip.imageUrl) {
+            const matchedDrawTitle =
+              (db.draws || []).find(d => d.id === payment.drawId)?.title || payment.drawId;
             for (const msg of db.lineChats || []) {
               if (msg.imageUrl === slip.imageUrl && msg.type === 'image') {
-                msg.text = `💳 สลิปโอนเงิน ${payment.bankName || 'ธนาคาร'} ${payment.amount.toLocaleString()} ฿ (รอแอดมินยืนยัน)`;
+                msg.text = `💸 สลิปโอนเงิน ${payment.bankName || 'ธนาคาร'} ${payment.amount.toLocaleString()} ฿ → จับคู่เข้า ${matchedDrawTitle} (รอแอดมินยืนยัน)`;
+                msg.paymentId = payment.id;
+                msg.paymentDrawId = payment.drawId;
               }
             }
           }
@@ -3459,6 +3524,130 @@ const server = http.createServer(async (req, res) => {
       saveDb(db);
       broadcastSseEvent('state_updated', { source: 'payment_manual', drawId, paymentId: payment.id });
       return sendJson(res, 200, { ok: true, payment });
+    }
+
+    // API: Convert an existing image from LINE chat into a Bank Transfer Payment Slip (auto OCR + draw matching)
+    if (req.method === 'POST' && pathname === '/api/payments/from-chat-image') {
+      if (!requireTabPermission(req, res, 'tab-payments')) return;
+      const body = await parseJsonBody(req);
+      const db = loadDb();
+      db.payments = Array.isArray(db.payments) ? db.payments : [];
+
+      const imageUrl = String(body.imageUrl || '').trim();
+      const customerName = String(body.customerName || '').trim() || 'ลูกค้า LINE';
+      const explicitDrawId = String(body.drawId || '').trim();
+
+      if (!imageUrl.startsWith('/uploads/')) {
+        return sendJson(res, 400, { ok: false, error: 'URL รูปภาพไม่ถูกต้อง' });
+      }
+      const safeName = path.basename(imageUrl);
+      const fileAbsPath = path.resolve(UPLOADS_DIR, safeName);
+      if (!fileAbsPath.startsWith(UPLOADS_DIR) || !fs.existsSync(fileAbsPath)) {
+        return sendJson(res, 404, { ok: false, error: 'ไม่พบไฟล์รูปภาพในระบบ' });
+      }
+
+      const existingPay = db.payments.find(p => p.imageUrl === imageUrl && p.status !== 'rejected');
+      if (existingPay) {
+        const matchedDrawTitle =
+          (db.draws || []).find(d => d.id === existingPay.drawId)?.title || existingPay.drawId;
+        for (const msg of db.lineChats || []) {
+          if (msg.imageUrl === imageUrl && msg.type === 'image') {
+            msg.paymentId = existingPay.id;
+            msg.paymentDrawId = existingPay.drawId;
+          }
+        }
+        saveDb(db);
+        return sendJson(res, 200, {
+          ok: true,
+          alreadyRecorded: true,
+          payment: existingPay,
+          matchedDrawTitle
+        });
+      }
+
+      const ext = path.extname(safeName).toLowerCase();
+      const mimeType =
+        ext === '.png'
+          ? 'image/png'
+          : ext === '.webp'
+            ? 'image/webp'
+            : ext === '.gif'
+              ? 'image/gif'
+              : 'image/jpeg';
+      const dataUrl = `data:${mimeType};base64,${fs.readFileSync(fileAbsPath).toString('base64')}`;
+
+      let tsData = null;
+      let ocrNote = '';
+      try {
+        const ocrResult = await extractLotterySlipWithGemini({
+          base64Image: dataUrl,
+          mimeType,
+          settings: db.settings
+        });
+        if (ocrResult && (isBankTransferOcrResult(ocrResult, ocrResult.nonLotteryReason) || Number(ocrResult?.transferSlip?.amount) > 0)) {
+          tsData = parseTransferSlipData(ocrResult, ocrResult.nonLotteryReason || '');
+          ocrNote = ocrResult.nonLotteryReason || '';
+        } else if (ocrResult?.transferSlip) {
+          tsData = parseTransferSlipData(ocrResult, '');
+        }
+      } catch {}
+
+      if (!tsData) {
+        tsData = {
+          amount: 0,
+          bankName: 'โอนธนาคาร',
+          transferDate: '',
+          transferTime: '',
+          refNo: '',
+          senderName: customerName,
+          receiverName: '',
+          note: 'บันทึกจากรูปในแชท LINE (กรุณาตรวจสอบ/กรอกยอดเงิน)'
+        };
+      }
+
+      const payment = recordIncomingTransferSlip(db, {
+        customerName,
+        explicitDrawId,
+        fallbackDrawId: db.currentDrawId,
+        imageUrl,
+        transferSlip: tsData,
+        reason: ocrNote,
+        source: 'line_slip',
+        createdAt: new Date().toISOString()
+      });
+
+      const matchedDrawTitle =
+        (db.draws || []).find(d => d.id === payment.drawId)?.title || payment.drawId;
+
+      db.slips = (db.slips || []).filter(s => !(s.imageUrl === imageUrl && !s.humanApproved));
+      for (const msg of db.lineChats || []) {
+        if (msg.imageUrl === imageUrl && msg.type === 'image') {
+          msg.text = `💸 สลิปโอนเงิน ${payment.bankName || 'ธนาคาร'} ${payment.amount.toLocaleString()} ฿ → จับคู่เข้า ${matchedDrawTitle} (รอแอดมินยืนยัน)`;
+          msg.paymentId = payment.id;
+          msg.paymentDrawId = payment.drawId;
+        }
+      }
+
+      appendAuditLog(
+        db,
+        getActorFromReq(req, body),
+        'แปลงรูปแชทเป็นสลิปโอนเงิน',
+        `ดึงสลิปโอน ${payment.bankName || ''} ${payment.amount.toLocaleString()} บาท ของ "${payment.customerName}" เข้า ${matchedDrawTitle}`
+      );
+      saveDb(db);
+      broadcastSseEvent('payment_received', {
+        drawId: payment.drawId,
+        paymentId: payment.id,
+        customerName: payment.customerName,
+        amount: payment.amount,
+        bankName: payment.bankName
+      });
+      broadcastSseEvent('state_updated', {
+        source: 'payment_from_chat',
+        drawId: payment.drawId,
+        paymentId: payment.id
+      });
+      return sendJson(res, 200, { ok: true, payment, matchedDrawTitle });
     }
 
     // API: Confirm / Reject / Delete Payment Slip
@@ -5589,8 +5778,8 @@ const server = http.createServer(async (req, res) => {
                   bgGeminiTasks.push({ slipId: pendingSlip.id, imageAbsPath: fileAbsPath });
                 }
                 replyText =
-                  `📥 ได้รับรูปโพยของ ${customerName} — รอบที่ ${nextRound} (${currentDraw.title}) แล้วครับ\n` +
-                  `⏳ กำลังรอระบบตรวจสอบและอ่านตัวเลข`;
+                  `📥 ได้รับรูปภาพจากคุณ ${customerName} แล้วครับ\n` +
+                  `⏳ ระบบกำลังตรวจสอบข้อมูลให้สักครู่ครับ`;
               }
             }
           } else if (ev.message.type === 'text') {
