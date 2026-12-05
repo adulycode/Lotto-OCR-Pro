@@ -7591,6 +7591,13 @@ function populateSettingsForm() {
     document.getElementById('settingNextDrawOpenTime').value = s.nextDrawOpenTime || '17:00';
     document.getElementById('settingAfterCutoffAction').value = s.afterCutoffAction || 'reject_until_open';
   }
+  if (document.getElementById('settingAutoOpenNextDraw')) {
+    document.getElementById('settingAutoOpenNextDraw').checked = s.autoOpenNextDraw !== false;
+  }
+  if (document.getElementById('settingAutoOpenDrawDaysAfter')) {
+    document.getElementById('settingAutoOpenDrawDaysAfter').value =
+      Number.isFinite(Number(s.autoOpenDrawDaysAfter)) ? s.autoOpenDrawDaysAfter : 2;
+  }
 
   const secretFields = [
     {
@@ -7654,7 +7661,14 @@ async function saveSettingsFromForm() {
     },
     drawCutoffTime: document.getElementById('settingDrawCutoffTime')?.value || '14:30',
     nextDrawOpenTime: document.getElementById('settingNextDrawOpenTime')?.value || '17:00',
-    afterCutoffAction: document.getElementById('settingAfterCutoffAction')?.value || 'reject_until_open'
+    afterCutoffAction: document.getElementById('settingAfterCutoffAction')?.value || 'reject_until_open',
+    autoOpenNextDraw: document.getElementById('settingAutoOpenNextDraw')
+      ? document.getElementById('settingAutoOpenNextDraw').checked
+      : true,
+    autoOpenDrawDaysAfter: (() => {
+      const v = Math.round(Number(document.getElementById('settingAutoOpenDrawDaysAfter')?.value));
+      return Number.isFinite(v) ? Math.max(0, Math.min(7, v)) : 2;
+    })()
   };
 
   const newGeminiKey = document.getElementById('settingGeminiKey').value.trim();

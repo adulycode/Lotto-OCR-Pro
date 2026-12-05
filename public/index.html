@@ -1091,6 +1091,20 @@
                   <option value="auto_next_draw">⏩ ปัดบิลที่ส่งหลังเวลาปิดรับ เข้าเป็นโพยของ "งวดถัดไป" ทันที</option>
                 </select>
               </div>
+
+              <div class="form-row-2" style="margin-top:10px;align-items:center;">
+                <div class="form-group">
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="settingAutoOpenNextDraw" checked />
+                    <span>📅 เปิดงวดหวยใหม่อัตโนมัติตามปฏิทินกองสลาก (รองรับวันเลื่อนวันครู/แรงงาน/ปีใหม่)</span>
+                  </label>
+                </div>
+                <div class="form-group">
+                  <label>เปิดงวดถัดไปอัตโนมัติหลังวันหวยออก (วัน):</label>
+                  <input type="number" id="settingAutoOpenDrawDaysAfter" class="input" min="0" max="7" step="1" value="2" />
+                  <small class="text-muted">เช่น 2 วัน ➔ หลังหวยออกวันที่ 1 ระบบจะเปิดและสลับไปงวดวันที่ 16 อัตโนมัติในวันที่ 3 (ยังคงกดกลับไปดูงวดเก่าได้)</small>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1494,6 +1508,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261202_94"></script>
+  <script src="/app.js?v=20261205_96"></script>
 </body>
 </html>

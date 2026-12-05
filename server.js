@@ -283,6 +283,10 @@ function sanitizeSettings(s = {}) {
     drawCutoffTime: s.drawCutoffTime || '14:30',
     nextDrawOpenTime: s.nextDrawOpenTime || '17:00',
     afterCutoffAction: s.afterCutoffAction || 'reject_until_open',
+    autoOpenNextDraw: s.autoOpenNextDraw !== false,
+    autoOpenDrawDaysAfter: Number.isFinite(Number(s.autoOpenDrawDaysAfter))
+      ? Math.max(0, Math.min(7, Math.round(Number(s.autoOpenDrawDaysAfter))))
+      : 2,
     payoutRates: s.payoutRates || { threeStraight: 550, threeToad: 110, twoTop: 65, twoBottom: 65 },
     riskLimits: s.riskLimits || { threeStraight: 100, threeToad: 100, threePerm: 132, twoTop: 30, twoBottom: 100 },
     hasGeminiApiKey: Boolean(effectiveGeminiKey),
@@ -711,6 +715,129 @@ function getNextRoundForCustomer(slips, drawId, customerName) {
   return existing.length + 1;
 }
 
+function getBangkokDateIso(dateObj = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Bangkok',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(dateObj);
+}
+
+function addDaysIsoDate(isoDate, days) {
+  const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  const utc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + (Number(days) || 0));
+  return new Date(utc).toISOString().slice(0, 10);
+}
+
+/**
+ * Checks whether the latest (or active) draw is >= N days past its drawDate (default 2 days, Asia/Bangkok),
+ * and automatically creates the next Official GLO draw (respecting holiday shifts like Jan 1 -> Dec 30,
+ * Jan 16 -> Jan 17, May 1 -> May 2) and switches `currentDrawId` to it once.
+ */
+function checkAndAutoOpenNextDraw(db, nowDate = new Date()) {
+  if (!db || !Array.isArray(db.draws) || db.draws.length === 0) {
+    return { changed: false };
+  }
+  if (db.settings?.autoOpenNextDraw === false) {
+    return { changed: false };
+  }
+
+  const rawDays = Number(db.settings?.autoOpenDrawDaysAfter);
+  const daysAfter = Number.isFinite(rawDays) ? Math.max(0, Math.min(7, Math.round(rawDays))) : 2;
+  const todayIso = getBangkokDateIso(nowDate);
+  const isoDateRe = /^\d{4}-\d{2}-\d{2}$/;
+
+  const datedDrawsAsc = db.draws
+    .filter(d => d && isoDateRe.test(String(d.drawDate || '')))
+    .slice()
+    .sort((a, b) => a.drawDate.localeCompare(b.drawDate));
+
+  if (datedDrawsAsc.length === 0) {
+    return { changed: false };
+  }
+
+  const latestDraw = datedDrawsAsc[datedDrawsAsc.length - 1];
+  const currentDraw = db.draws.find(d => d.id === db.currentDrawId) || db.draws[0];
+
+  // Case A: Latest draw has passed its drawDate + daysAfter and hasn't auto-created the next draw yet
+  const latestTriggerDate = addDaysIsoDate(latestDraw.drawDate, daysAfter);
+  if (!latestDraw.autoRolledOver && latestTriggerDate && todayIso >= latestTriggerDate) {
+    const upcomingList = getUpcomingGloDraws(db.draws, 12)
+      .filter(u => u && isoDateRe.test(String(u.drawDate || '')) && u.drawDate > latestDraw.drawDate)
+      .sort((a, b) => a.drawDate.localeCompare(b.drawDate));
+
+    const nextCandidate =
+      upcomingList.find(u => u.drawDate >= todayIso) || upcomingList[0] || null;
+
+    if (nextCandidate) {
+      let existingNext = db.draws.find(d => d.drawDate === nextCandidate.drawDate);
+      let created = false;
+      if (!existingNext) {
+        existingNext = {
+          id: `DRAW-${nextCandidate.drawDate}`,
+          title: nextCandidate.title,
+          drawDate: nextCandidate.drawDate,
+          status: 'open',
+          restrictedNumbers: [],
+          autoCreated: true,
+          createdAt: nowDate.toISOString()
+        };
+        db.draws.unshift(existingNext);
+        created = true;
+      }
+
+      for (const d of db.draws) {
+        if (d.drawDate && d.drawDate < existingNext.drawDate) {
+          d.autoRolledOver = true;
+        }
+      }
+      db.currentDrawId = existingNext.id;
+
+      const shiftNote = nextCandidate.isShifted && nextCandidate.shiftReason ? ` (${nextCandidate.shiftReason})` : '';
+      appendAuditLog(
+        db,
+        'ระบบอัตโนมัติ',
+        'เปิดงวดหวยใหม่อัตโนมัติ',
+        `เปิดและสลับไป ${existingNext.title} (${existingNext.drawDate}) อัตโนมัติ หลังงวด ${latestDraw.drawDate} ครบ ${daysAfter} วัน${shiftNote}`
+      );
+      return { changed: true, created, draw: existingNext, fromDraw: latestDraw };
+    }
+  }
+
+  // Case B: A future draw already exists in db.draws while currentDrawId is still sitting on a past draw >= daysAfter ago
+  if (
+    currentDraw &&
+    isoDateRe.test(String(currentDraw.drawDate || '')) &&
+    !currentDraw.autoRolledOver
+  ) {
+    const currentTriggerDate = addDaysIsoDate(currentDraw.drawDate, daysAfter);
+    if (currentTriggerDate && todayIso >= currentTriggerDate) {
+      const nextExisting = datedDrawsAsc.find(
+        d => d.drawDate > currentDraw.drawDate && d.drawDate >= todayIso
+      );
+      if (nextExisting) {
+        for (const d of db.draws) {
+          if (d.drawDate && d.drawDate < nextExisting.drawDate) {
+            d.autoRolledOver = true;
+          }
+        }
+        db.currentDrawId = nextExisting.id;
+        appendAuditLog(
+          db,
+          'ระบบอัตโนมัติ',
+          'สลับงวดหวยใหม่อัตโนมัติ',
+          `สลับงวดปัจจุบันไป ${nextExisting.title} (${nextExisting.drawDate}) อัตโนมัติ หลังงวด ${currentDraw.drawDate} ครบ ${daysAfter} วัน`
+        );
+        return { changed: true, created: false, draw: nextExisting, fromDraw: currentDraw };
+      }
+    }
+  }
+
+  return { changed: false };
+}
+
 /**
  * Evaluates submission timestamp against the admin's configured Draw Cutoff Time (`settings.drawCutoffTime`, e.g. "14:30")
  * and Next Draw Open Time (`settings.nextDrawOpenTime`, e.g. "17:00") in Thai Time (UTC+7).
@@ -887,6 +1014,8 @@ function buildInitialDb() {
     drawCutoffTime: '14:30',        // เวลาปิดรับโพยในวันหวยออก (เช่น 14:30 น.)
     nextDrawOpenTime: '17:00',      // เวลาเริ่มตัดเข้าเป็นงวดถัดไปอัตโนมัติ (เช่น หลัง 17:00 น. ของวันหวยออก)
     afterCutoffAction: 'reject_until_open', // 'reject_until_open' = ปิดรับช่วงหวยออก แล้วเปิดรับงวดใหม่ตามเวลา, 'auto_next_draw' = ปัดเข้างวดหน้าทันที
+    autoOpenNextDraw: true,         // เปิดงวดหวยถัดไปตามปฏิทินกองสลากอัตโนมัติ
+    autoOpenDrawDaysAfter: 2,       // จำนวนวันหลังวันหวยออกที่ให้เปิดงวดใหม่และสลับงวดให้อัตโนมัติ
     payoutRates: {
       threeStraight: 550,
       threeToad: 110,
@@ -2744,6 +2873,12 @@ const server = http.createServer(async (req, res) => {
 
       const title = (body.title || 'งวดใหม่').trim();
       const drawDate = body.drawDate || new Date().toISOString().slice(0, 10);
+      const existingDraw = db.draws.find(d => d.drawDate === drawDate);
+      if (existingDraw) {
+        db.currentDrawId = existingDraw.id;
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, draw: existingDraw, alreadyExisted: true });
+      }
       const newDraw = {
         id: `DRAW-${Date.now()}`,
         title,
@@ -3120,6 +3255,13 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.drawCutoffTime === 'string') s.drawCutoffTime = body.drawCutoffTime;
       if (typeof body.nextDrawOpenTime === 'string') s.nextDrawOpenTime = body.nextDrawOpenTime;
       if (typeof body.afterCutoffAction === 'string') s.afterCutoffAction = body.afterCutoffAction;
+      if (typeof body.autoOpenNextDraw === 'boolean') s.autoOpenNextDraw = body.autoOpenNextDraw;
+      if (body.autoOpenDrawDaysAfter !== undefined) {
+        const daysVal = Math.round(Number(body.autoOpenDrawDaysAfter));
+        if (Number.isFinite(daysVal)) {
+          s.autoOpenDrawDaysAfter = Math.max(0, Math.min(7, daysVal));
+        }
+      }
       if (body.payoutRates && typeof body.payoutRates === 'object') {
         s.payoutRates = { ...(s.payoutRates || {}), ...body.payoutRates };
       }
@@ -3143,6 +3285,7 @@ const server = http.createServer(async (req, res) => {
 
       db.settings = s;
       db.slips.forEach(sl => recalculateSlipItems(sl, db.settings));
+      checkAndAutoOpenNextDraw(db);
       appendAuditLog(
         db,
         getActorFromReq(req, body),
@@ -5003,6 +5146,27 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+function runAutoOpenDrawTick() {
+  try {
+    const db = loadDb();
+    const result = checkAndAutoOpenNextDraw(db);
+    if (result.changed) {
+      saveDb(db);
+      console.log(
+        `[auto-draw] ${result.created ? 'Created & switched' : 'Switched'} to ${result.draw.title} (${result.draw.drawDate}) from ${result.fromDraw?.drawDate || '-'}`
+      );
+      broadcastSseEvent('state_updated', {
+        reason: 'auto_open_draw',
+        drawId: result.draw.id
+      });
+    }
+  } catch (err) {
+    console.error('[auto-draw] tick failed:', err.message);
+  }
+}
+
 server.listen(PORT, () => {
   console.log(`Lottery OCR Pro Server running at http://localhost:${PORT}`);
+  runAutoOpenDrawTick();
+  setInterval(runAutoOpenDrawTick, 15 * 60 * 1000).unref();
 });
