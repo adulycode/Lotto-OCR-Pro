@@ -7270,6 +7270,30 @@ function clearNewUserAvatar() {
   document.getElementById('btnClearNewUserAvatar')?.classList.add('hidden');
 }
 
+function openCreateUserModal() {
+  document.getElementById('createUserModalOverlay')?.classList.remove('hidden');
+  setTimeout(() => document.getElementById('newUsernameInput')?.focus(), 40);
+}
+
+function closeCreateUserModal() {
+  document.getElementById('createUserModalOverlay')?.classList.add('hidden');
+}
+
+function openChangePasswordModal() {
+  const curEl = document.getElementById('changeCurrentPasswordInput');
+  const newEl = document.getElementById('changeNewPasswordInput');
+  const confEl = document.getElementById('changeConfirmPasswordInput');
+  if (curEl) curEl.value = '';
+  if (newEl) newEl.value = '';
+  if (confEl) confEl.value = '';
+  document.getElementById('changePasswordModalOverlay')?.classList.remove('hidden');
+  setTimeout(() => curEl?.focus(), 40);
+}
+
+function closeChangePasswordModal() {
+  document.getElementById('changePasswordModalOverlay')?.classList.add('hidden');
+}
+
 async function addUserAccount() {
   const username = (document.getElementById('newUsernameInput')?.value || '').trim();
   const password = (document.getElementById('newPasswordInput')?.value || '').trim();
@@ -7315,6 +7339,7 @@ async function addUserAccount() {
   const noteEl = document.getElementById('newUserNoteInput');
   if (noteEl) noteEl.value = '';
   clearNewUserAvatar();
+  closeCreateUserModal();
   await fetchAppState();
   showToast(`✅ เพิ่มบัญชีผู้ใช้งาน "${displayName}" (@${username}) เรียบร้อย`);
 }
@@ -7509,6 +7534,7 @@ async function submitChangePassword() {
     document.getElementById('changeCurrentPasswordInput').value = '';
     document.getElementById('changeNewPasswordInput').value = '';
     document.getElementById('changeConfirmPasswordInput').value = '';
+    closeChangePasswordModal();
     await fetchAppState();
     showToast('🔑 เปลี่ยนรหัสผ่านใหม่เรียบร้อยแล้ว');
   } catch (err) {
@@ -7530,6 +7556,10 @@ async function removeUserAccount(userId) {
 }
 
 function renderUsersAndAuditLogs() {
+  const createUserBtn = document.getElementById('btnOpenCreateUserModal');
+  if (createUserBtn) {
+    createUserBtn.classList.toggle('hidden', currentUser?.role !== 'admin');
+  }
   const usersWrap = document.getElementById('usersListContainer');
   if (usersWrap) {
     const users = appState.users || [];

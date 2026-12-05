@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261206_102" />
+  <link rel="stylesheet" href="/styles.css?v=20261206_103" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -1342,94 +1342,22 @@
           </div>
 
           <!-- หมวดย่อยที่ 5: จัดการบัญชีผู้ใช้งาน (User Accounts) -->
-          <div id="sub-users" class="settings-subpanel">
-            <div class="two-col-grid" style="grid-template-columns: minmax(320px, 1.05fr) minmax(300px, 1fr); align-items: start;">
-              <!-- ซ้าย: เพิ่มบัญชีผู้ใช้ใหม่ + เปลี่ยนรหัสผ่านของฉัน -->
-              <div class="card">
-                <div class="card-header">
-                  <div>
-                    <h3>👥 5. จัดการบัญชีผู้ใช้งาน (User Accounts)</h3>
-                    <p class="text-muted">สร้างหรือจัดการบัญชีผู้ใช้งานเพื่อระบุตัวตนผู้ทำรายการใน Audit Log</p>
-                  </div>
-                </div>
-
-                <div class="settings-form" style="background:var(--bg-input);padding:12px;border-radius:10px;border:1px solid var(--border);margin-bottom:14px;">
-                  <div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">
-                    <span id="newUserAvatarPreview" class="user-avatar user-avatar-md">👤</span>
-                    <input type="file" id="newUserAvatarFileInput" accept="image/*" class="hidden" onchange="handleNewUserAvatarSelect(event)" />
-                    <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-                      <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('newUserAvatarFileInput').click()">📷 แนบรูปโปรไฟล์</button>
-                      <button type="button" id="btnClearNewUserAvatar" class="btn btn-ghost btn-sm hidden" style="color:var(--danger);" onclick="clearNewUserAvatar()">✕ ล้างรูป</button>
-                      <div class="text-muted" style="font-size:11px;width:100%;">ไม่บังคับ — ระบบย่อขนาดเป็นรูปโปรไฟล์ให้อัตโนมัติ</div>
-                    </div>
-                  </div>
-                  <div class="form-row-2">
-                    <div>
-                      <label class="small-label">ชื่อผู้ใช้ (Username):</label>
-                      <input type="text" id="newUsernameInput" class="input" placeholder="เช่น staff3" />
-                    </div>
-                    <div>
-                      <label class="small-label">รหัสผ่าน (Password):</label>
-                      <input type="password" id="newPasswordInput" class="input" value="" placeholder="ตั้งรหัสผ่านอย่างน้อย 6 ตัว" />
-                    </div>
-                  </div>
-                  <div class="form-row-2">
-                    <div>
-                      <label class="small-label">ชื่อที่แสดงในระบบ:</label>
-                      <input type="text" id="newDisplayNameInput" class="input" placeholder="เช่น แอดมินแนน (กะบ่าย)" />
-                    </div>
-                    <div>
-                      <label class="small-label">สิทธิ์การใช้งาน:</label>
-                      <select id="newRoleSelect" class="input">
-                        <option value="staff">👤 พนักงานคีย์โพย (staff)</option>
-                        <option value="admin">👑 เจ้าของระบบ (admin)</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div class="form-row-2">
-                    <div>
-                      <label class="small-label">เบอร์โทร / ติดต่อ (ไม่บังคับ):</label>
-                      <input type="text" id="newUserPhoneInput" class="input" placeholder="เช่น 081-xxx-xxxx / LINE" />
-                    </div>
-                    <div>
-                      <label class="small-label">หมายเหตุ / ตำแหน่ง (ไม่บังคับ):</label>
-                      <input type="text" id="newUserNoteInput" class="input" placeholder="เช่น กะบ่าย / ฝ่ายตรวจโพย" />
-                    </div>
-                  </div>
-                  <button type="button" class="btn btn-primary" style="width:100%;" onclick="addUserAccount()">+ เพิ่มบัญชีผู้ใช้</button>
-                </div>
-
-                <div class="settings-form" style="background:var(--bg-input);padding:12px;border-radius:10px;border:1px solid var(--border);">
-                  <div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">🔑 เปลี่ยนรหัสผ่านของฉัน</div>
-                  <div class="form-row-2" style="margin-bottom:8px;">
-                    <div>
-                      <label class="small-label">รหัสผ่านปัจจุบัน:</label>
-                      <input type="password" id="changeCurrentPasswordInput" class="input" placeholder="รหัสผ่านเดิม" autocomplete="current-password" />
-                    </div>
-                    <div>
-                      <label class="small-label">รหัสผ่านใหม่ (อย่างน้อย 6 ตัว):</label>
-                      <input type="password" id="changeNewPasswordInput" class="input" placeholder="รหัสผ่านใหม่" autocomplete="new-password" />
-                    </div>
-                  </div>
-                  <div style="margin-bottom:10px;">
-                    <label class="small-label">ยืนยันรหัสผ่านใหม่:</label>
-                    <input type="password" id="changeConfirmPasswordInput" class="input" placeholder="พิมพ์รหัสผ่านใหม่อีกครั้ง" autocomplete="new-password" onkeydown="if(event.key==='Enter') submitChangePassword()" />
-                  </div>
-                  <button type="button" class="btn btn-outline" style="width:100%;" onclick="submitChangePassword()">🔑 บันทึกรหัสผ่านใหม่</button>
-                </div>
+          <div id="sub-users" class="settings-subpanel card">
+            <div class="card-header">
+              <div>
+                <h3>👥 5. จัดการบัญชีผู้ใช้งาน (User Accounts)</h3>
+                <p class="text-muted">รายชื่อบัญชีผู้ใช้งานทั้งหมด — คลิกแก้ไขข้อมูล รูปโปรไฟล์ รหัสผ่าน หรือสิทธิ์ของแต่ละบัญชีได้ทันที</p>
               </div>
-
-              <!-- ขวา: รายชื่อบัญชีผู้ใช้งานทั้งหมด -->
-              <div class="card">
-                <div class="card-header">
-                  <div>
-                    <h3>📋 รายชื่อบัญชีผู้ใช้ทั้งหมด</h3>
-                    <p class="text-muted">คลิกแก้ไขข้อมูล รูปโปรไฟล์ รหัสผ่าน หรือสิทธิ์ของแต่ละบัญชีได้ทันที</p>
-                  </div>
-                </div>
-                <div id="usersListContainer"></div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <button type="button" class="btn btn-outline btn-sm" onclick="openChangePasswordModal()">
+                  🔑 เปลี่ยนรหัสผ่านของฉัน
+                </button>
+                <button type="button" id="btnOpenCreateUserModal" class="btn btn-primary btn-sm" onclick="openCreateUserModal()">
+                  ➕ สร้างบัญชีผู้ใช้ใหม่
+                </button>
               </div>
             </div>
+            <div id="usersListContainer"></div>
           </div>
 
           <!-- หมวดย่อยที่ 6: ประวัติการใช้งานระบบ (Audit Log) -->
@@ -1557,6 +1485,105 @@
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
         <button type="button" class="btn btn-ghost" onclick="closeEditUserModal()">ยกเลิก</button>
         <button type="button" id="btnSaveEditUser" class="btn btn-primary" onclick="submitEditUserAccount()">💾 บันทึกข้อมูล</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- หน้าต่างสร้างบัญชีผู้ใช้งานใหม่ (Modal Popup) -->
+  <div id="createUserModalOverlay" class="modal-overlay hidden no-print" onclick="closeCreateUserModal()">
+    <div class="modal-card" style="max-width:480px;" onclick="event.stopPropagation()">
+      <div class="card-header">
+        <div>
+          <h3>➕ สร้างบัญชีผู้ใช้งานใหม่</h3>
+          <p class="text-muted">เพิ่มบัญชีผู้ใช้งานและสิทธิ์เข้าถึงระบบเพื่อบันทึกใน Audit Log</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeCreateUserModal()">✕ ปิด</button>
+      </div>
+
+      <div class="user-avatar-editor">
+        <span id="newUserAvatarPreview" class="user-avatar user-avatar-lg">👤</span>
+        <input type="file" id="newUserAvatarFileInput" accept="image/*" class="hidden" onchange="handleNewUserAvatarSelect(event)" />
+        <div style="flex:1;min-width:0;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+            <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('newUserAvatarFileInput').click()">📷 แนบรูปโปรไฟล์</button>
+            <button type="button" id="btnClearNewUserAvatar" class="btn btn-ghost btn-sm hidden" style="color:var(--danger);" onclick="clearNewUserAvatar()">✕ ล้างรูป</button>
+          </div>
+          <div class="text-muted" style="font-size:11.5px;">ไม่บังคับ — ระบบย่อขนาดเป็นรูปโปรไฟล์ให้อัตโนมัติ</div>
+        </div>
+      </div>
+
+      <div class="settings-form" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="form-row-2">
+          <div>
+            <label class="small-label">ชื่อผู้ใช้ (Username):</label>
+            <input type="text" id="newUsernameInput" class="input" placeholder="เช่น staff3" />
+          </div>
+          <div>
+            <label class="small-label">รหัสผ่าน (Password):</label>
+            <input type="password" id="newPasswordInput" class="input" value="" placeholder="ตั้งรหัสผ่านอย่างน้อย 6 ตัว" autocomplete="new-password" />
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div>
+            <label class="small-label">ชื่อที่แสดงในระบบ:</label>
+            <input type="text" id="newDisplayNameInput" class="input" placeholder="เช่น แอดมินแนน (กะบ่าย)" />
+          </div>
+          <div>
+            <label class="small-label">สิทธิ์การใช้งาน:</label>
+            <select id="newRoleSelect" class="input">
+              <option value="staff">👤 พนักงานคีย์โพย (staff)</option>
+              <option value="admin">👑 เจ้าของระบบ (admin)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div>
+            <label class="small-label">เบอร์โทร / ติดต่อ (ไม่บังคับ):</label>
+            <input type="text" id="newUserPhoneInput" class="input" placeholder="เช่น 081-xxx-xxxx / LINE" />
+          </div>
+          <div>
+            <label class="small-label">หมายเหตุ / ตำแหน่ง (ไม่บังคับ):</label>
+            <input type="text" id="newUserNoteInput" class="input" placeholder="เช่น กะบ่าย / ฝ่ายตรวจโพย" />
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
+        <button type="button" class="btn btn-ghost" onclick="closeCreateUserModal()">ยกเลิก</button>
+        <button type="button" class="btn btn-primary" onclick="addUserAccount()">+ เพิ่มบัญชีผู้ใช้</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- หน้าต่างเปลี่ยนรหัสผ่านของฉัน (Modal Popup) -->
+  <div id="changePasswordModalOverlay" class="modal-overlay hidden no-print" onclick="closeChangePasswordModal()">
+    <div class="modal-card" style="max-width:440px;" onclick="event.stopPropagation()">
+      <div class="card-header">
+        <div>
+          <h3>🔑 เปลี่ยนรหัสผ่านของฉัน</h3>
+          <p class="text-muted">กรอกรหัสผ่านเดิมและตั้งรหัสผ่านใหม่อย่างน้อย 6 ตัวอักษร</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeChangePasswordModal()">✕ ปิด</button>
+      </div>
+
+      <div class="settings-form" style="display:flex;flex-direction:column;gap:10px;">
+        <div>
+          <label class="small-label">รหัสผ่านปัจจุบัน:</label>
+          <input type="password" id="changeCurrentPasswordInput" class="input" placeholder="รหัสผ่านเดิม" autocomplete="current-password" />
+        </div>
+        <div>
+          <label class="small-label">รหัสผ่านใหม่ (อย่างน้อย 6 ตัว):</label>
+          <input type="password" id="changeNewPasswordInput" class="input" placeholder="รหัสผ่านใหม่" autocomplete="new-password" />
+        </div>
+        <div>
+          <label class="small-label">ยืนยันรหัสผ่านใหม่:</label>
+          <input type="password" id="changeConfirmPasswordInput" class="input" placeholder="พิมพ์รหัสผ่านใหม่อีกครั้ง" autocomplete="new-password" onkeydown="if(event.key==='Enter') submitChangePassword()" />
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">
+        <button type="button" class="btn btn-ghost" onclick="closeChangePasswordModal()">ยกเลิก</button>
+        <button type="button" class="btn btn-primary" onclick="submitChangePassword()">🔑 บันทึกรหัสผ่านใหม่</button>
       </div>
     </div>
   </div>
@@ -1716,6 +1743,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261206_102"></script>
+  <script src="/app.js?v=20261206_103"></script>
 </body>
 </html>
