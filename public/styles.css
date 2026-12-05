@@ -4855,3 +4855,223 @@ body,
     box-shadow: none !important;
   }
 }
+
+
+/* ============================================================================
+   Top Utility Bar (#workspaceTopbar) + Tab 7 Payment Settlement Dashboard
+   ============================================================================ */
+.workspace-topbar {
+  margin: 14px 20px 0 20px;
+  padding: 7px 14px;
+  border-radius: 22px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--bg-card);
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  box-shadow: var(--shadow-card);
+}
+
+[data-theme="dark"] .workspace-topbar {
+  border-color: var(--border);
+}
+
+.workspace-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.workspace-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.topbar-control-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.workspace-topbar .ai-robot-pill {
+  margin-bottom: 0;
+  padding: 4px 12px 4px 6px;
+  border-radius: 16px;
+  max-width: 100%;
+}
+
+.workspace-topbar .ai-robot-canvas-wrap {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+
+.topbar-user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 6px 3px 5px;
+}
+
+body.inspector-fs .workspace-topbar {
+  display: none !important;
+}
+
+.pending-payment-card {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  background: var(--tile-butter-bg);
+  border: 1.5px solid var(--tile-butter-border);
+  border-radius: 20px;
+  padding: 13px 16px;
+  margin-bottom: 10px;
+}
+
+.pending-payment-card.has-warning {
+  background: var(--tile-blush-bg);
+  border-color: var(--tile-blush-border);
+}
+
+.payment-slip-thumb {
+  width: 72px;
+  height: 92px;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 3px 10px rgba(24, 26, 32, 0.12);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.16s ease;
+}
+
+.payment-slip-thumb:hover {
+  transform: scale(1.04);
+}
+
+.payment-meta-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 12.5px;
+  color: var(--text-main);
+  margin-top: 4px;
+}
+
+.payment-confirm-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 240px;
+  flex: 0 1 320px;
+}
+
+.payment-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 10px 14px;
+  margin-bottom: 8px;
+}
+
+.pay-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pay-status-badge.settled {
+  background: var(--tile-mint-bg);
+  color: var(--tile-mint-accent);
+  border: 1px solid var(--tile-mint-border);
+}
+
+.pay-status-badge.partial,
+.pay-status-badge.pending_verify {
+  background: var(--tile-butter-bg);
+  color: var(--tile-butter-accent);
+  border: 1px solid var(--tile-butter-border);
+}
+
+.pay-status-badge.unpaid {
+  background: var(--tile-blush-bg);
+  color: var(--tile-blush-accent);
+  border: 1px solid var(--tile-blush-border);
+}
+
+.pay-status-badge.payout_due {
+  background: var(--tile-sky-bg);
+  color: var(--tile-sky-accent);
+  border: 1px solid var(--tile-sky-border);
+}
+
+.other-draw-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-card);
+  border: 1.5px solid var(--primary-border);
+  color: var(--text-main);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.other-draw-pill-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+@media (max-width: 1180px) {
+  .workspace-topbar {
+    margin: 10px 12px 0 12px;
+    padding: 8px 10px;
+    border-radius: 18px;
+  }
+
+  .workspace-topbar-left {
+    flex: 1 1 100%;
+  }
+
+  .workspace-topbar-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 600px) {
+  .workspace-topbar .ai-robot-pill {
+    width: 100%;
+  }
+
+  .payment-confirm-controls {
+    width: 100%;
+    min-width: 0;
+  }
+}

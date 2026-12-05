@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261205_95" />
+  <link rel="stylesheet" href="/styles.css?v=20261205_97" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -156,8 +156,20 @@
           </span>
           <span class="nav-text">6. ตรวจผลกองสลาก</span>
         </button>
+        <button class="nav-tab" data-tab="tab-payments" onclick="switchTab('tab-payments')"
+          title="7. เคลียร์เงิน & สลิปโอน — ตรวจยืนยันสลิปโอนเงินจาก LINE, คิวรับเงิน และสรุปยอดค้างจ่ายรายคน">
+          <span class="nav-icon-badge nav-icon-emerald" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <rect x="3" y="5" width="18" height="14" rx="3.5" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="2" />
+              <path d="M16 12H21" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              <circle cx="15.5" cy="12" r="1.4" fill="currentColor" />
+            </svg>
+          </span>
+          <span class="nav-text">7. เคลียร์เงิน & สลิปโอน</span>
+          <span class="tab-badge warn" id="badgePendingPayments" style="display:none;">0</span>
+        </button>
         <button class="nav-tab" data-tab="tab-template" onclick="switchTab('tab-template')"
-          title="7. ตั้งค่าระบบ & ประวัติ Log — กติกาหวย, โมเดล AI, ความจำลายมือ, บัญชีผู้ใช้ และประวัติว่าใครกดอะไร">
+          title="8. ตั้งค่าระบบ & ประวัติ Log — กติกาหวย, โมเดล AI, ความจำลายมือ, บัญชีผู้ใช้ และประวัติว่าใครกดอะไร">
           <span class="nav-icon-badge nav-icon-slate" aria-hidden="true">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
               <line x1="4" y1="7" x2="20" y2="7" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
@@ -166,71 +178,67 @@
               <circle cx="15" cy="17" r="2.8" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="2" />
             </svg>
           </span>
-          <span class="nav-text">7. ตั้งค่า & ประวัติ Log</span>
+          <span class="nav-text">8. ตั้งค่า & ประวัติ Log</span>
         </button>
       </nav>
+    </aside>
 
-      <!-- ส่วนท้ายแถบเมนู: สถานะ AI Robot • ปรับขนาดฟอนต์ • สลับโหมดสีสว่าง/มืด • ข้อมูลผู้ใช้ -->
-      <div class="sidebar-footer sidebar-hide-on-collapse">
-        <div id="antigravityStatusSidebarPill" class="ai-robot-pill state-active" onclick="switchTab('tab-template'); switchSettingsSubTab('sub-ai');"
-          title="สถานะระบบ AI อ่านโพยอัตโนมัติ (คลิกเพื่อตั้งค่า)">
-          <div class="ai-robot-canvas-wrap">
-            <canvas id="aiRobotPixelCanvas" width="32" height="32" class="ai-robot-canvas"></canvas>
-          </div>
-          <div class="ai-robot-hud">
-            <div class="ai-robot-title-row">
-              <span class="ai-robot-dot" id="aiRobotDot"></span>
-              <span id="aiRobotStatusLabel">AI Active</span>
-              <span id="aiRobotQueueBadge" class="badge-50 hidden" style="font-size:10px;padding:1px 5px;margin-left:auto;"></span>
+    <!-- ================================================================= -->
+    <!-- พื้นที่ทำงานหลักด้านขวา (แถบเครื่องมือบนสุด + KPI + เนื้อหาแต่ละหน้า) -->
+    <!-- ================================================================= -->
+    <div class="app-workspace">
+      <header id="workspaceTopbar" class="workspace-topbar no-print">
+        <div class="workspace-topbar-left">
+          <div id="antigravityStatusSidebarPill" class="ai-robot-pill state-active" onclick="switchTab('tab-template'); switchSettingsSubTab('sub-ai');"
+            title="สถานะระบบ AI อ่านโพยอัตโนมัติ (คลิกเพื่อตั้งค่า)">
+            <div class="ai-robot-canvas-wrap">
+              <canvas id="aiRobotPixelCanvas" width="32" height="32" class="ai-robot-canvas"></canvas>
             </div>
-            <div class="ai-robot-sub" id="aiRobotStatusSub">พร้อมอ่านโพยอัตโนมัติ</div>
-            <div id="lineQuotaGaugeWrap" class="line-quota-gauge hidden" title="ระดับโควต้าส่งข้อความ LINE OA คงเหลือเดือนนี้">
-              <span class="line-quota-tag">LINE</span>
-              <div id="lineQuotaTrack" class="line-quota-track" role="progressbar" aria-label="ระดับโควต้า LINE OA คงเหลือ">
-                <div id="lineQuotaFill" class="line-quota-fill level-ok" style="width:100%;"></div>
+            <div class="ai-robot-hud">
+              <div class="ai-robot-title-row">
+                <span class="ai-robot-dot" id="aiRobotDot"></span>
+                <span id="aiRobotStatusLabel">AI Active</span>
+                <span id="aiRobotQueueBadge" class="badge-50 hidden" style="font-size:10px;padding:1px 5px;margin-left:auto;"></span>
+              </div>
+              <div class="ai-robot-sub" id="aiRobotStatusSub">พร้อมอ่านโพยอัตโนมัติ</div>
+              <div id="lineQuotaGaugeWrap" class="line-quota-gauge hidden" title="ระดับโควต้าส่งข้อความ LINE OA คงเหลือเดือนนี้">
+                <span class="line-quota-tag">LINE</span>
+                <div id="lineQuotaTrack" class="line-quota-track" role="progressbar" aria-label="ระดับโควต้า LINE OA คงเหลือ">
+                  <div id="lineQuotaFill" class="line-quota-fill level-ok" style="width:100%;"></div>
+                </div>
               </div>
             </div>
           </div>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
-          <span style="font-size:11px;color:var(--text-muted);">โหมดสีหน้าจอ:</span>
-          <button type="button" class="btn btn-outline btn-sm" id="btnThemeToggle" onclick="toggleThemeMode()" style="padding:2px 8px;font-size:11px;">
-            🌙 โหมดมืด
-          </button>
-        </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:4px;">
-          <span style="font-size:11px;color:var(--text-muted);">ขนาดฟอนต์:</span>
-          <div class="font-scale-controls" role="group" aria-label="ปรับขนาดตัวอักษร">
+
+        <div class="workspace-topbar-right">
+          <div class="topbar-control-group" title="โหมดสีหน้าจอ">
+            <button type="button" class="btn btn-outline btn-sm" id="btnThemeToggle" onclick="toggleThemeMode()" style="padding:4px 10px;font-size:11.5px;">
+              🌙 โหมดมืด
+            </button>
+          </div>
+          <div class="topbar-control-group font-scale-controls" role="group" aria-label="ปรับขนาดตัวอักษร" title="ปรับขนาดฟอนต์">
             <button type="button" class="btn btn-outline btn-sm" id="btnFontDec" onclick="stepFontScale(-1)" title="ลดขนาดตัวอักษร">A-</button>
             <button type="button" class="btn btn-ghost btn-sm" id="btnFontReset" onclick="applyFontScale('100', true)" title="รีเซ็ตขนาดฟอนต์เป็น 100%">100%</button>
             <button type="button" class="btn btn-outline btn-sm" id="btnFontInc" onclick="stepFontScale(1)" title="ขยายขนาดตัวอักษร">A+</button>
           </div>
-        </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:4px;">
-          <span style="font-size:11px;color:var(--text-muted);">แบบฟอนต์:</span>
-          <button type="button" class="btn btn-outline btn-sm" id="btnFontFamilyToggle" onclick="toggleFontFamily()" style="padding:2px 8px;font-size:11px;" title="สลับแบบฟอนต์: กลมมน (Mitr), ไม่มีหัว (Noto), มีหัว (Sarabun)">
-            ✨ กลมมน (Mitr)
-          </button>
-        </div>
-        <div style="background:var(--bg-input);border:1px solid var(--border);border-radius:14px;padding:7px 10px;display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <div class="sidebar-user-trigger" onclick="if(currentUser?.id) openEditUserModal(currentUser.id)" title="คลิกเพื่อแก้ไขข้อมูลและรูปโปรไฟล์ของฉัน">
-            <span id="currentUserAvatar" class="user-avatar user-avatar-sm">👑</span>
-            <div style="min-width:0;">
-              <div style="font-size:10px;color:var(--text-muted);line-height:1.1;">ผู้ใช้งานขณะนี้:</div>
-              <div id="currentUserDisplayName" style="font-size:11.5px;font-weight:700;color:var(--text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">เฮียเจ้าของระบบ</div>
+          <div class="topbar-control-group">
+            <button type="button" class="btn btn-outline btn-sm" id="btnFontFamilyToggle" onclick="toggleFontFamily()" style="padding:4px 10px;font-size:11.5px;" title="สลับแบบฟอนต์: กลมมน (Mitr), ไม่มีหัว (Noto), มีหัว (Sarabun)">
+              ✨ กลมมน (Mitr)
+            </button>
+          </div>
+          <div class="topbar-user-pill">
+            <div class="sidebar-user-trigger" onclick="if(currentUser?.id) openEditUserModal(currentUser.id)" title="คลิกเพื่อแก้ไขข้อมูลและรูปโปรไฟล์ของฉัน">
+              <span id="currentUserAvatar" class="user-avatar user-avatar-sm">👑</span>
+              <div style="min-width:0;">
+                <div style="font-size:9.5px;color:var(--text-muted);line-height:1.1;">ผู้ใช้งาน:</div>
+                <div id="currentUserDisplayName" style="font-size:12px;font-weight:700;color:var(--text-main);max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">เฮียเจ้าของระบบ</div>
+              </div>
             </div>
-          </div>
-          <div style="display:flex;align-items:center;gap:2px;flex-shrink:0;">
-            <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px;font-size:10.5px;flex-shrink:0;color:var(--danger);" onclick="logoutSession()" title="ออกจากระบบ">ออกจากระบบ</button>
+            <button type="button" class="btn btn-ghost btn-sm" style="padding:3px 9px;font-size:11px;flex-shrink:0;color:var(--danger);" onclick="logoutSession()" title="ออกจากระบบ">ออกจากระบบ</button>
           </div>
         </div>
-      </div>
-    </aside>
-
-    <!-- ================================================================= -->
-    <!-- พื้นที่ทำงานหลักด้านขวา (KPI ด้านบนสุด + เนื้อหาแต่ละหน้าต่อเนื่องกัน) -->
-    <!-- ================================================================= -->
-    <div class="app-workspace">
+      </header>
       <!-- แถบสรุปภาพรวมของงวดนี้ (4 การ์ดใหญ่ สมดุลเต็มความกว้างด้านบน) -->
       <section id="topSummaryKpiStrip" class="kpi-strip no-print">
         <div class="kpi-card" title="จำนวนเด็กโพยและจำนวนรอบบิลทั้งหมดที่ส่งเข้ามาในงวดนี้">
@@ -990,7 +998,105 @@
     </section>
 
     <!-- ================================================================= -->
-    <!-- แท็บที่ 7: ตั้งค่าระบบ (แยกเมนูย่อย 5 หมวดอย่างเป็นระเบียบ)          -->
+    <!-- แท็บที่ 7: เคลียร์เงิน & ตรวจสลิปโอนเงินจากลูกค้า                     -->
+    <!-- ================================================================= -->
+    <section id="tab-payments" class="tab-panel no-print">
+      <div class="kpi-strip" style="padding:0 0 16px 0;">
+        <div class="kpi-card">
+          <div class="kpi-title">🧾 ยอดสุทธิต้องเคลียร์ในงวด</div>
+          <div class="kpi-value" id="payKpiNetDue">0 ฿</div>
+          <div class="kpi-sub" id="payKpiNetDueSub">ยอดซื้อ (ยืนยันแล้ว) หักยอดถูกรางวัล</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">⏳ สลิปรอแอดมินยืนยัน</div>
+          <div class="kpi-value highlight-warn" id="payKpiPending">0 รายการ</div>
+          <div class="kpi-sub" id="payKpiPendingSub">รวมทั้งหมดทุกงวด 0 รายการ</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">✅ รับเงินยืนยันแล้ว</div>
+          <div class="kpi-value text-success" id="payKpiConfirmed">0 ฿</div>
+          <div class="kpi-sub" id="payKpiConfirmedSub">เคลียร์ยอดครบ 0 / 0 คน</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-title">💰 คงเหลือค้างจ่ายรวม</div>
+          <div class="kpi-value" style="color:var(--danger);" id="payKpiRemaining">0 ฿</div>
+          <div class="kpi-sub" id="payKpiRemainingSub">ยอดที่ต้องเก็บเพิ่มจากลูกสาย</div>
+        </div>
+      </div>
+
+      <!-- แจ้งเตือนงวดอื่นที่มียอดค้างหรือสลิปรอตรวจ (เชื่อมข้ามงวด 1 คลิก) -->
+      <div id="payOtherDrawsNotice" class="validation-banner warn hidden" style="margin-bottom:14px;"></div>
+
+      <!-- คิวสลิปโอนเงินรอแอดมินยืนยัน -->
+      <div class="card" id="pendingPaymentsCard" style="margin-bottom:16px;">
+        <div class="card-header">
+          <div>
+            <h2>⏳ สลิปโอนเงินรอแอดมินกดยืนยัน (ตรวจอัตโนมัติจาก LINE / อัปโหลด)</h2>
+            <p class="text-muted">AI อ่านยอดเงิน, ธนาคาร, เวลา และเลขที่อ้างอิงให้แล้ว — ตรวจสอบกับแอปธนาคารและกด "✅ ยืนยันรับเงิน"</p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" onclick="openManualPaymentModal()">+ บันทึกรับเงิน / แนบสลิป</button>
+        </div>
+        <div id="pendingPaymentsList"></div>
+      </div>
+
+      <!-- ตารางสรุปการเคลียร์เงินรายคนทั้งงวด -->
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header">
+          <div>
+            <h3>📒 ตารางสรุปยอดเคลียร์เงินรายคน (งวดที่เลือก)</h3>
+            <p class="text-muted">คำนวณ: ยอดซื้อที่ยืนยันแล้ว − เงินถูกรางวัล − ยอดโอนที่ยืนยันแล้ว = คงเหลือค้างจ่าย</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="openManualPaymentModal()">+ บันทึกรับเงิน / เงินสด</button>
+            <button type="button" class="btn btn-outline btn-sm" onclick="exportPaymentsExcel()">📊 Export Excel เคลียร์เงิน</button>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <input type="text" id="paymentSearchInput" class="input-search" style="flex:1;min-width:180px;font-size:13px;" placeholder="🔎 ค้นหาชื่อเด็กโพย / ลูกค้า..." oninput="renderPaymentsTab()" />
+          <div class="filter-chips" style="width:auto;">
+            <button type="button" class="chip active" data-payfilter="all" onclick="setPaymentFilter('all', this)">ทั้งหมด</button>
+            <button type="button" class="chip" data-payfilter="unpaid" onclick="setPaymentFilter('unpaid', this)">🔴 ค้างจ่าย</button>
+            <button type="button" class="chip" data-payfilter="pending_verify" onclick="setPaymentFilter('pending_verify', this)">⏳ รอยืนยันสลิป</button>
+            <button type="button" class="chip" data-payfilter="settled" onclick="setPaymentFilter('settled', this)">✅ ครบแล้ว</button>
+            <button type="button" class="chip" data-payfilter="payout_due" onclick="setPaymentFilter('payout_due', this)">💸 เราต้องโอนคืน</button>
+          </div>
+        </div>
+
+        <div class="table-scroll" style="max-height:460px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ชื่อเด็กโพย / ลูกค้า</th>
+                <th class="num-col">ยอดซื้อ (ยืนยันแล้ว)</th>
+                <th class="num-col">หักถูกรางวัล</th>
+                <th class="num-col">ยอดสุทธิ</th>
+                <th class="num-col">โอนแล้ว</th>
+                <th class="num-col">รอตรวจ</th>
+                <th class="num-col">คงเหลือค้างจ่าย</th>
+                <th>สถานะ</th>
+                <th>จัดการ</th>
+              </tr>
+            </thead>
+            <tbody id="runnerSettlementTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ประวัติรายการสลิปและรับเงินทั้งหมดในงวด -->
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h3>🧾 ประวัติสลิปโอนเงิน &amp; รายการรับเงินในงวดนี้</h3>
+            <p class="text-muted">คลิกที่รูปสลิปเพื่อขยายดูขนาดเต็มได้ตลอดเวลา</p>
+          </div>
+        </div>
+        <div id="paymentHistoryList"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================= -->
+    <!-- แท็บที่ 8: ตั้งค่าระบบ (แยกเมนูย่อย 5 หมวดอย่างเป็นระเบียบ)          -->
     <!-- ================================================================= -->
     <section id="tab-template" class="tab-panel">
       <div class="settings-layout no-print">
@@ -1104,6 +1210,11 @@
                   <input type="number" id="settingAutoOpenDrawDaysAfter" class="input" min="0" max="7" step="1" value="2" />
                   <small class="text-muted">เช่น 2 วัน ➔ หลังหวยออกวันที่ 1 ระบบจะเปิดและสลับไปงวดวันที่ 16 อัตโนมัติในวันที่ 3 (ยังคงกดกลับไปดูงวดเก่าได้)</small>
                 </div>
+              </div>
+
+              <div class="form-group" style="margin-top:8px;">
+                <label>🏦 ชื่อบัญชีผู้รับเงินหลักของเรา (ใช้ช่วยเช็คสลิปโอนเงินอัตโนมัติ — ไม่บังคับ):</label>
+                <input type="text" id="settingExpectedBankReceiverName" class="input" placeholder="เช่น วิยดา บุญเป็ง (ถ้าชื่อผู้รับบนสลิปไม่ตรง ระบบจะแจ้งเตือนให้ตรวจเป็นพิเศษ)" />
               </div>
             </div>
           </div>
@@ -1507,7 +1618,94 @@
     </div>
   </div>
 
+  <!-- หน้าต่างบันทึกรับเงิน / แนบสลิปด้วยตนเอง -->
+  <div id="manualPaymentModalOverlay" class="modal-overlay hidden no-print" onclick="if(event.target===this) closeManualPaymentModal()">
+    <div class="modal-card upload-slip-modal-card" style="max-width:560px;">
+      <div class="card-header" style="margin-bottom:12px;">
+        <div>
+          <h3>💳 บันทึกรับเงิน / แนบสลิปโอนเงิน</h3>
+          <p class="text-muted">บันทึกการรับเงินสด หรือแนบสลิปโอนเงินเพื่อเคลียร์ยอดลูกค้ารายงวด</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeManualPaymentModal()">✕ ปิด</button>
+      </div>
+
+      <div class="upload-form">
+        <div class="form-group">
+          <label>ชื่อเด็กโพย / ลูกค้า:</label>
+          <input type="text" id="manualPayCustomerInput" class="input" placeholder="พิมพ์ชื่อ หรือคลิกเลือกลูกค้าเก่าด้านล่าง" />
+          <div id="manualPayQuickCustomerChips" style="display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;"></div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label>ผูกเข้ากับงวดหวย:</label>
+            <select id="manualPayDrawSelect" class="input"></select>
+          </div>
+          <div class="form-group">
+            <label>ยอดเงินที่รับ (บาท):</label>
+            <input type="number" id="manualPayAmountInput" class="input" min="1" step="0.01" placeholder="เช่น 10000" />
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label>ช่องทาง / ธนาคาร:</label>
+            <select id="manualPayBankSelect" class="input">
+              <option value="SCB">SCB (ไทยพาณิชย์)</option>
+              <option value="KBank">KBank (กสิกรไทย)</option>
+              <option value="KTB">KTB (กรุงไทย)</option>
+              <option value="BBL">BBL (กรุงเทพ)</option>
+              <option value="BAY">BAY (กรุงศรี)</option>
+              <option value="TTB">TTB (ทีทีบี)</option>
+              <option value="GSB">GSB (ออมสิน)</option>
+              <option value="PromptPay">PromptPay</option>
+              <option value="เงินสด">💵 เงินสด</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>เลขที่อ้างอิงสลิป (ถ้ามี):</label>
+            <input type="text" id="manualPayRefInput" class="input" placeholder="เว้นว่างได้สำหรับเงินสด" />
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label>วันที่โอน/รับเงิน:</label>
+            <input type="date" id="manualPayDateInput" class="input" />
+          </div>
+          <div class="form-group">
+            <label>หมายเหตุ:</label>
+            <input type="text" id="manualPayNoteInput" class="input" placeholder="เช่น โอนมัดจำ / ปิดยอดงวด 1 ธ.ค." />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>แนบรูปสลิปหลักฐาน (ไม่บังคับ):</label>
+          <input type="file" id="manualPaySlipFileInput" accept="image/*" class="input" onchange="previewManualPaySlip(this)" />
+          <div id="manualPaySlipPreviewWrap" class="hidden" style="margin-top:8px;text-align:center;">
+            <img id="manualPaySlipPreviewImg" style="max-height:180px;border-radius:12px;border:1px solid var(--border);" alt="ตัวอย่างสลิป" />
+          </div>
+        </div>
+
+        <div class="btn-group-full">
+          <button type="button" class="btn btn-primary btn-lg" onclick="submitManualPayment()">✅ บันทึกและยืนยันรับเงิน</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- หน้าต่างขยายดูรูปสลิปโอนเงิน -->
+  <div id="paymentSlipPreviewOverlay" class="modal-overlay hidden no-print" onclick="if(event.target===this) closePaymentSlipPreview()">
+    <div class="modal-card" style="max-width:480px;text-align:center;">
+      <div class="card-header" style="margin-bottom:10px;">
+        <h3 id="paymentSlipPreviewCaption" style="font-size:14px;">หลักฐานสลิปโอนเงิน</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closePaymentSlipPreview()">✕ ปิด</button>
+      </div>
+      <img id="paymentSlipPreviewImg" style="max-width:100%;max-height:74vh;border-radius:14px;border:1px solid var(--border);" alt="สลิปโอนเงิน" />
+    </div>
+  </div>
+
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261205_96"></script>
+  <script src="/app.js?v=20261205_97"></script>
 </body>
 </html>

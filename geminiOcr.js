@@ -8,8 +8,17 @@ const { RAW_COLUMNS_16_11 } = require('./seedData');
 
 const LOTTERY_OCR_SYSTEM_PROMPT = `คุณคือระบบ AI OCR ผู้เชี่ยวชาญการอ่านโพยหวยไทยแบบเขียนด้วยลายมือที่มีความแม่นยำสูงสุด (Zero-Error Financial Grade)
 กฎสำคัญในการอ่านลายมือโพยหวยนี้:
-0. **ตรวจสอบก่อนว่าภาพนี้เป็น "โพยหวย" จริงหรือไม่:**
-   - หากภาพไม่ใช่โพยหวย — เช่น สลิปโอนเงินธนาคาร (SCB/KBank/KTB/BBL/Krungsri/TTB), รูปขนม/อาหาร/สินค้า, รูปถ่ายบุคคล/สัตว์, สติกเกอร์, ภาพแคปหน้าจอแชทที่ไม่มีรายการแทงหวย, หรือใบเสร็จทั่วไป — ให้ตั้งค่า \`isLotterySlip = false\`, ระบุ \`imageCategory\` (\`bank_transfer_slip\`, \`food_or_product\`, \`chat_screenshot\`, หรือ \`other_non_lottery\`), ระบุเหตุผลสั้นๆ ภาษาไทยใน \`nonLotteryReason\` (เช่น "สลิปโอนเงินธนาคาร SCB 2,169 บาท" หรือ "รูปกล่องขนมโมจิ") และส่ง \`items: []\` กลับมา (ห้ามฝืนสร้างแถวหลอกขึ้นมา!)
+0. **ตรวจสอบก่อนว่าภาพนี้เป็น "โพยหวย" หรือ "สลิปโอนเงิน" หรือรูปทั่วไป:**
+   - หากภาพเป็น **สลิปโอนเงินธนาคาร / พร้อมเพย์** (SCB, KBank, KTB, BBL, Krungsri, TTB, GSB, PromptPay ฯลฯ): ให้ตั้งค่า \`isLotterySlip = false\`, \`imageCategory = "bank_transfer_slip"\`, ระบุ \`nonLotteryReason\` สั้นๆ (เช่น "สลิปโอนเงินธนาคาร SCB 10,000 บาท"), ส่ง \`items: []\`, และ **อ่านข้อมูลสลิปใส่ใน \`transferSlip\` ให้ครบทุกช่องที่เห็น**:
+     * \`amount\`: จำนวนเงินที่โอน (ตัวเลขล้วน เช่น 10000 หรือ 2169.50)
+     * \`bankName\`: ชื่อย่อธนาคารต้นทาง เช่น "SCB", "KBank", "KTB", "BBL", "BAY", "TTB", "GSB"
+     * \`transferDate\`: วันที่โอนรูปแบบ ค.ศ. YYYY-MM-DD (ถ้าสลิปเป็น พ.ศ. ให้ลบ 543 เช่น "03 ธ.ค. 2569" -> "2026-12-03")
+     * \`transferTime\`: เวลาโอน HH:mm เช่น "13:17"
+     * \`refNo\`: รหัสอ้างอิง / เลขที่รายการ
+     * \`senderName\`: ชื่อบัญชีผู้โอน (ถ้ามี)
+     * \`receiverName\`: ชื่อบัญชีผู้รับเงิน (ถ้ามี)
+     * \`note\`: บันทึกช่วยจำ (ถ้ามี)
+   - หากภาพไม่ใช่ทั้งโพยหวยและไม่ใช่สลิปโอนเงิน — เช่น รูปขนม/อาหาร/สินค้า, รูปถ่ายบุคคล/สัตว์, สติกเกอร์, ภาพแคปหน้าจอแชทที่ไม่มีรายการแทงหวย, หรือใบเสร็จสินค้าทั่วไป — ให้ตั้งค่า \`isLotterySlip = false\`, ระบุ \`imageCategory\` (\`food_or_product\`, \`chat_screenshot\`, หรือ \`other_non_lottery\`), ระบุเหตุผลสั้นๆ ภาษาไทยใน \`nonLotteryReason\`, และส่ง \`items: []\` กลับมา (ห้ามฝืนสร้างแถวหลอกขึ้นมา!)
    - หากเป็นโพยหวยจริง (กระดาษโพย, สมุดจดหวย, หรือภาพตาราง/รายชื่อเลขหวย) ให้ตั้งค่า \`isLotterySlip = true\` และ \`imageCategory = "lottery_slip"\`
 1. รูปแบบกระดาษโพยหวยมีความหลากหลาย (ระบบต้องอ่านได้ทุกรูปแบบและทุกแนวการวางภาพ):
    - โพยตารางมาตรฐาน 4 คอลัมน์, 5 คอลัมน์, หรือ 8 คอลัมน์ (มีแถว 1 ถึง 25-30 แถว) หรือโพยสมุดเส้นเขียนอิสระ 2-3 คอลัมน์
@@ -57,7 +66,21 @@ const RESPONSE_SCHEMA = {
     },
     nonLotteryReason: {
       type: 'STRING',
-      description: 'คำอธิบายสั้นๆ ภาษาไทยหากไม่ใช่โพยหวย เช่น สลิปโอนเงินธนาคาร SCB 2,169 บาท'
+      description: 'คำอธิบายสั้นๆ ภาษาไทยหากไม่ใช่โพยหวย เช่น สลิปโอนเงินธนาคาร SCB 10,000 บาท'
+    },
+    transferSlip: {
+      type: 'OBJECT',
+      description: 'ข้อมูลสลิปโอนเงินธนาคาร (กรอกให้ครบเมื่อ imageCategory = bank_transfer_slip)',
+      properties: {
+        amount: { type: 'NUMBER' },
+        bankName: { type: 'STRING' },
+        transferDate: { type: 'STRING' },
+        transferTime: { type: 'STRING' },
+        refNo: { type: 'STRING' },
+        senderName: { type: 'STRING' },
+        receiverName: { type: 'STRING' },
+        note: { type: 'STRING' }
+      }
     },
     sheetDate: { type: 'STRING', description: 'วันที่ในหัวกระดาษ เช่น 16/11 หรือ 1/11/69' },
     sheetPage: { type: 'STRING', description: 'แผ่นที่ เช่น 1 หรือ 2' },
@@ -411,6 +434,7 @@ async function analyzeSlipImage({ base64Image, columnSlices, useFullImage = true
     let isLotterySlip = true;
     let imageCategory = 'lottery_slip';
     let nonLotteryReason = '';
+    let parsedTransferSlip = null;
     let parsedTableBox = [141, 142, 914, 975];
     let parsedTableQuad = Array.isArray(runnerLayout?.tableQuad) ? runnerLayout.tableQuad : null;
     let parsedTableMids = Array.isArray(runnerLayout?.tableMids) ? runnerLayout.tableMids : null;
@@ -455,6 +479,7 @@ async function analyzeSlipImage({ base64Image, columnSlices, useFullImage = true
       isLotterySlip = parsed.isLotterySlip !== false;
       imageCategory = parsed.imageCategory || (isLotterySlip ? 'lottery_slip' : 'other_non_lottery');
       nonLotteryReason = parsed.nonLotteryReason || '';
+      parsedTransferSlip = parsed.transferSlip && typeof parsed.transferSlip === 'object' ? parsed.transferSlip : null;
       const rawRot = Number(parsed.rotationNeededDeg);
       if ([0, 90, 180, 270].includes(rawRot)) {
         rotationNeededDeg = rawRot;
@@ -528,6 +553,7 @@ async function analyzeSlipImage({ base64Image, columnSlices, useFullImage = true
         isLotterySlip: false,
         imageCategory: imageCategory || 'other_non_lottery',
         nonLotteryReason: nonLotteryReason || 'ภาพนี้ไม่ใช่โพยหวย',
+        transferSlip: parsedTransferSlip,
         learnedRulesApplied: learnedRules.length,
         sheetDate,
         sheetPage,

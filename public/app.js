@@ -442,6 +442,9 @@ function renderActiveTabOnly(tabId) {
     case 'tab-winners':
       renderWinnersTab();
       break;
+    case 'tab-payments':
+      renderPaymentsTab();
+      break;
     case 'tab-template':
       renderLearnedRules();
       populateSettingsForm();
@@ -465,7 +468,7 @@ function switchTab(tabId) {
   if (btn) btn.classList.add('active');
 
   const topKpiStrip = document.getElementById('topSummaryKpiStrip');
-  if (topKpiStrip) topKpiStrip.classList.toggle('hidden', tabId === 'tab-inspector');
+  if (topKpiStrip) topKpiStrip.classList.toggle('hidden', tabId === 'tab-inspector' || tabId === 'tab-payments');
 
   if (tabId !== 'tab-inspector' && inspectorFullscreen) {
     inspectorFullscreen = false;
@@ -575,6 +578,15 @@ function connectRealtimeEvents() {
       scheduleRealtimeRefresh();
     });
 
+    es.addEventListener('payment_received', ev => {
+      try {
+        const d = JSON.parse(ev.data || '{}');
+        const amtStr = d.amount ? `${Number(d.amount).toLocaleString()} ฿` : '';
+        showToast(`💳 พบสลิปโอนเงิน ${d.bankName || ''} ${amtStr} จาก "${d.customerName || 'ลูกค้า'}" (รอแอดมินยืนยันในแท็บ 7)`);
+      } catch {}
+      scheduleRealtimeRefresh();
+    });
+
     es.addEventListener('state_updated', () => {
       scheduleRealtimeRefresh();
     });
@@ -610,7 +622,7 @@ async function fetchAppState(drawIdParam = '') {
 
   renderHeaderAndKpis();
   updateLineUnreadSidebarBadge();
-  for (const tid of ['tab-dashboard', 'tab-inspector', 'tab-restricted', 'tab-layoff', 'tab-line', 'tab-winners', 'tab-template']) {
+  for (const tid of ['tab-dashboard', 'tab-inspector', 'tab-restricted', 'tab-layoff', 'tab-line', 'tab-winners', 'tab-payments', 'tab-template']) {
     dirtyTabs.add(tid);
   }
   renderActiveTabOnly(activeTabId);
@@ -760,6 +772,13 @@ function renderHeaderAndKpis() {
   if (badgeRev) {
     badgeRev.textContent = unapprovedCount;
     badgeRev.style.display = unapprovedCount > 0 ? 'inline-block' : 'none';
+  }
+
+  const badgePay = document.getElementById('badgePendingPayments');
+  if (badgePay) {
+    const pendingPayCount = Number(appState.paymentSummary?.pendingCountAllDraws) || 0;
+    badgePay.textContent = pendingPayCount;
+    badgePay.style.display = pendingPayCount > 0 ? 'inline-block' : 'none';
   }
 
   updateLineUnreadSidebarBadge();
@@ -5991,7 +6010,11 @@ function renderUploadQuickCustomerChips(threads) {
   const names = [];
   for (const t of threads) {
     if (t.customerName && !names.includes(t.customerName)) names.push(t.customerName);
-    if (names.length >= 8) break;
+    if (names.length >= 10) break;
+  }
+  for (const kn of appState.knownCustomers || []) {
+    if (kn && kn !== 'ทุกสาย (Global)' && !names.includes(kn)) names.push(kn);
+    if (names.length >= 10) break;
   }
   const chipsHtml = [
     `<button type="button" class="chip" style="padding:2px 7px;font-size:10.5px;" onclick="document.getElementById('uploadCustomerName').value='ทุกสาย (Global)'">🌐 ทุกสาย (Global)</button>`,
@@ -6701,6 +6724,14 @@ async function runDirectOcrUpload() {
     });
     const data = await res.json();
     await fetchAppState();
+
+    if (data.isPaymentSlip) {
+      clearUploadPreviewImage(true);
+      closeUploadSlipModal();
+      switchTab('tab-payments');
+      showToast(data.message || `💳 ตรวจพบสลิปโอนเงิน ${Number(data.payment?.amount || 0).toLocaleString()} บาท — บันทึกเข้าคิวรอตรวจในแท็บ 7 แล้ว`);
+      return;
+    }
 
     if (data.skippedNonLottery || !data.slip) {
       if (data.skippedNonLottery) {
@@ -7598,6 +7629,9 @@ function populateSettingsForm() {
     document.getElementById('settingAutoOpenDrawDaysAfter').value =
       Number.isFinite(Number(s.autoOpenDrawDaysAfter)) ? s.autoOpenDrawDaysAfter : 2;
   }
+  if (document.getElementById('settingExpectedBankReceiverName')) {
+    document.getElementById('settingExpectedBankReceiverName').value = s.expectedBankReceiverName || '';
+  }
 
   const secretFields = [
     {
@@ -7668,7 +7702,8 @@ async function saveSettingsFromForm() {
     autoOpenDrawDaysAfter: (() => {
       const v = Math.round(Number(document.getElementById('settingAutoOpenDrawDaysAfter')?.value));
       return Number.isFinite(v) ? Math.max(0, Math.min(7, v)) : 2;
-    })()
+    })(),
+    expectedBankReceiverName: document.getElementById('settingExpectedBankReceiverName')?.value?.trim() || ''
   };
 
   const newGeminiKey = document.getElementById('settingGeminiKey').value.trim();
@@ -7726,4 +7761,500 @@ function escapeJsArg(str) {
     .replace(/\n/g, '\\n')
     .replace(/</g, '\\u003c')
     .replace(/>/g, '\\u003e');
+}
+
+
+// ============================================================================
+// แท็บที่ 7: เคลียร์เงิน & ตรวจสลิปโอนเงินจากลูกค้า (Payment Settlement Dashboard)
+// ============================================================================
+let activePaymentFilter = 'all';
+let manualPaySlipBase64 = '';
+
+function setPaymentFilter(filter, btnEl) {
+  activePaymentFilter = filter || 'all';
+  document.querySelectorAll('[data-payfilter]').forEach(el => {
+    el.classList.toggle('active', el.getAttribute('data-payfilter') === activePaymentFilter);
+  });
+  if (btnEl) btnEl.classList.add('active');
+  renderPaymentsTab();
+}
+
+function getPaymentStatusBadgeHtml(status) {
+  switch (status) {
+    case 'settled':
+      return `<span class="pay-status-badge settled">✅ เคลียร์ครบ</span>`;
+    case 'partial':
+      return `<span class="pay-status-badge partial">⏳ จ่ายบางส่วน</span>`;
+    case 'pending_verify':
+      return `<span class="pay-status-badge pending_verify">🕒 มีสลิปรอตรวจ</span>`;
+    case 'payout_due':
+      return `<span class="pay-status-badge payout_due">💸 เราต้องโอนคืน</span>`;
+    default:
+      return `<span class="pay-status-badge unpaid">🔴 ยังไม่จ่าย</span>`;
+  }
+}
+
+function renderPaymentsTab() {
+  const ps = appState.paymentSummary || {};
+  const payments = appState.payments || [];
+  const settlements = appState.runnerSettlements || [];
+  const pendingAllByDraw = appState.pendingPaymentsByDraw || [];
+  const otherUnpaid = appState.otherDrawsUnpaidSummary || [];
+
+  const elNet = document.getElementById('payKpiNetDue');
+  if (elNet) elNet.textContent = `${(ps.totalNetDue || 0).toLocaleString()} ฿`;
+  const elNetSub = document.getElementById('payKpiNetDueSub');
+  if (elNetSub) {
+    elNetSub.textContent = ps.totalPayoutRefundDue > 0
+      ? `หักรางวัลแล้ว (ต้องโอนคืนลูกสาย ${(ps.totalPayoutRefundDue || 0).toLocaleString()} ฿)`
+      : `งวด: ${appState.currentDraw?.title || '-'}`;
+  }
+
+  const elPend = document.getElementById('payKpiPending');
+  if (elPend) elPend.textContent = `${ps.pendingCountInDraw || 0} รายการ (${(ps.totalPendingAmount || 0).toLocaleString()} ฿)`;
+  const elPendSub = document.getElementById('payKpiPendingSub');
+  if (elPendSub) {
+    elPendSub.textContent = `รวมสลิปรอตรวจทุกงวด ${ps.pendingCountAllDraws || 0} รายการ`;
+  }
+
+  const elConf = document.getElementById('payKpiConfirmed');
+  if (elConf) elConf.textContent = `${(ps.totalConfirmedPaid || 0).toLocaleString()} ฿`;
+  const elConfSub = document.getElementById('payKpiConfirmedSub');
+  if (elConfSub) {
+    elConfSub.textContent = `เคลียร์ยอดครบ ${ps.settledRunnersCount || 0} / ${ps.totalRunnersCount || 0} คน`;
+  }
+
+  const elRem = document.getElementById('payKpiRemaining');
+  if (elRem) elRem.textContent = `${(ps.totalRemainingDue || 0).toLocaleString()} ฿`;
+  const elRemSub = document.getElementById('payKpiRemainingSub');
+  if (elRemSub) {
+    elRemSub.textContent = ps.totalRemainingDue > 0
+      ? 'ยอดค้างเก็บจากลูกค้าหลังหักสลิปที่ยืนยันแล้ว'
+      : 'เก็บยอดค้างในงวดนี้ครบแล้ว 🎉';
+  }
+
+  // Cross-draw carryover / pending banner so users on a fresh draw see unpaid or pending slips in past draws
+  const otherNotice = document.getElementById('payOtherDrawsNotice');
+  if (otherNotice) {
+    const otherPending = pendingAllByDraw.filter(d => d.drawId !== appState.currentDrawId);
+    if (otherPending.length > 0 || otherUnpaid.length > 0) {
+      otherNotice.classList.remove('hidden');
+      const btns = [];
+      for (const op of otherPending) {
+        btns.push(
+          `<button type="button" class="other-draw-pill-btn" onclick="onSwitchDraw('${escapeJsArg(op.drawId)}')">💳 ${escapeHtml(op.drawTitle)}: สลิปรอตรวจ ${op.count} ใบ (${op.totalAmount.toLocaleString()} ฿) ➔</button>`
+        );
+      }
+      for (const ou of otherUnpaid) {
+        if (otherPending.some(op => op.drawId === ou.drawId)) continue;
+        btns.push(
+          `<button type="button" class="other-draw-pill-btn" onclick="onSwitchDraw('${escapeJsArg(ou.drawId)}')">📅 ${escapeHtml(ou.drawTitle)}: ค้างรับ ${ou.totalRemainingDue.toLocaleString()} ฿ (${ou.runnersCount} คน) ➔</button>`
+        );
+      }
+      otherNotice.innerHTML = `
+        <div style="flex:1;min-width:220px;">
+          <strong>📌 ข้อมูลค้างรับ / สลิปรอตรวจในงวดก่อน (เก็บประวัติครบทุกงวด):</strong>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">${btns.join('')}</div>
+        </div>
+      `;
+    } else {
+      otherNotice.classList.add('hidden');
+      otherNotice.innerHTML = '';
+    }
+  }
+
+  // Pending Slip Verification Queue
+  const pendingWrap = document.getElementById('pendingPaymentsList');
+  const pendingSlips = payments.filter(p => p.status === 'pending');
+  if (pendingWrap) {
+    if (pendingSlips.length === 0) {
+      pendingWrap.innerHTML = `<div class="text-muted" style="padding:14px;text-align:center;">✅ ไม่มีสลิปโอนเงินรอตรวจในงวดนี้ (เมื่อลูกค้าส่งสลิปเข้า LINE ระบบจะเด้งมาคิวนี้ทันที)</div>`;
+    } else {
+      const drawsOptionsHtml = (appState.draws || [])
+        .map(d => `<option value="${escapeHtml(d.id)}">${escapeHtml(d.title)}</option>`)
+        .join('');
+      pendingWrap.innerHTML = pendingSlips
+        .map(p => {
+          const warnTags = [];
+          if (p.isDuplicateRef) warnTags.push(`<span class="pay-status-badge unpaid">⚠️ รหัสอ้างอิงซ้ำ!</span>`);
+          if (p.receiverMismatch) warnTags.push(`<span class="pay-status-badge unpaid">⚠️ ชื่อผู้รับไม่ตรงบัญชีหลัก</span>`);
+          const cardWarnCls = p.isDuplicateRef || p.receiverMismatch ? ' has-warning' : '';
+          const thumbHtml = p.imageUrl
+            ? `<img src="${escapeHtml(p.imageUrl)}" class="payment-slip-thumb" alt="สลิป" onclick="openPaymentSlipPreview('${escapeJsArg(p.imageUrl)}', '${escapeJsArg(`${p.customerName} • ${p.bankName || ''} ${(p.amount || 0).toLocaleString()} ฿`)}')" title="คลิกเพื่อดูรูปสลิปขนาดใหญ่" />`
+            : `<div class="payment-slip-thumb" style="display:flex;align-items:center;justify-content:center;background:var(--bg-elevated);font-size:24px;">💳</div>`;
+          const dateTimeStr = [p.transferDate, p.transferTime].filter(Boolean).join(' ') || formatThaiDateTime(p.createdAt);
+
+          return `
+            <div class="pending-payment-card${cardWarnCls}" data-payid="${escapeHtml(p.id)}">
+              <div style="display:flex;gap:12px;align-items:flex-start;flex:1;min-width:250px;">
+                ${thumbHtml}
+                <div style="flex:1;min-width:0;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <strong style="font-size:15px;">👤 ${escapeHtml(p.customerName)}</strong>
+                    ${p.bankName ? `<span class="badge-ai">🏦 ${escapeHtml(p.bankName)}</span>` : ''}
+                    ${warnTags.join('')}
+                  </div>
+                  <div style="font-size:20px;font-weight:800;color:var(--primary);margin:2px 0;">
+                    ${(Number(p.amount) || 0).toLocaleString()} บาท
+                  </div>
+                  <div class="payment-meta-grid">
+                    <span>🕒 โอนเมื่อ: <strong>${escapeHtml(dateTimeStr)}</strong></span>
+                    ${p.senderName ? `<span>จาก: <strong>${escapeHtml(p.senderName)}</strong></span>` : ''}
+                    ${p.receiverName ? `<span>ไปยัง: <strong>${escapeHtml(p.receiverName)}</strong></span>` : ''}
+                    ${p.refNo ? `<span>Ref: <code>${escapeHtml(p.refNo)}</code></span>` : ''}
+                  </div>
+                  ${p.note ? `<div class="text-muted" style="margin-top:4px;">📝 ${escapeHtml(p.note)}</div>` : ''}
+                </div>
+              </div>
+
+              <div class="payment-confirm-controls">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+                  <div>
+                    <label class="small-label">ยอดจริง (฿):</label>
+                    <input type="number" id="payEditAmt_${escapeHtml(p.id)}" class="input" style="padding:5px 9px;font-size:13px;font-weight:700;" value="${Number(p.amount) || 0}" step="0.01" />
+                  </div>
+                  <div>
+                    <label class="small-label">ผูกงวด:</label>
+                    <select id="payEditDraw_${escapeHtml(p.id)}" class="input" style="padding:5px 8px;font-size:12px;">
+                      ${drawsOptionsHtml}
+                    </select>
+                  </div>
+                </div>
+                <div style="display:flex;gap:6px;margin-top:2px;">
+                  <button type="button" class="btn btn-success btn-sm" style="flex:1;" onclick="confirmPaymentSlip('${escapeJsArg(p.id)}')">✅ ยืนยันรับเงิน</button>
+                  <button type="button" class="btn btn-outline btn-sm" style="color:var(--danger);" onclick="rejectPaymentSlip('${escapeJsArg(p.id)}')">❌ ปฏิเสธ</button>
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      pendingSlips.forEach(p => {
+        const sel = document.getElementById(`payEditDraw_${p.id}`);
+        if (sel) sel.value = p.drawId || appState.currentDrawId;
+      });
+    }
+  }
+
+  // Per-Runner Settlement Table
+  const tbody = document.getElementById('runnerSettlementTableBody');
+  if (tbody) {
+    const q = (document.getElementById('paymentSearchInput')?.value || '').trim().toLowerCase();
+    const filtered = settlements.filter(r => {
+      if (q && !r.customerName.toLowerCase().includes(q)) return false;
+      if (activePaymentFilter === 'unpaid') return r.remainingDue > 0.01;
+      if (activePaymentFilter === 'pending_verify') return r.pendingCount > 0 || r.status === 'pending_verify';
+      if (activePaymentFilter === 'settled') return r.status === 'settled';
+      if (activePaymentFilter === 'payout_due') return r.remainingDue < -0.01;
+      return true;
+    });
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--text-muted);">ไม่พบรายการลูกค้าในตัวกรองนี้ (ลองดูยอดค้างจากงวดก่อน หรือกด "+ บันทึกรับเงิน")</td></tr>`;
+    } else {
+      tbody.innerHTML = filtered
+        .map(r => {
+          const remText = r.remainingDue > 0.01
+            ? `<strong style="color:var(--danger);">${r.remainingDue.toLocaleString()} ฿</strong>`
+            : r.remainingDue < -0.01
+              ? `<strong style="color:var(--info);">คืน ${Math.abs(r.remainingDue).toLocaleString()} ฿</strong>`
+              : `<strong style="color:var(--success);">0 ฿</strong>`;
+          const unappNote = r.unapprovedBet > 0
+            ? `<div class="text-muted" style="font-size:10.5px;">(รอยืนยันโพยอีก ${r.unapprovedBet.toLocaleString()} ฿)</div>`
+            : '';
+
+          return `
+            <tr>
+              <td>
+                <strong>👤 ${escapeHtml(r.customerName)}</strong>
+                <div class="text-muted" style="font-size:10.5px;">${r.slipCount} บิล${r.confirmedCount > 0 ? ` • รับเงิน ${r.confirmedCount} ครั้ง` : ''}</div>
+              </td>
+              <td class="num-col">${r.approvedBet.toLocaleString()} ฿${unappNote}</td>
+              <td class="num-col" style="color:var(--info);">${r.totalWinPrize > 0 ? `-${r.totalWinPrize.toLocaleString()} ฿` : '-'}</td>
+              <td class="num-col"><strong>${r.netBalanceDue.toLocaleString()} ฿</strong></td>
+              <td class="num-col" style="color:var(--success);font-weight:700;">${r.confirmedPaid.toLocaleString()} ฿</td>
+              <td class="num-col" style="color:var(--warning);">${r.pendingPaid > 0 ? `${r.pendingPaid.toLocaleString()} ฿` : '-'}</td>
+              <td class="num-col">${remText}</td>
+              <td>${getPaymentStatusBadgeHtml(r.status)}</td>
+              <td>
+                <button type="button" class="btn btn-outline btn-sm" onclick="openManualPaymentModal('${escapeJsArg(r.customerName)}', '${r.remainingDue > 0 ? r.remainingDue : ''}')">💳 รับเงิน</button>
+              </td>
+            </tr>
+          `;
+        })
+        .join('');
+    }
+  }
+
+  // Verified / Historical Slips List in This Draw
+  const histWrap = document.getElementById('paymentHistoryList');
+  if (histWrap) {
+    const nonPending = payments.filter(p => p.status !== 'pending');
+    if (nonPending.length === 0) {
+      histWrap.innerHTML = `<div class="text-muted" style="padding:14px;text-align:center;">ยังไม่มีประวัติสลิปที่ยืนยันแล้วหรือปฏิเสธในงวดนี้</div>`;
+    } else {
+      histWrap.innerHTML = nonPending
+        .map(p => {
+          const badge = p.status === 'confirmed'
+            ? `<span class="pay-status-badge settled">✅ ยืนยันแล้ว</span>`
+            : `<span class="pay-status-badge unpaid">❌ ปฏิเสธ (${escapeHtml(p.rejectReason || '-')})</span>`;
+          const thumb = p.imageUrl
+            ? `<img src="${escapeHtml(p.imageUrl)}" class="payment-slip-thumb" style="width:46px;height:58px;" alt="สลิป" onclick="openPaymentSlipPreview('${escapeJsArg(p.imageUrl)}', '${escapeJsArg(`${p.customerName} • ${p.bankName || ''} ${(p.amount || 0).toLocaleString()} ฿`)}')" />`
+            : `<div class="payment-slip-thumb" style="width:46px;height:58px;display:flex;align-items:center;justify-content:center;background:var(--bg-card);font-size:18px;">💵</div>`;
+
+          return `
+            <div class="payment-history-row">
+              <div style="display:flex;align-items:center;gap:10px;min-width:220px;flex:1;">
+                ${thumb}
+                <div>
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <strong>👤 ${escapeHtml(p.customerName)}</strong>
+                    ${badge}
+                    ${p.bankName ? `<span class="badge-ai">${escapeHtml(p.bankName)}</span>` : ''}
+                  </div>
+                  <div class="text-muted" style="margin-top:2px;">
+                    ${p.transferDate ? `${escapeHtml(p.transferDate)} ${escapeHtml(p.transferTime || '')}` : formatThaiDateTime(p.createdAt)}
+                    ${p.refNo ? ` • Ref: <code>${escapeHtml(p.refNo)}</code>` : ''}
+                    ${p.confirmedBy ? ` • ยืนยันโดย: ${escapeHtml(p.confirmedBy)}` : ''}
+                    ${p.note ? ` • 📝 ${escapeHtml(p.note)}` : ''}
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <strong style="font-size:17px;color:${p.status === 'confirmed' ? 'var(--success)' : 'var(--text-muted)'};${p.status === 'rejected' ? 'text-decoration:line-through;' : ''}">${(Number(p.amount) || 0).toLocaleString()} ฿</strong>
+                <button type="button" class="btn btn-ghost btn-sm" style="color:var(--danger);" onclick="deletePaymentRecord('${escapeJsArg(p.id)}')" title="ลบรายการนี้">🗑️</button>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+  }
+}
+
+async function confirmPaymentSlip(paymentId) {
+  const amtEl = document.getElementById(`payEditAmt_${paymentId}`);
+  const drawEl = document.getElementById(`payEditDraw_${paymentId}`);
+  const amount = amtEl ? Number(amtEl.value) : undefined;
+  const drawId = drawEl ? drawEl.value : undefined;
+
+  try {
+    const res = await fetch(`/api/payments/${encodeURIComponent(paymentId)}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount, drawId })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ไม่สามารถยืนยันสลิปได้'}`);
+      return;
+    }
+    await fetchAppState(appState.currentDrawId);
+    showToast(`✅ ยืนยันรับเงิน ${Number(data.payment?.amount || 0).toLocaleString()} บาท จาก "${data.payment?.customerName || ''}" เรียบร้อย!`);
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+  }
+}
+
+async function rejectPaymentSlip(paymentId) {
+  const reason = window.prompt('ระบุเหตุผลที่ปฏิเสธสลิปนี้ (เช่น สลิปซ้ำ / ยอดไม่เข้า):', 'ยอดเงินไม่เข้าบัญชี / สลิปซ้ำ');
+  if (reason === null) return;
+  try {
+    const res = await fetch(`/api/payments/${encodeURIComponent(paymentId)}/reject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ไม่สามารถปฏิเสธสลิปได้'}`);
+      return;
+    }
+    await fetchAppState(appState.currentDrawId);
+    showToast('🚫 ปฏิเสธสลิปโอนเงินเรียบร้อยแล้ว');
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+  }
+}
+
+async function deletePaymentRecord(paymentId) {
+  if (!window.confirm('ต้องการลบรายการรับเงิน / สลิปนี้ใช่ไหมครับ?')) return;
+  try {
+    const res = await fetch(`/api/payments/${encodeURIComponent(paymentId)}`, { method: 'DELETE' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ไม่สามารถลบรายการได้'}`);
+      return;
+    }
+    await fetchAppState(appState.currentDrawId);
+    showToast('🗑️ ลบรายการรับเงินเรียบร้อยแล้ว');
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+  }
+}
+
+function openManualPaymentModal(customerName = '', suggestedAmount = '') {
+  const overlay = document.getElementById('manualPaymentModalOverlay');
+  if (!overlay) return;
+
+  manualPaySlipBase64 = '';
+  const custEl = document.getElementById('manualPayCustomerInput');
+  const amtEl = document.getElementById('manualPayAmountInput');
+  const refEl = document.getElementById('manualPayRefInput');
+  const noteEl = document.getElementById('manualPayNoteInput');
+  const dateEl = document.getElementById('manualPayDateInput');
+  const drawSel = document.getElementById('manualPayDrawSelect');
+  const fileEl = document.getElementById('manualPaySlipFileInput');
+  const prevWrap = document.getElementById('manualPaySlipPreviewWrap');
+
+  if (custEl) custEl.value = customerName || '';
+  if (amtEl) amtEl.value = suggestedAmount ? String(suggestedAmount) : '';
+  if (refEl) refEl.value = '';
+  if (noteEl) noteEl.value = '';
+  if (dateEl) dateEl.value = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok' }).format(new Date());
+  if (fileEl) fileEl.value = '';
+  if (prevWrap) prevWrap.classList.add('hidden');
+
+  if (drawSel && Array.isArray(appState.draws)) {
+    drawSel.innerHTML = appState.draws
+      .map(d => `<option value="${escapeHtml(d.id)}" ${d.id === appState.currentDrawId ? 'selected' : ''}>${escapeHtml(d.title)}</option>`)
+      .join('');
+  }
+
+  const chipsWrap = document.getElementById('manualPayQuickCustomerChips');
+  if (chipsWrap) {
+    const names = Array.from(new Set([
+      ...(appState.customersInDraw || []).map(c => c.customerName),
+      ...(appState.knownCustomers || [])
+    ])).filter(n => n && n !== 'ทุกสาย (Global)').slice(0, 14);
+    chipsWrap.innerHTML = names
+      .map(n => `<button type="button" class="chip" style="padding:2px 8px;font-size:11px;" onclick="document.getElementById('manualPayCustomerInput').value='${escapeJsArg(n)}'">👤 ${escapeHtml(n)}</button>`)
+      .join('');
+  }
+
+  overlay.classList.remove('hidden');
+}
+
+function closeManualPaymentModal() {
+  const overlay = document.getElementById('manualPaymentModalOverlay');
+  if (overlay) overlay.classList.add('hidden');
+}
+
+async function previewManualPaySlip(inputEl) {
+  const file = inputEl?.files?.[0];
+  if (!file) return;
+  manualPaySlipBase64 = await fileToBase64(file);
+  const wrap = document.getElementById('manualPaySlipPreviewWrap');
+  const img = document.getElementById('manualPaySlipPreviewImg');
+  if (img) img.src = manualPaySlipBase64;
+  if (wrap) wrap.classList.remove('hidden');
+}
+
+async function submitManualPayment() {
+  const customerName = document.getElementById('manualPayCustomerInput')?.value?.trim() || '';
+  const drawId = document.getElementById('manualPayDrawSelect')?.value || appState.currentDrawId;
+  const amount = Number(document.getElementById('manualPayAmountInput')?.value || 0);
+  const bankName = document.getElementById('manualPayBankSelect')?.value || 'เงินสด';
+  const refNo = document.getElementById('manualPayRefInput')?.value?.trim() || '';
+  const transferDate = document.getElementById('manualPayDateInput')?.value || '';
+  const note = document.getElementById('manualPayNoteInput')?.value?.trim() || '';
+
+  if (!customerName) {
+    showToast('⚠️ กรุณาระบุชื่อลูกค้า/เด็กโพย');
+    return;
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    showToast('⚠️ กรุณาระบุจำนวนเงินมากกว่า 0 บาท');
+    return;
+  }
+
+  try {
+    const res = await fetch('/api/payments/manual', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName,
+        drawId,
+        amount,
+        bankName,
+        refNo,
+        transferDate,
+        note,
+        base64Image: manualPaySlipBase64
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ไม่สามารถบันทึกรับเงินได้'}`);
+      return;
+    }
+    closeManualPaymentModal();
+    await fetchAppState(appState.currentDrawId);
+    showToast(`✅ บันทึกรับเงิน ${amount.toLocaleString()} บาท จาก "${customerName}" เรียบร้อย!`);
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+  }
+}
+
+function openPaymentSlipPreview(imageUrl, caption = '') {
+  const overlay = document.getElementById('paymentSlipPreviewOverlay');
+  const img = document.getElementById('paymentSlipPreviewImg');
+  const cap = document.getElementById('paymentSlipPreviewCaption');
+  if (!overlay || !img) return;
+  img.src = imageUrl;
+  if (cap) cap.textContent = caption || 'หลักฐานสลิปโอนเงิน';
+  overlay.classList.remove('hidden');
+}
+
+function closePaymentSlipPreview() {
+  const overlay = document.getElementById('paymentSlipPreviewOverlay');
+  if (overlay) overlay.classList.add('hidden');
+}
+
+function exportPaymentsExcel() {
+  const settlements = appState.runnerSettlements || [];
+  if (settlements.length === 0) {
+    showToast('ยังไม่มีข้อมูลเคลียร์เงินในงวดนี้ให้ส่งออกครับ');
+    return;
+  }
+  const drawTitle = appState.currentDraw?.title || 'งวดปัจจุบัน';
+  const rowsHtml = settlements
+    .map(
+      (r, idx) => `
+      <tr>
+        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${idx + 1}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${escapeHtml(r.customerName)}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${r.approvedBet}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${r.totalWinPrize}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${r.netBalanceDue}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${r.confirmedPaid}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${r.pendingPaid}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${r.remainingDue}</td>
+      </tr>`
+    )
+    .join('');
+
+  const html = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+    <head><meta charset="utf-8" /></head>
+    <body>
+      <h3>สรุปเคลียร์เงินรายคน — ${escapeHtml(drawTitle)}</h3>
+      <table border="1" cellspacing="0" cellpadding="4">
+        <thead>
+          <tr style="background:#f1f5f9;">
+            <th>ลำดับ</th><th>ชื่อลูกค้า</th><th>ยอดซื้อ</th><th>หักถูกรางวัล</th><th>ยอดสุทธิ</th><th>โอนแล้ว</th><th>รอตรวจ</th><th>คงเหลือค้างจ่าย</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </body>
+    </html>
+  `;
+  const blob = new Blob(['\ufeff' + html], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `settlement-${appState.currentDraw?.drawDate || 'draw'}.xls`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
 }
