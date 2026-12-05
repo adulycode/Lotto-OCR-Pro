@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261206_106" />
+  <link rel="stylesheet" href="/styles.css?v=20261206_108" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -970,7 +970,7 @@
         </div>
       </div>
 
-      <div class="two-col-grid" style="grid-template-columns: 1.55fr 1fr;">
+      <div class="two-col-grid" style="grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);">
         <!-- ซ้าย: ตารางรายชื่อคนถูกรางวัลทั้งหมด (ระบุบิล คอลัมน์ แถว และเรท 100% vs 50%) -->
         <div class="card">
           <div class="card-header">
@@ -1301,7 +1301,7 @@
               <div class="filter-chips" id="learnedRunnerFilterChips"></div>
             </div>
 
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px;background:var(--bg-input);padding:12px;border-radius:8px;border:1px solid var(--border);">
+            <div class="memory-rule-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px;background:var(--bg-input);padding:12px;border-radius:8px;border:1px solid var(--border);">
               <div style="flex:1;min-width:170px;">
                 <label class="small-label">ชื่อเด็กโพย (หรือ ทุกสาย (Global)):</label>
                 <div style="display:flex;gap:4px;">
@@ -1900,6 +1900,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261206_106"></script>
+  <script src="/app.js?v=20261206_108"></script>
 </body>
 </html>

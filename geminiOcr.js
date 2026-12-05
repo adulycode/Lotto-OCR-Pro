@@ -162,20 +162,26 @@ function buildLearnedMemoryPrompt(learnedRules = [], customerName = '') {
   );
   const rulesToUse = relevant.length > 0 ? relevant : learnedRules.slice(0, 20);
 
+  const safeCust = String(customerName || '').replace(/[\r\n]/g, ' ').slice(0, 80);
   const lines = rulesToUse.slice(0, 25).map((r, idx) => {
-    return `${idx + 1}. [สาย: ${r.customerName}] หากเห็นลายมือช่อง${r.field === 'amtText' ? 'ยอดเงิน' : 'ตัวเลข'}เขียนคล้าย "${r.wrongText}" ให้แปลงเป็น "${r.correctText}" (${r.reason || 'แอดมินเคยแก้ไขและยืนยันแล้ว'})`;
+    const rCust = String(r.customerName || '').replace(/[\r\n]/g, ' ').slice(0, 80);
+    const rWrong = String(r.wrongText || '').replace(/[\r\n]/g, ' ').slice(0, 40);
+    const rCorrect = String(r.correctText || '').replace(/[\r\n]/g, ' ').slice(0, 40);
+    const rReason = String(r.reason || 'แอดมินเคยแก้ไขและยืนยันแล้ว').replace(/[\r\n]/g, ' ').slice(0, 100);
+    return `${idx + 1}. [สาย: ${rCust}] หากเห็นลายมือช่อง${r.field === 'amtText' ? 'ยอดเงิน' : 'ตัวเลข'}เขียนคล้าย "${rWrong}" ให้แปลงเป็น "${rCorrect}" (${rReason})`;
   });
 
-  return `\n\n🧠 ความรู้สะสมจากการแก้ไขของแอดมินในอดีต (Self-Learning Memory สำหรับ "${customerName || 'ทั่วไป'}"):\nกรุณาใช้กฎที่เรียนรู้แล้วด้านล่างนี้ในการอ่านลายมือโพยใบนี้ด้วย:\n${lines.join('\n')}`;
+  return `\n\n🧠 ความรู้สะสมจากการแก้ไขของแอดมินในอดีต (Self-Learning Memory สำหรับ "${safeCust || 'ทั่วไป'}"):\nกรุณาใช้กฎที่เรียนรู้แล้วด้านล่างนี้ในการอ่านลายมือโพยใบนี้ด้วย:\n${lines.join('\n')}`;
 }
 
 function buildRunnerLayoutPrompt(runnerLayout = null, customerName = '') {
   if (!runnerLayout) return '';
+  const safeCust = String(customerName || '').replace(/[\r\n]/g, ' ').slice(0, 80);
   const parts = [];
-  if (runnerLayout.totalCols) parts.push(`จำนวนคอลัมน์ประจำ: ${runnerLayout.totalCols} คอลัมน์`);
-  if (runnerLayout.rowsPerCol) parts.push(`จำนวนแถวข้อมูลต่อคอลัมน์: ${runnerLayout.rowsPerCol} แถว`);
+  if (runnerLayout.totalCols) parts.push(`จำนวนคอลัมน์ประจำ: ${Number(runnerLayout.totalCols) || 4} คอลัมน์`);
+  if (runnerLayout.rowsPerCol) parts.push(`จำนวนแถวข้อมูลต่อคอลัมน์: ${Number(runnerLayout.rowsPerCol) || 30} แถว`);
   if (Array.isArray(runnerLayout.colHeaders) && runnerLayout.colHeaders.filter(Boolean).length > 0) {
-    parts.push(`หัวตารางเรียงซ้ายไปขวา: ${runnerLayout.colHeaders.join(' | ')}`);
+    parts.push(`หัวตารางเรียงซ้ายไปขวา: ${runnerLayout.colHeaders.slice(0, 12).map(h => String(h || '').replace(/[\r\n]/g, ' ').slice(0, 40)).join(' | ')}`);
   }
   if (Array.isArray(runnerLayout.colSplits) && runnerLayout.colSplits.length >= 2) {
     const widths = [];
@@ -188,7 +194,7 @@ function buildRunnerLayoutPrompt(runnerLayout = null, customerName = '') {
     parts.push(`มุมหมุนประจำตอนถ่าย: ${runnerLayout.preferredRotationDeg}°`);
   }
   if (parts.length === 0) return '';
-  return `\n\n📐 ความจำแบบฟอร์มกระดาษของ "${customerName || 'ลูกค้า'}" (เรียนรู้สะสมแล้ว ${runnerLayout.learnedCount || 1} ครั้ง):\n- ${parts.join('\n- ')}\nใช้โครงสร้างนี้ช่วยจับตำแหน่งและตรวจสอบไม่ให้ตกหล่นแม้แต่คอลัมน์เดียว`;
+  return `\n\n📐 ความจำแบบฟอร์มกระดาษของ "${safeCust || 'ลูกค้า'}" (เรียนรู้สะสมแล้ว ${Number(runnerLayout.learnedCount) || 1} ครั้ง):\n- ${parts.join('\n- ')}\nใช้โครงสร้างนี้ช่วยจับตำแหน่งและตรวจสอบไม่ให้ตกหล่นแม้แต่คอลัมน์เดียว`;
 }
 
 const MESH_RESPONSE_SCHEMA = {
@@ -220,17 +226,33 @@ function resolveGeminiModel(rawModel) {
   const m = String(rawModel || '').trim();
   if (!m || m === 'gemini-2.5-pro') return 'gemini-3.1-pro-preview';
   if (m === 'gemini-2.5-flash') return 'gemini-3-flash-preview';
+  if (!/^[a-zA-Z0-9._-]{2,80}$/.test(m)) return 'gemini-3.1-pro-preview';
   return m;
+}
+
+function sanitizeImageMimeType(mimeType) {
+  const m = String(mimeType || '').trim().toLowerCase();
+  if (m === 'image/jpg') return 'image/jpeg';
+  if (['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(m)) return m;
+  return 'image/jpeg';
+}
+
+function sanitizeGeminiErrorText(rawMsg) {
+  return String(rawMsg || '')
+    .replace(/AIza[0-9A-Za-z_-]{15,}/g, '[REDACTED_KEY]')
+    .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]')
+    .slice(0, 180);
 }
 
 async function detectPaperMeshWithGemini({ base64Image, mimeType = 'image/jpeg', settings = {}, runnerLayout = null, customerName = '' }) {
   const apiKey = (settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
   const model = resolveGeminiModel(settings.geminiModel);
+  const safeMime = sanitizeImageMimeType(mimeType);
   if (!apiKey) {
     throw new Error('ยังไม่ได้ตั้งค่า Gemini API Key');
   }
 
-  const cleanBase64 = String(base64Image || '').replace(/^data:image\/\w+;base64,/, '');
+  const cleanBase64 = String(base64Image || '').replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const layoutHint = buildRunnerLayoutPrompt(runnerLayout, customerName);
 
@@ -249,7 +271,7 @@ async function detectPaperMeshWithGemini({ base64Image, mimeType = 'image/jpeg',
       'x-goog-api-key': apiKey
     },
     body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ inlineData: { mimeType, data: cleanBase64 } }, { text: promptText }] }],
+      contents: [{ role: 'user', parts: [{ inlineData: { mimeType: safeMime, data: cleanBase64 } }, { text: promptText }] }],
       generationConfig: {
         temperature: 0.1,
         responseMimeType: 'application/json',
@@ -262,7 +284,7 @@ async function detectPaperMeshWithGemini({ base64Image, mimeType = 'image/jpeg',
   if (!response.ok) {
     const errJson = await response.json().catch(() => null);
     const rawMsg = errJson?.error?.message || (await response.text().catch(() => '')) || `HTTP ${response.status}`;
-    throw new Error(`Gemini Scan Error (${response.status}): ${String(rawMsg).slice(0, 180)}`);
+    throw new Error(`Gemini Scan Error (${response.status}): ${sanitizeGeminiErrorText(rawMsg)}`);
   }
   const data = await response.json();
   const textOutput = data?.candidates?.[0]?.content?.parts?.find(p => p.text)?.text;
@@ -361,9 +383,10 @@ function inferCategoryHint(item = {}) {
 
 async function callGeminiVisionAPI({ base64Image, mimeType = 'image/jpeg', apiKey, model = 'gemini-3.1-pro-preview', customPrompt = '', learnedMemoryPrompt = '' }) {
   const resolvedModel = resolveGeminiModel(model);
+  const safeMime = sanitizeImageMimeType(mimeType);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}:generateContent`;
 
-  const cleanBase64 = base64Image.replace(/^data:image\/\w+;base64,/, '');
+  const cleanBase64 = String(base64Image || '').replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
 
   const body = {
     systemInstruction: {
@@ -375,7 +398,7 @@ async function callGeminiVisionAPI({ base64Image, mimeType = 'image/jpeg', apiKe
         parts: [
           {
             inlineData: {
-              mimeType,
+              mimeType: safeMime,
               data: cleanBase64
             }
           },
@@ -407,7 +430,7 @@ async function callGeminiVisionAPI({ base64Image, mimeType = 'image/jpeg', apiKe
   if (!response.ok) {
     const errJson = await response.json().catch(() => null);
     const rawMsg = errJson?.error?.message || (await response.text().catch(() => '')) || `HTTP ${response.status}`;
-    throw new Error(`Gemini API Error (${response.status}): ${String(rawMsg).slice(0, 180)}`);
+    throw new Error(`Gemini API Error (${response.status}): ${sanitizeGeminiErrorText(rawMsg)}`);
   }
 
   const data = await response.json();
@@ -687,11 +710,12 @@ const RESTRICTED_NOTICE_SCHEMA = {
 async function extractRestrictedNumbersWithGemini({ base64Image, mimeType = 'image/jpeg', settings = {} }) {
   const apiKey = (settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
   const model = resolveGeminiModel(settings.geminiModel);
+  const safeMime = sanitizeImageMimeType(mimeType);
   if (!apiKey) {
     throw new Error('ยังไม่ได้ตั้งค่า Gemini API Key ในเมนู 7. ตั้งค่า ➔ 2. โมเดล AI & รหัส API');
   }
 
-  const cleanBase64 = String(base64Image || '').replace(/^data:image\/\w+;base64,/, '');
+  const cleanBase64 = String(base64Image || '').replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   const systemPrompt = [
@@ -719,7 +743,7 @@ async function extractRestrictedNumbersWithGemini({ base64Image, mimeType = 'ima
         {
           role: 'user',
           parts: [
-            { inlineData: { mimeType, data: cleanBase64 } },
+            { inlineData: { mimeType: safeMime, data: cleanBase64 } },
             { text: 'อ่านตัวเลขเลขอั้น/เลขปิดรับทั้งหมดจากภาพนี้ แยกกลุ่มตามอัตราจ่าย (50%, 0%, 70%) ให้ครบทุกตัว ห้ามตกหล่น' }
           ]
         }
@@ -736,7 +760,7 @@ async function extractRestrictedNumbersWithGemini({ base64Image, mimeType = 'ima
   if (!response.ok) {
     const errJson = await response.json().catch(() => null);
     const rawMsg = errJson?.error?.message || (await response.text().catch(() => '')) || `HTTP ${response.status}`;
-    throw new Error(`Gemini OCR Error (${response.status}): ${String(rawMsg).slice(0, 180)}`);
+    throw new Error(`Gemini OCR Error (${response.status}): ${sanitizeGeminiErrorText(rawMsg)}`);
   }
 
   const data = await response.json();

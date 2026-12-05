@@ -376,14 +376,30 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const loginAttempts = new Map();
 const accountLoginAttempts = new Map();
 
-function getClientIp(req) {
-  const realIp = req.headers['x-real-ip'];
-  if (typeof realIp === 'string' && realIp.trim()) {
-    return realIp.trim();
+function isTrustedProxySocket(req) {
+  const addr = String(req.socket?.remoteAddress || '');
+  const ipv4 = addr.startsWith('::ffff:') ? addr.slice(7) : addr;
+  if (addr === '::1' || ipv4 === '127.0.0.1') return true;
+  if (/^10\.\d+\.\d+\.\d+$/.test(ipv4)) return true;
+  if (/^192\.168\.\d+\.\d+$/.test(ipv4)) return true;
+  const m172 = ipv4.match(/^172\.(\d+)\.\d+\.\d+$/);
+  if (m172) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return true;
   }
-  const cfIp = req.headers['cf-connecting-ip'];
-  if (typeof cfIp === 'string' && cfIp.trim()) {
-    return cfIp.trim();
+  return false;
+}
+
+function getClientIp(req) {
+  if (isTrustedProxySocket(req)) {
+    const realIp = req.headers['x-real-ip'];
+    if (typeof realIp === 'string' && realIp.trim()) {
+      return realIp.trim().slice(0, 64);
+    }
+    const cfIp = req.headers['cf-connecting-ip'];
+    if (typeof cfIp === 'string' && cfIp.trim()) {
+      return cfIp.trim().slice(0, 64);
+    }
   }
   return req.socket?.remoteAddress || 'unknown';
 }
@@ -427,14 +443,16 @@ function recordFailedLogin(ip, username = '') {
 }
 
 function isDirectLoopback(req) {
-  if (req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip'] || req.headers['x-real-ip']) return false;
+  if (req.headers['x-forwarded-for'] || req.headers['cf-connecting-ip'] || req.headers['x-real-ip'] || req.headers['forwarded']) return false;
   const addr = req.socket?.remoteAddress || '';
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
 }
 
 function isAuthorizedAntigravityReq(req) {
-  if (getFreshSessionUser(req)) return true;
+  const sessionUser = getFreshSessionUser(req);
+  if (sessionUser && sessionUser.role === 'admin') return true;
   if (req.headers['x-antigravity-key'] && safeEqualStr(req.headers['x-antigravity-key'], ANTIGRAVITY_KEY)) return true;
+  if (sessionUser && sessionUser.role !== 'admin') return false;
   if (isDirectLoopback(req)) return true;
   return false;
 }
@@ -744,22 +762,58 @@ function requireAdmin(req, res) {
   return true;
 }
 
+function hasTabPermission(user, tabId) {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  return normalizeUserAllowedTabs('staff', user.allowedTabs).includes(tabId);
+}
+
 function requireTabPermission(req, res, tabId) {
   const u = getFreshSessionUser(req);
   if (!u) {
     sendJson(res, 401, { ok: false, error: 'Unauthorized' });
     return false;
   }
-  if (u.role === 'admin') return true;
-  const allowed = normalizeUserAllowedTabs('staff', u.allowedTabs);
-  if (!allowed.includes(tabId)) {
-    sendJson(res, 403, {
-      ok: false,
-      error: 'บัญชีของคุณไม่ได้รับสิทธิ์เข้าถึงเมนูหรือทำรายการในส่วนนี้'
-    });
+  if (hasTabPermission(u, tabId)) return true;
+  sendJson(res, 403, {
+    ok: false,
+    error: 'บัญชีของคุณไม่ได้รับสิทธิ์เข้าถึงเมนูหรือทำรายการในส่วนนี้'
+  });
+  return false;
+}
+
+function requireAnyTabPermission(req, res, tabIds = []) {
+  const u = getFreshSessionUser(req);
+  if (!u) {
+    sendJson(res, 401, { ok: false, error: 'Unauthorized' });
     return false;
   }
-  return true;
+  if (u.role === 'admin' || tabIds.some(tid => hasTabPermission(u, tid))) return true;
+  sendJson(res, 403, {
+    ok: false,
+    error: 'บัญชีของคุณไม่ได้รับสิทธิ์เข้าถึงเมนูหรือทำรายการในส่วนนี้'
+  });
+  return false;
+}
+
+function sanitizeErrorText(msg) {
+  return String(msg || '')
+    .replace(/AIza[0-9A-Za-z_-]{15,}/g, '[REDACTED_KEY]')
+    .replace(/([?&]key=)[^&\s]+/gi, '$1[REDACTED]')
+    .slice(0, 180);
+}
+
+function sanitizeNumericMap(raw, allowedKeys, { min = 0, max = 1000000 } = {}) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const key of allowedKeys) {
+    if (!Object.prototype.hasOwnProperty.call(raw, key)) continue;
+    const val = Number(raw[key]);
+    if (Number.isFinite(val)) {
+      out[key] = Math.max(min, Math.min(max, Math.round(val * 100) / 100));
+    }
+  }
+  return out;
 }
 
 function collectReferencedUploadBasenames(db) {
@@ -870,25 +924,56 @@ function resolveActiveAiEngine(db) {
 // Real-Time Server-Sent Events (SSE) Clients + 25s Nginx Keepalive Heartbeat
 const sseClients = new Set();
 
+function isSseClientAuthorizedForEvent(client, eventType) {
+  if (!client) return false;
+  if (client.role === 'admin') return true;
+  const userObj = { role: client.role, allowedTabs: client.allowedTabs };
+  if (eventType === 'line_message' || eventType === 'line_read_updated') {
+    return hasTabPermission(userObj, 'tab-line');
+  }
+  if (eventType === 'payment_received') {
+    return hasTabPermission(userObj, 'tab-payments');
+  }
+  if (eventType === 'ocr_completed') {
+    return hasTabPermission(userObj, 'tab-inspector') || hasTabPermission(userObj, 'tab-dashboard') || hasTabPermission(userObj, 'tab-line');
+  }
+  return true;
+}
+
 function broadcastSseEvent(eventType, payload = {}) {
   if (sseClients.size === 0) return;
-  const frame = `event: ${eventType}\ndata: ${JSON.stringify({ type: eventType, ts: Date.now(), ...payload })}\n\n`;
-  for (const clientRes of Array.from(sseClients)) {
+  const safePayload =
+    eventType === 'state_updated'
+      ? { source: payload.source || '', drawId: payload.drawId || '' }
+      : payload;
+  const frame = `event: ${eventType}\ndata: ${JSON.stringify({ type: eventType, ts: Date.now(), ...safePayload })}\n\n`;
+  for (const client of Array.from(sseClients)) {
+    if (dbCache && Array.isArray(dbCache.users)) {
+      const u = dbCache.users.find(x => x.id === client.userId);
+      if (!u || (Number(u.tokenVersion) || 1) !== client.tokenVersion) {
+        sseClients.delete(client);
+        try { client.res.end(); } catch {}
+        continue;
+      }
+      client.role = u.role === 'admin' ? 'admin' : 'staff';
+      client.allowedTabs = normalizeUserAllowedTabs(client.role, u.allowedTabs);
+    }
+    if (!isSseClientAuthorizedForEvent(client, eventType)) continue;
     try {
-      clientRes.write(frame);
+      client.res.write(frame);
     } catch {
-      sseClients.delete(clientRes);
+      sseClients.delete(client);
     }
   }
 }
 
 setInterval(() => {
   if (sseClients.size === 0) return;
-  for (const clientRes of Array.from(sseClients)) {
+  for (const client of Array.from(sseClients)) {
     try {
-      clientRes.write(': keepalive\n\n');
+      client.res.write(': keepalive\n\n');
     } catch {
-      sseClients.delete(clientRes);
+      sseClients.delete(client);
     }
   }
 }, 25_000).unref();
@@ -908,8 +993,8 @@ function appendAuditLog(db, actorName, actionType, detail) {
 }
 
 function getActorFromReq(req, body = {}) {
-  const sessionUser = getSessionUser(req);
-  if (sessionUser?.displayName) return sessionUser.displayName;
+  const sessionUser = getFreshSessionUser(req);
+  if (sessionUser) return sessionUser.displayName || sessionUser.username || 'ผู้ใช้งาน';
   let headerActor = '';
   if (req.headers['x-actor-name']) {
     try {
@@ -918,7 +1003,7 @@ function getActorFromReq(req, body = {}) {
       headerActor = String(req.headers['x-actor-name']);
     }
   }
-  return body.actorName || headerActor || 'เฮียเจ้าของระบบ (Admin)';
+  return String(body.actorName || headerActor || 'เฮียเจ้าของระบบ (Admin)').slice(0, 80);
 }
 
 function getNextRoundForCustomer(slips, drawId, customerName) {
@@ -1825,32 +1910,58 @@ function recalculateSlipItems(slip, settings) {
 }
 
 const MAX_BODY_BYTES = 25 * 1024 * 1024;
+const SMALL_JSON_LIMIT = 256 * 1024;
+const MEDIUM_JSON_LIMIT = 1024 * 1024;
 
-function readRawBodyBuffer(req) {
+function safeJsonReviver(key, value) {
+  if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+    return undefined;
+  }
+  return value;
+}
+
+function readRawBodyBuffer(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
+    const contentLength = Number(req.headers['content-length']);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      const err = new Error('Payload Too Large');
+      err.statusCode = 413;
+      req.resume();
+      return reject(err);
+    }
     const chunks = [];
     let totalBytes = 0;
+    let rejected = false;
     req.on('data', chunk => {
+      if (rejected) return;
       totalBytes += chunk.length;
-      if (totalBytes > MAX_BODY_BYTES) {
+      if (totalBytes > maxBytes) {
+        rejected = true;
         const err = new Error('Payload Too Large');
         err.statusCode = 413;
-        req.destroy();
+        req.pause();
         return reject(err);
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
+    req.on('end', () => {
+      if (!rejected) resolve(Buffer.concat(chunks));
+    });
+    req.on('error', err => {
+      if (!rejected) reject(err);
+    });
   });
 }
 
-async function parseJsonBody(req) {
-  const buf = await readRawBodyBuffer(req);
+async function parseJsonBody(req, maxBytes = MAX_BODY_BYTES) {
+  const buf = await readRawBodyBuffer(req, maxBytes);
   try {
     const raw = buf.toString('utf8');
-    return raw ? JSON.parse(raw) : {};
-  } catch (err) {
+    if (!raw) return {};
+    const parsed = JSON.parse(raw, safeJsonReviver);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    const err = new Error('Invalid JSON payload');
     err.statusCode = 400;
     throw err;
   }
@@ -2027,7 +2138,7 @@ async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
       });
     }
   } catch (err) {
-    const errMsg = String(err?.message || 'API Error').slice(0, 140);
+    const errMsg = sanitizeErrorText(err?.message || 'API Error').slice(0, 140);
     lastGeminiError = errMsg;
     if (/429|quota|RESOURCE_EXHAUSTED|rate.?limit|billing|exceeded/i.test(errMsg)) {
       geminiApiExhaustedUntil = Date.now() + 30 * 60 * 1000;
@@ -2167,7 +2278,7 @@ const server = http.createServer(async (req, res) => {
       if (isQuizRateLimited(clientIp)) {
         return sendJson(res, 429, { ok: false, error: 'ส่งแบบสอบถามถี่เกินไป กรุณารอสักครู่แล้วลองใหม่' });
       }
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       if (!body || typeof body !== 'object' || !body.answers || typeof body.answers !== 'object') {
         return sendJson(res, 400, { ok: false, error: 'ข้อมูลคำตอบไม่ถูกต้อง' });
       }
@@ -2239,22 +2350,35 @@ const server = http.createServer(async (req, res) => {
 
     // API: Real-Time Server-Sent Events Stream (SSE)
     if (req.method === 'GET' && pathname === '/api/events') {
+      const sseUser = getFreshSessionUser(req);
+      if (!sseUser) {
+        return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+      }
       if (sseClients.size >= 100) {
         const oldest = sseClients.values().next().value;
         if (oldest) {
           sseClients.delete(oldest);
-          try { oldest.end(); } catch {}
+          try { oldest.res.end(); } catch {}
         }
       }
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         'Connection': 'keep-alive',
-        'X-Accel-Buffering': 'no'
+        'X-Accel-Buffering': 'no',
+        'X-Content-Type-Options': 'nosniff',
+        'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet, noimageindex'
       });
       res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, ts: Date.now() })}\n\n`);
-      sseClients.add(res);
-      const cleanupSse = () => sseClients.delete(res);
+      const clientEntry = {
+        res,
+        userId: sseUser.id,
+        role: sseUser.role,
+        allowedTabs: sseUser.allowedTabs,
+        tokenVersion: Number(sseUser.tv) || 1
+      };
+      sseClients.add(clientEntry);
+      const cleanupSse = () => sseClients.delete(clientEntry);
       req.on('close', cleanupSse);
       res.on('error', cleanupSse);
       return;
@@ -2264,7 +2388,20 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && pathname === '/api/state') {
       const db = loadDb();
       const sessionUser = getFreshSessionUser(req, db);
-      const isAdminUser = sessionUser?.role === 'admin';
+      if (!sessionUser) {
+        return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+      }
+      const isAdminUser = sessionUser.role === 'admin';
+      const canDashboard = hasTabPermission(sessionUser, 'tab-dashboard');
+      const canLine = hasTabPermission(sessionUser, 'tab-line');
+      const canInspector = hasTabPermission(sessionUser, 'tab-inspector');
+      const canLayoff = hasTabPermission(sessionUser, 'tab-layoff');
+      const canWinners = hasTabPermission(sessionUser, 'tab-winners');
+      const canPayments = hasTabPermission(sessionUser, 'tab-payments');
+      const canRestricted = hasTabPermission(sessionUser, 'tab-restricted');
+      const canSeeSlips = canDashboard || canInspector || canLine;
+      const canSeeAgg = canDashboard || canLayoff;
+      const canSeeWin = canWinners || canPayments;
       const requestedDrawId = parsedUrl.searchParams.get('drawId') || db.currentDrawId || db.draws[0].id;
       const currentDraw = db.draws.find(d => d.id === requestedDrawId) || db.draws[0];
 
@@ -2653,11 +2790,34 @@ const server = http.createServer(async (req, res) => {
         totalRunnersCount: runnerSettlements.length
       };
 
+      const sanitizeDrawForUser = d => {
+        if (!d) return d;
+        const out = {
+          id: d.id,
+          title: d.title,
+          drawDate: d.drawDate,
+          status: d.status
+        };
+        if (canRestricted || canDashboard || canLayoff || canWinners || canInspector || canLine) {
+          out.restrictedNumbers = d.restrictedNumbers || [];
+        }
+        if (canRestricted) {
+          out.restrictedAttachments = d.restrictedAttachments || [];
+        }
+        if (canSeeWin && d.winningResult) {
+          out.winningResult = d.winningResult;
+        }
+        return out;
+      };
+
+      const sanitizedCurrentDraw = sanitizeDrawForUser(currentDraw);
+      const sanitizedDraws = (db.draws || []).map(sanitizeDrawForUser);
+
       return sendJson(res, 200, {
         currentDrawId: currentDraw.id,
-        currentDraw,
-        draws: db.draws,
-        upcomingGloDraws: getUpcomingGloDraws(db.draws, 16),
+        currentDraw: sanitizedCurrentDraw,
+        draws: sanitizedDraws,
+        upcomingGloDraws: isAdminUser ? getUpcomingGloDraws(db.draws, 16) : [],
         settings: sanitizeSettings(db.settings),
         antigravityStatus: {
           online: isAntigravityOnline(),
@@ -2666,61 +2826,73 @@ const server = http.createServer(async (req, res) => {
           activeEngine: resolveActiveAiEngine(db),
           geminiApiExhausted: isGeminiApiQuotaCoolingDown(),
           geminiExhaustedUntil: isGeminiApiQuotaCoolingDown() ? new Date(geminiApiExhaustedUntil).toISOString() : null,
-          lastGeminiError,
+          lastGeminiError: isAdminUser || canInspector ? lastGeminiError : '',
           hasApiKey: Boolean((db.settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim()),
-          pendingQueueCount: (db.slips || []).filter(s => isPendingOcrStatus(s.status)).length,
-          pendingGeminiCount: (db.slips || []).filter(s => s.status === 'pending_gemini').length,
-          pendingAntigravityCount: (db.slips || []).filter(s => s.status === 'pending_antigravity').length
+          pendingQueueCount: canSeeSlips ? (db.slips || []).filter(s => isPendingOcrStatus(s.status)).length : 0,
+          pendingGeminiCount: canSeeSlips ? (db.slips || []).filter(s => s.status === 'pending_gemini').length : 0,
+          pendingAntigravityCount: canSeeSlips ? (db.slips || []).filter(s => s.status === 'pending_antigravity').length : 0
         },
         sessionUser,
         users: isAdminUser ? sanitizeUsers(db.users) : (sessionUser ? [resolvePublicUser(sessionUser)] : []),
         auditLogs: isAdminUser ? (db.auditLogs || []).slice(0, 150) : [],
-        learnedRules: db.learnedRules || [],
-        runnerLayouts: db.runnerLayouts || {},
-        slips: drawSlips,
-        trainingSlips: db.slips.filter(s => s.isTrainingOnly),
-        customersInDraw: Array.from(customerMap.values()),
-        aggregated,
-        winnerCheck,
-        layoffs: drawLayoffs,
-        payments: drawPayments,
-        knownCustomers,
-        pendingPaymentsByDraw: Array.from(pendingByDrawMap.values()),
-        otherDrawsUnpaidSummary,
-        customerUnpaidAcrossDraws,
-        paymentImageMap,
-        runnerSettlements,
-        paymentSummary,
-        lineChats: drawLineChats,
-        lineReadAt,
-        lineReplyTargets,
-        hasLineAccessToken,
-        lineQuota,
+        learnedRules: isAdminUser || canInspector ? (db.learnedRules || []) : [],
+        runnerLayouts: isAdminUser || canInspector ? (db.runnerLayouts || {}) : {},
+        slips: canSeeSlips ? drawSlips : [],
+        trainingSlips: isAdminUser || canInspector ? db.slips.filter(s => s.isTrainingOnly) : [],
+        customersInDraw: canDashboard ? Array.from(customerMap.values()) : [],
+        aggregated: canSeeAgg ? aggregated : [],
+        winnerCheck: canWinners ? winnerCheck : null,
+        layoffs: canLayoff || canDashboard ? drawLayoffs : [],
+        payments: canPayments ? drawPayments : [],
+        knownCustomers: canPayments || canLine || canInspector || canDashboard ? knownCustomers : [],
+        pendingPaymentsByDraw: canPayments ? Array.from(pendingByDrawMap.values()) : [],
+        otherDrawsUnpaidSummary: canPayments ? otherDrawsUnpaidSummary : [],
+        customerUnpaidAcrossDraws: canPayments ? customerUnpaidAcrossDraws : {},
+        paymentImageMap: canPayments ? paymentImageMap : {},
+        runnerSettlements: canPayments ? runnerSettlements : [],
+        paymentSummary: canPayments
+          ? paymentSummary
+          : {
+              totalNetDue: 0,
+              totalConfirmedPaid: 0,
+              totalPendingAmount: 0,
+              pendingCountInDraw: 0,
+              pendingCountAllDraws: 0,
+              totalRemainingDue: 0,
+              totalPayoutRefundDue: 0,
+              settledRunnersCount: 0,
+              totalRunnersCount: 0
+            },
+        lineChats: canLine ? drawLineChats : [],
+        lineReadAt: canLine ? lineReadAt : {},
+        lineReplyTargets: canLine ? lineReplyTargets : {},
+        hasLineAccessToken: canLine ? hasLineAccessToken : false,
+        lineQuota: canLine ? lineQuota : null,
         summary: {
-          totalSlips: drawSlips.length,
-          approvedSlipsCount: approvedDrawSlips.length,
-          unapprovedSlipsCount: unapprovedDrawSlips.length,
-          unapprovedMoney,
-          totalAllSlipsMoney,
-          totalCustomers: customerMap.size,
-          totalGrandMoney,
-          totalFull100Money,
-          totalHalf50Money,
-          totalSentToDealerMoney,
-          totalKeptByUsMoney,
-          totalNewPendingMoney,
-          pendingNumbersCount,
-          nextLayoffRound: drawLayoffs.length + 1,
-          totalUniqueNumbers: aggregated.length,
-          restrictedCount: (currentDraw.restrictedNumbers || []).length,
-          learnedRulesCount: (db.learnedRules || []).length,
-          overLimitCount: aggregated.filter(a => a.isOverLimit).length,
-          pendingReviewSlips: drawSlips.filter(s => (s.reviewCount || 0) > 0 && !s.humanApproved).length,
-          aiPassedSlips: drawSlips.filter(s => (s.reviewCount || 0) === 0 && !s.humanApproved && !isPendingOcrStatus(s.status)).length,
-          humanVerifiedSlips: drawSlips.filter(s => (s.reviewCount || 0) === 0 && s.humanApproved).length,
-          pendingAntigravitySlips: drawSlips.filter(s => isPendingOcrStatus(s.status)).length,
-          unreadLineMessagesCount,
-          unreadLineSendersCount: unreadSendersSet.size
+          totalSlips: canSeeSlips ? drawSlips.length : 0,
+          approvedSlipsCount: canSeeSlips || canSeeAgg ? approvedDrawSlips.length : 0,
+          unapprovedSlipsCount: canSeeSlips || canSeeAgg ? unapprovedDrawSlips.length : 0,
+          unapprovedMoney: canSeeAgg ? unapprovedMoney : 0,
+          totalAllSlipsMoney: canDashboard ? totalAllSlipsMoney : 0,
+          totalCustomers: canDashboard ? customerMap.size : 0,
+          totalGrandMoney: canSeeAgg ? totalGrandMoney : 0,
+          totalFull100Money: canSeeAgg ? totalFull100Money : 0,
+          totalHalf50Money: canSeeAgg ? totalHalf50Money : 0,
+          totalSentToDealerMoney: canSeeAgg ? totalSentToDealerMoney : 0,
+          totalKeptByUsMoney: canSeeAgg ? totalKeptByUsMoney : 0,
+          totalNewPendingMoney: canSeeAgg ? totalNewPendingMoney : 0,
+          pendingNumbersCount: canSeeAgg ? pendingNumbersCount : 0,
+          nextLayoffRound: canLayoff ? drawLayoffs.length + 1 : 1,
+          totalUniqueNumbers: canSeeAgg ? aggregated.length : 0,
+          restrictedCount: canRestricted || canSeeAgg || canInspector ? (currentDraw.restrictedNumbers || []).length : 0,
+          learnedRulesCount: isAdminUser || canInspector ? (db.learnedRules || []).length : 0,
+          overLimitCount: canSeeAgg ? aggregated.filter(a => a.isOverLimit).length : 0,
+          pendingReviewSlips: canSeeSlips ? drawSlips.filter(s => (s.reviewCount || 0) > 0 && !s.humanApproved).length : 0,
+          aiPassedSlips: canSeeSlips ? drawSlips.filter(s => (s.reviewCount || 0) === 0 && !s.humanApproved && !isPendingOcrStatus(s.status)).length : 0,
+          humanVerifiedSlips: canSeeSlips ? drawSlips.filter(s => (s.reviewCount || 0) === 0 && s.humanApproved).length : 0,
+          pendingAntigravitySlips: canSeeSlips ? drawSlips.filter(s => isPendingOcrStatus(s.status)).length : 0,
+          unreadLineMessagesCount: canLine ? unreadLineMessagesCount : 0,
+          unreadLineSendersCount: canLine ? unreadSendersSet.size : 0
         }
       });
     }
@@ -3004,26 +3176,30 @@ const server = http.createServer(async (req, res) => {
 
     // API: Manage Self-Learning OCR Rules (เพิ่ม/ลบกฎความจำลายมือ)
     if (req.method === 'POST' && pathname === '/api/learning') {
-      const body = await parseJsonBody(req);
+      if (!requireTabPermission(req, res, 'tab-inspector')) return;
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       db.learnedRules = db.learnedRules || [];
 
       if (body.action === 'add') {
-        const wrongText = String(body.wrongText || '').trim();
-        const correctText = String(body.correctText || '').trim();
+        const wrongText = String(body.wrongText || '').trim().slice(0, 60);
+        const correctText = String(body.correctText || '').trim().slice(0, 60);
+        const field = body.field === 'amtText' ? 'amtText' : 'numText';
+        const custName = String(body.customerName || 'ทุกสาย (Global)').trim().slice(0, 80) || 'ทุกสาย (Global)';
+        const reason = String(body.reason || 'แอดมินสอนเพิ่มด้วยตัวเอง').trim().slice(0, 160);
         if (wrongText && correctText && wrongText !== correctText) {
           db.learnedRules.unshift({
             id: `LEARN-${Date.now().toString().slice(-6)}`,
-            customerName: body.customerName || 'ทุกสาย (Global)',
-            field: body.field || 'numText',
+            customerName: custName,
+            field,
             wrongText,
             correctText,
-            reason: body.reason || 'แอดมินสอนเพิ่มด้วยตัวเอง',
+            reason,
             learnedAt: new Date().toISOString()
           });
         }
       } else if (body.action === 'remove' && body.id) {
-        db.learnedRules = db.learnedRules.filter(r => r.id !== body.id);
+        db.learnedRules = db.learnedRules.filter(r => r.id !== String(body.id));
       }
 
       saveDb(db);
@@ -3032,7 +3208,8 @@ const server = http.createServer(async (req, res) => {
 
     // API: Save Self-Learning Runner Paper Layout (จำกรอบตารางอิสระ 4 มุม & เส้นแบ่งคอลัมน์ประจำตัวเด็กโพย)
     if (req.method === 'POST' && pathname === '/api/runner-layouts') {
-      const body = await parseJsonBody(req);
+      if (!requireTabPermission(req, res, 'tab-inspector')) return;
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const customerName = String(body.customerName || '').trim();
       const rawQuad =
@@ -3142,7 +3319,7 @@ const server = http.createServer(async (req, res) => {
     // API: User Authentication (Login with Signed HttpOnly Cookie + IP & Account Brute-Force Protection)
     if (req.method === 'POST' && pathname === '/api/auth/login') {
       const clientIp = getClientIp(req);
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const username = String(body.username || '').trim();
       const password = String(body.password || '').trim();
 
@@ -3183,7 +3360,7 @@ const server = http.createServer(async (req, res) => {
       if (!sessionUser) {
         return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
       }
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const currentPassword = String(body.currentPassword || '').trim();
       const newPassword = String(body.newPassword || '').trim();
 
@@ -3222,7 +3399,7 @@ const server = http.createServer(async (req, res) => {
       if (!sessionUser) {
         return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
       }
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, 4 * 1024 * 1024);
       const db = loadDb();
       const actor = getActorFromReq(req, body);
       db.users = db.users || [];
@@ -3433,7 +3610,7 @@ const server = http.createServer(async (req, res) => {
       if (!sessionUser) {
         return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
       }
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const targetId = String(body.userId || sessionUser.id || '').trim();
       const target = (db.users || []).find(u => u.id === targetId) ||
@@ -3485,32 +3662,37 @@ const server = http.createServer(async (req, res) => {
 
     // API: Log Custom Frontend Audit Event (e.g. Export Excel, Print, Logout)
     if (req.method === 'POST' && pathname === '/api/audit-event') {
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
-      const actor = getActorFromReq(req, body);
-      appendAuditLog(db, actor, body.actionType || 'ทำรายการ', body.detail || '');
+      const actor = getActorFromReq(req);
+      const actionType = String(body.actionType || 'ทำรายการ').trim().slice(0, 80) || 'ทำรายการ';
+      const detail = String(body.detail || '').trim().slice(0, 400);
+      appendAuditLog(db, actor, actionType, detail);
       saveDb(db);
       return sendJson(res, 200, { ok: true });
     }
 
-    // API: Create or Switch Draw Period
+    // API: Create or Switch Draw Period (Admin only)
     if (req.method === 'POST' && pathname === '/api/draws') {
-      const body = await parseJsonBody(req);
+      if (!requireAdmin(req, res)) return;
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
 
       if (body.action === 'switch' && body.drawId) {
-        const sessionUser = getFreshSessionUser(req, db);
-        if (sessionUser?.role === 'admin') {
-          db.currentDrawId = body.drawId;
-          saveDb(db);
+        const targetDraw = (db.draws || []).find(d => d.id === String(body.drawId).trim());
+        if (!targetDraw) {
+          return sendJson(res, 404, { ok: false, error: 'ไม่พบงวดหวยที่ระบุ' });
         }
-        return sendJson(res, 200, { ok: true, currentDrawId: body.drawId });
+        db.currentDrawId = targetDraw.id;
+        saveDb(db);
+        return sendJson(res, 200, { ok: true, currentDrawId: targetDraw.id });
       }
 
-      if (!requireAdmin(req, res)) return;
-
-      const title = (body.title || 'งวดใหม่').trim();
-      const drawDate = body.drawDate || new Date().toISOString().slice(0, 10);
+      const title = String(body.title || 'งวดใหม่').trim().slice(0, 120) || 'งวดใหม่';
+      const rawDrawDate = String(body.drawDate || '').trim();
+      const drawDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDrawDate)
+        ? rawDrawDate
+        : new Date().toISOString().slice(0, 10);
       const existingDraw = db.draws.find(d => d.drawDate === drawDate);
       if (existingDraw) {
         db.currentDrawId = existingDraw.id;
@@ -3535,7 +3717,7 @@ const server = http.createServer(async (req, res) => {
     // API: Record Manual Cash / Bank Transfer Payment
     if (req.method === 'POST' && pathname === '/api/payments/manual') {
       if (!requireTabPermission(req, res, 'tab-payments')) return;
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, 20 * 1024 * 1024);
       const db = loadDb();
       db.payments = Array.isArray(db.payments) ? db.payments : [];
 
@@ -3613,20 +3795,23 @@ const server = http.createServer(async (req, res) => {
     // API: Convert an existing image from LINE chat into a Bank Transfer Payment Slip (auto OCR + draw matching)
     if (req.method === 'POST' && pathname === '/api/payments/from-chat-image') {
       if (!requireTabPermission(req, res, 'tab-payments')) return;
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       db.payments = Array.isArray(db.payments) ? db.payments : [];
 
       const imageUrl = String(body.imageUrl || '').trim();
-      const customerName = String(body.customerName || '').trim() || 'ลูกค้า LINE';
+      const customerName = String(body.customerName || '').trim().slice(0, 100) || 'ลูกค้า LINE';
       const explicitDrawId = String(body.drawId || '').trim();
 
-      if (!imageUrl.startsWith('/uploads/')) {
+      if (!imageUrl.startsWith('/uploads/') || imageUrl.includes('..') || imageUrl.includes('\\')) {
         return sendJson(res, 400, { ok: false, error: 'URL รูปภาพไม่ถูกต้อง' });
       }
       const safeName = path.basename(imageUrl);
+      if (!safeName || safeName.startsWith('.')) {
+        return sendJson(res, 400, { ok: false, error: 'URL รูปภาพไม่ถูกต้อง' });
+      }
       const fileAbsPath = path.resolve(UPLOADS_DIR, safeName);
-      if (!fileAbsPath.startsWith(UPLOADS_DIR) || !fs.existsSync(fileAbsPath)) {
+      if (!fileAbsPath.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(fileAbsPath)) {
         return sendJson(res, 404, { ok: false, error: 'ไม่พบไฟล์รูปภาพในระบบ' });
       }
 
@@ -3663,7 +3848,7 @@ const server = http.createServer(async (req, res) => {
       let tsData = null;
       let ocrNote = '';
       try {
-        const ocrResult = await extractLotterySlipWithGemini({
+        const ocrResult = await analyzeSlipImage({
           base64Image: dataUrl,
           mimeType,
           settings: db.settings
@@ -3739,7 +3924,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && payConfirmMatch) {
       if (!requireTabPermission(req, res, 'tab-payments')) return;
       const paymentId = decodeURIComponent(payConfirmMatch[1]);
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const payment = (db.payments || []).find(p => p.id === paymentId);
       if (!payment) {
@@ -3786,7 +3971,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && payRejectMatch) {
       if (!requireTabPermission(req, res, 'tab-payments')) return;
       const paymentId = decodeURIComponent(payRejectMatch[1]);
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const payment = (db.payments || []).find(p => p.id === paymentId);
       if (!payment) {
@@ -3834,7 +4019,7 @@ const server = http.createServer(async (req, res) => {
     // API: Fetch GLO Lottery Results or Save/Clear Winning Numbers
     if (req.method === 'POST' && pathname === '/api/draws/winning-result') {
       if (!requireTabPermission(req, res, 'tab-winners')) return;
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const draw = db.draws.find(d => d.id === (body.drawId || db.currentDrawId)) || db.draws[0];
       if (!draw) {
@@ -3963,11 +4148,14 @@ const server = http.createServer(async (req, res) => {
           updatedAt: new Date().toISOString()
         };
 
-        if (body.payoutRates) {
-          db.settings.payoutRates = {
-            ...(db.settings.payoutRates || {}),
-            ...body.payoutRates
-          };
+        if (body.payoutRates && typeof body.payoutRates === 'object') {
+          const safeRates = sanitizeNumericMap(body.payoutRates, ['threeStraight', 'threeToad', 'twoTop', 'twoBottom'], { min: 1, max: 100000 });
+          if (Object.keys(safeRates).length > 0) {
+            db.settings.payoutRates = {
+              ...(db.settings.payoutRates || {}),
+              ...safeRates
+            };
+          }
         }
 
         appendAuditLog(
@@ -4038,7 +4226,7 @@ const server = http.createServer(async (req, res) => {
     // API: Manage Restricted Numbers & Attached Notice Images
     if (req.method === 'POST' && pathname === '/api/draws/restrictions') {
       if (!requireTabPermission(req, res, 'tab-restricted')) return;
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, MEDIUM_JSON_LIMIT);
       const db = loadDb();
       const draw = db.draws.find(d => d.id === (body.drawId || db.currentDrawId)) || db.draws[0];
       const actor = getActorFromReq(req, body);
@@ -4092,7 +4280,7 @@ const server = http.createServer(async (req, res) => {
         let attachSummary = '';
         if (body.attachment && typeof body.attachment.imageUrl === 'string') {
           const candUrl = body.attachment.imageUrl.trim();
-          if (candUrl.startsWith('/uploads/restrict-')) {
+          if (candUrl.startsWith('/uploads/restrict-') && !candUrl.includes('..') && !candUrl.includes('\\')) {
             const resolvedAtt = path.resolve(PUBLIC_DIR, candUrl.replace(/^\/+/, ''));
             if (resolvedAtt.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(resolvedAtt)) {
               validAttachUrl = candUrl;
@@ -4285,7 +4473,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && pathname === '/api/admin/storage/archive-old-draws') {
       if (!requireAdmin(req, res)) return;
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const rawDays = Number(body.daysOld);
       const daysOld = Number.isFinite(rawDays) ? Math.max(30, Math.min(365, Math.round(rawDays))) : 60;
@@ -4329,7 +4517,7 @@ const server = http.createServer(async (req, res) => {
           const base = path.basename(sl.imageUrl.split('?')[0]);
           if (base && !keepRefs.has(base)) {
             const fullPath = path.join(UPLOADS_DIR, base);
-            if (fullPath.startsWith(UPLOADS_DIR) && fs.existsSync(fullPath)) {
+            if (fullPath.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(fullPath)) {
               try {
                 const sz = fs.statSync(fullPath).size;
                 fs.unlinkSync(fullPath);
@@ -4397,18 +4585,30 @@ const server = http.createServer(async (req, res) => {
     // API: Update Settings (Whitelisted Fields + Secret Protection)
     if (req.method === 'POST' && pathname === '/api/settings') {
       if (!requireAdmin(req, res)) return;
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, MEDIUM_JSON_LIMIT);
       const db = loadDb();
       const s = db.settings || {};
 
-      if (typeof body.ocrPriorityMode === 'string') s.ocrPriorityMode = body.ocrPriorityMode;
-      if (typeof body.geminiModel === 'string') s.geminiModel = body.geminiModel;
-      if (typeof body.permutationMode === 'string') s.permutationMode = body.permutationMode;
+      if (typeof body.ocrPriorityMode === 'string' && ['api_primary', 'auto_hybrid', 'antigravity_only', 'api_only'].includes(body.ocrPriorityMode)) {
+        s.ocrPriorityMode = body.ocrPriorityMode;
+      }
+      if (typeof body.geminiModel === 'string' && /^[a-zA-Z0-9._-]{2,80}$/.test(body.geminiModel.trim())) {
+        s.geminiModel = body.geminiModel.trim();
+      }
+      if (typeof body.permutationMode === 'string' && ['keep_raw', 'expand'].includes(body.permutationMode)) {
+        s.permutationMode = body.permutationMode;
+      }
       if (typeof body.useColumnSlicing === 'boolean') s.useColumnSlicing = body.useColumnSlicing;
       if (typeof body.checkMultiplesOf11 === 'boolean') s.checkMultiplesOf11 = body.checkMultiplesOf11;
-      if (typeof body.drawCutoffTime === 'string') s.drawCutoffTime = body.drawCutoffTime;
-      if (typeof body.nextDrawOpenTime === 'string') s.nextDrawOpenTime = body.nextDrawOpenTime;
-      if (typeof body.afterCutoffAction === 'string') s.afterCutoffAction = body.afterCutoffAction;
+      if (typeof body.drawCutoffTime === 'string' && /^\d{2}:\d{2}$/.test(body.drawCutoffTime.trim())) {
+        s.drawCutoffTime = body.drawCutoffTime.trim();
+      }
+      if (typeof body.nextDrawOpenTime === 'string' && /^\d{2}:\d{2}$/.test(body.nextDrawOpenTime.trim())) {
+        s.nextDrawOpenTime = body.nextDrawOpenTime.trim();
+      }
+      if (typeof body.afterCutoffAction === 'string' && ['reject_until_open', 'auto_next_draw'].includes(body.afterCutoffAction)) {
+        s.afterCutoffAction = body.afterCutoffAction;
+      }
       if (typeof body.autoOpenNextDraw === 'boolean') s.autoOpenNextDraw = body.autoOpenNextDraw;
       if (body.autoOpenDrawDaysAfter !== undefined) {
         const daysVal = Math.round(Number(body.autoOpenDrawDaysAfter));
@@ -4420,10 +4620,16 @@ const server = http.createServer(async (req, res) => {
         s.expectedBankReceiverName = body.expectedBankReceiverName.trim().slice(0, 120);
       }
       if (body.payoutRates && typeof body.payoutRates === 'object') {
-        s.payoutRates = { ...(s.payoutRates || {}), ...body.payoutRates };
+        const safeRates = sanitizeNumericMap(body.payoutRates, ['threeStraight', 'threeToad', 'twoTop', 'twoBottom'], { min: 1, max: 100000 });
+        if (Object.keys(safeRates).length > 0) {
+          s.payoutRates = { ...(s.payoutRates || {}), ...safeRates };
+        }
       }
       if (body.riskLimits && typeof body.riskLimits === 'object') {
-        s.riskLimits = { ...(s.riskLimits || {}), ...body.riskLimits };
+        const safeLimits = sanitizeNumericMap(body.riskLimits, ['threeStraight', 'threeToad', 'threePerm', 'twoTop', 'twoBottom'], { min: 0, max: 10000000 });
+        if (Object.keys(safeLimits).length > 0) {
+          s.riskLimits = { ...(s.riskLimits || {}), ...safeLimits };
+        }
       }
 
       // Only overwrite secret fields when a real non-masked non-empty string is explicitly submitted
@@ -4455,14 +4661,23 @@ const server = http.createServer(async (req, res) => {
 
     // API: Upload & Run OCR on Paper Slip Image
     if (req.method === 'POST' && pathname === '/api/slips/ocr') {
+      const preUser = getFreshSessionUser(req);
+      if (!preUser) {
+        return sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+      }
       const body = await parseJsonBody(req);
+      if (body.isTrainingOnly) {
+        if (!requireTabPermission(req, res, 'tab-inspector')) return;
+      } else {
+        if (!requireAnyTabPermission(req, res, ['tab-line', 'tab-inspector', 'tab-dashboard'])) return;
+      }
       const db = loadDb();
       const drawId = body.drawId || db.currentDrawId || db.draws[0].id;
       const currentDraw = db.draws.find(d => d.id === drawId) || db.draws[0];
 
-      const customerName = (body.customerName || 'ลูกค้าทั่วไป (LINE)').trim();
+      const customerName = String(body.customerName || 'ลูกค้าทั่วไป (LINE)').trim().slice(0, 100) || 'ลูกค้าทั่วไป (LINE)';
       const nextRound = getNextRoundForCustomer(db.slips, currentDraw.id, customerName);
-      const title = (body.title || `รอบที่ ${nextRound} — โพยกระดาษ (${customerName})`).trim();
+      const title = String(body.title || `รอบที่ ${nextRound} — โพยกระดาษ (${customerName})`).trim().slice(0, 150);
       const base64Image = body.base64Image || '';
       const columnSlices = body.columnSlices || null;
       const submittedAt = body.submittedAt ? safeIsoDate(body.submittedAt) : new Date().toISOString();
@@ -4701,7 +4916,7 @@ const server = http.createServer(async (req, res) => {
           lastGeminiError = '';
         }
       } catch (ocrErr) {
-        const errMsg = String(ocrErr?.message || 'Gemini API Error').slice(0, 140);
+        const errMsg = sanitizeErrorText(ocrErr?.message || 'Gemini API Error').slice(0, 140);
         lastGeminiError = errMsg;
         if (/429|quota|RESOURCE_EXHAUSTED|rate.?limit|billing|exceeded/i.test(errMsg)) {
           geminiApiExhaustedUntil = Date.now() + 30 * 60 * 1000;
@@ -4856,6 +5071,7 @@ const server = http.createServer(async (req, res) => {
 
     // API: Flatten / Straighten Slip Image via 8-point Coons Patch (or restore original)
     if (req.method === 'POST' && /^\/api\/slips\/[^/]+\/flatten$/.test(pathname)) {
+      if (!requireTabPermission(req, res, 'tab-inspector')) return;
       const slipId = decodeURIComponent(pathname.replace('/api/slips/', '').replace('/flatten', ''));
       const body = await parseJsonBody(req);
       const db = loadDb();
@@ -4974,6 +5190,7 @@ const server = http.createServer(async (req, res) => {
 
     // API: Stage 1 AI Auto-Scan Paper Edges & Mesh (or Recall Runner Layout Memory)
     if (req.method === 'POST' && /^\/api\/slips\/[^/]+\/auto-scan$/.test(pathname)) {
+      if (!requireTabPermission(req, res, 'tab-inspector')) return;
       const slipId = decodeURIComponent(pathname.replace('/api/slips/', '').replace('/auto-scan', ''));
       const body = await parseJsonBody(req);
       const db = loadDb();
@@ -5003,11 +5220,12 @@ const server = http.createServer(async (req, res) => {
           });
           return sendJson(res, 200, { ok: true, source: 'gemini_vision', mesh });
         } catch (scanErr) {
+          const safeScanErr = sanitizeErrorText(scanErr?.message || 'Scan failed');
           if (savedLayout && Array.isArray(savedLayout.tableQuad)) {
             return sendJson(res, 200, {
               ok: true,
               source: 'runner_memory',
-              warning: scanErr.message,
+              warning: safeScanErr,
               mesh: {
                 rotationNeededDeg: savedLayout.preferredRotationDeg || 0,
                 totalCols: savedLayout.totalCols || 4,
@@ -5019,7 +5237,7 @@ const server = http.createServer(async (req, res) => {
               }
             });
           }
-          return sendJson(res, 502, { ok: false, error: scanErr.message });
+          return sendJson(res, 502, { ok: false, error: safeScanErr });
         }
       }
 
@@ -5048,6 +5266,7 @@ const server = http.createServer(async (req, res) => {
 
     // API: Re-run AI OCR on an Existing Slip Image (supports upright rotated image from client)
     if (req.method === 'POST' && /^\/api\/slips\/[^/]+\/reocr$/.test(pathname)) {
+      if (!requireTabPermission(req, res, 'tab-inspector')) return;
       const slipId = decodeURIComponent(pathname.replace('/api/slips/', '').replace('/reocr', ''));
       const body = await parseJsonBody(req);
       const db = loadDb();
@@ -5144,8 +5363,9 @@ const server = http.createServer(async (req, res) => {
 
     // API: Re-parse a LINE Free-Text Slip using Updated Parser Rules (e.g. ลบ / หท)
     if (req.method === 'POST' && /^\/api\/slips\/[^/]+\/reparse-text$/.test(pathname)) {
+      if (!requireTabPermission(req, res, 'tab-inspector')) return;
       const slipId = decodeURIComponent(pathname.replace('/api/slips/', '').replace('/reparse-text', ''));
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const slip = (db.slips || []).find(s => s.id === slipId);
       if (!slip) return sendJson(res, 404, { ok: false, error: 'ไม่พบบิลนี้ในระบบ' });
@@ -5230,7 +5450,7 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       db.settings = db.settings || {};
 
@@ -5240,14 +5460,17 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.ocrPriorityMode === 'string' && ['api_primary', 'auto_hybrid', 'antigravity_only', 'api_only'].includes(body.ocrPriorityMode)) {
         db.settings.ocrPriorityMode = body.ocrPriorityMode;
       }
-      if (typeof body.geminiModel === 'string' && body.geminiModel.trim()) {
+      if (typeof body.geminiModel === 'string' && /^[a-zA-Z0-9._-]{2,80}$/.test(body.geminiModel.trim())) {
         db.settings.geminiModel = body.geminiModel.trim();
       }
       if (body.payoutRates && typeof body.payoutRates === 'object') {
-        db.settings.payoutRates = {
-          ...(db.settings.payoutRates || {}),
-          ...body.payoutRates
-        };
+        const safeRates = sanitizeNumericMap(body.payoutRates, ['threeStraight', 'threeToad', 'twoTop', 'twoBottom'], { min: 1, max: 100000 });
+        if (Object.keys(safeRates).length > 0) {
+          db.settings.payoutRates = {
+            ...(db.settings.payoutRates || {}),
+            ...safeRates
+          };
+        }
       }
 
       const activeDrawId = body.drawId || db.currentDrawId;
@@ -5328,7 +5551,7 @@ const server = http.createServer(async (req, res) => {
     // API: Batch Approve All Clean Unapproved Slips (0 warnings) in Draw
     if (req.method === 'POST' && pathname === '/api/slips/batch-approve-clean') {
       if (!requireTabPermission(req, res, 'tab-inspector')) return;
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const targetDrawId = String(body.drawId || db.currentDrawId || '').trim();
       const actor = getActorFromReq(req, body);
@@ -5369,8 +5592,9 @@ const server = http.createServer(async (req, res) => {
 
     // API: Update / Verify a Slip & Auto-Learn Handwriting Corrections!
     if (req.method === 'PUT' && pathname.startsWith('/api/slips/')) {
+      if (!requireTabPermission(req, res, 'tab-inspector')) return;
       const slipId = decodeURIComponent(pathname.replace('/api/slips/', ''));
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, MEDIUM_JSON_LIMIT);
       const db = loadDb();
       db.learnedRules = db.learnedRules || [];
 
@@ -5399,8 +5623,13 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      if (body.customerName !== undefined) slip.customerName = body.customerName;
-      if (body.title !== undefined) slip.title = body.title;
+      if (body.customerName !== undefined) {
+        const cleanCust = String(body.customerName || '').trim().slice(0, 100);
+        if (cleanCust) slip.customerName = cleanCust;
+      }
+      if (body.title !== undefined) {
+        slip.title = String(body.title || '').trim().slice(0, 150);
+      }
       if (body.createdAt !== undefined) slip.createdAt = safeIsoDate(body.createdAt);
 
       // Compare previous items against edited items to automatically learn handwriting corrections!
@@ -5412,6 +5641,9 @@ const server = http.createServer(async (req, res) => {
       const newlyLearned = [];
 
       if (Array.isArray(body.items)) {
+        if (body.items.length > 500) {
+          return sendJson(res, 400, { ok: false, error: 'จำนวนรายการในบิลเกินขีดจำกัด (สูงสุด 500 รายการ)' });
+        }
         slip.items = body.items.map(it => {
           const key = `${it.col || 1}_${it.row || 1}`;
           const prev = prevMap.get(key);
@@ -5549,13 +5781,14 @@ const server = http.createServer(async (req, res) => {
 
     // API: Delete / Cancel a Slip
     if (req.method === 'DELETE' && pathname.startsWith('/api/slips/')) {
+      if (!requireTabPermission(req, res, 'tab-inspector')) return;
       const slipId = decodeURIComponent(pathname.replace('/api/slips/', ''));
       const db = loadDb();
       const target = (db.slips || []).find(s => s.id === slipId);
       if (!target) {
         return sendJson(res, 404, { ok: false, error: 'ไม่พบบิลนี้ในระบบ' });
       }
-      // Deleting an already-approved slip stays admin-only; cancelling unapproved/junk slips works for any signed-in staff
+      // Deleting an already-approved slip stays admin-only; cancelling unapproved/junk slips works for staff with tab-inspector
       if (target.humanApproved && !requireAdmin(req, res)) return;
 
       db.slips = db.slips.filter(s => s.id !== slipId);
@@ -5593,7 +5826,8 @@ const server = http.createServer(async (req, res) => {
 
     // API: Mark LINE Chats Read / Unread
     if (req.method === 'POST' && pathname === '/api/line/mark-read') {
-      const body = await parseJsonBody(req);
+      if (!requireTabPermission(req, res, 'tab-line')) return;
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       db.lineReadAt = db.lineReadAt || {};
       const nowIso = new Date().toISOString();
@@ -5630,7 +5864,8 @@ const server = http.createServer(async (req, res) => {
 
     // API: Send Real 2-Way LINE OA Push Message Directly from Tab 5 Inbox
     if (req.method === 'POST' && pathname === '/api/line/reply') {
-      const body = await parseJsonBody(req);
+      if (!requireTabPermission(req, res, 'tab-line')) return;
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const targetDrawId = body.drawId || db.currentDrawId;
       const customerName = String(body.customerName || '').trim();
@@ -5732,11 +5967,12 @@ const server = http.createServer(async (req, res) => {
 
     // API: LINE Simulator / Key-in Thread (Automatically increments Round Number for the runner & reports cumulative total!)
     if (req.method === 'POST' && pathname === '/api/line/simulate') {
+      if (!requireTabPermission(req, res, 'tab-line')) return;
       const body = await parseJsonBody(req);
       const db = loadDb();
       const currentDraw = db.draws.find(d => d.id === (body.drawId || db.currentDrawId)) || db.draws[0];
-      const customerName = (body.customerName || 'ลูกค้า LINE').trim();
-      const text = (body.text || '').trim();
+      const customerName = String(body.customerName || 'ลูกค้า LINE').trim().slice(0, 100) || 'ลูกค้า LINE';
+      const text = String(body.text || '').trim().slice(0, 20000);
       const useSamplePhoto = Boolean(body.useSamplePhoto);
       const base64Image = body.base64Image || '';
       const submittedAt = body.submittedAt ? safeIsoDate(body.submittedAt) : new Date().toISOString();
@@ -5965,7 +6201,7 @@ const server = http.createServer(async (req, res) => {
       let body = {};
       try {
         const rawStr = rawBuf.toString('utf8');
-        body = rawStr ? JSON.parse(rawStr) : {};
+        body = rawStr ? JSON.parse(rawStr, safeJsonReviver) : {};
       } catch {
         return sendJson(res, 400, { error: 'Invalid JSON payload' });
       }
@@ -6024,14 +6260,17 @@ const server = http.createServer(async (req, res) => {
             }
             replyText = resolved.rejectMessage;
           } else if (ev.message.type === 'image' && token) {
+            const msgId = String(ev.message.id || '').trim();
             let imgRes = null;
-            try {
-              imgRes = await fetch(`https://api-data.line.me/v2/bot/message/${ev.message.id}/content`, {
-                headers: { Authorization: `Bearer ${token}` },
-                signal: AbortSignal.timeout(12000)
-              });
-            } catch (fetchErr) {
-              console.error('LINE image fetch error:', fetchErr.message);
+            if (/^[a-zA-Z0-9_-]{1,64}$/.test(msgId)) {
+              try {
+                imgRes = await fetch(`https://api-data.line.me/v2/bot/message/${encodeURIComponent(msgId)}/content`, {
+                  headers: { Authorization: `Bearer ${token}` },
+                  signal: AbortSignal.timeout(12000)
+                });
+              } catch (fetchErr) {
+                console.error('LINE image fetch error:', fetchErr.message);
+              }
             }
             const contentLen = Number(imgRes?.headers?.get('content-length') || 0);
             if (imgRes && imgRes.ok && (!contentLen || contentLen <= 15 * 1024 * 1024)) {
@@ -6246,7 +6485,7 @@ const server = http.createServer(async (req, res) => {
     // API: Save Dealer Layoff Bill (ทยอยส่งเจ้ามือเป็นรอบๆ + บันทึกยอดส่งและยอดเก็บไว้ที่เราเพื่อไม่ให้ส่งซ้ำ)
     if (req.method === 'POST' && pathname === '/api/layoffs') {
       if (!requireTabPermission(req, res, 'tab-layoff')) return;
-      const body = await parseJsonBody(req);
+      const body = await parseJsonBody(req, MEDIUM_JSON_LIMIT);
       const db = loadDb();
       const drawId = body.drawId || db.currentDrawId;
       const existingInDraw = (db.layoffs || []).filter(l => (l.drawId || drawId) === drawId);
@@ -6330,6 +6569,19 @@ const server = http.createServer(async (req, res) => {
       return res.end('Bad Request');
     }
 
+    if (decodedPathname.includes('\0') || pathname.includes('\0')) {
+      res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Bad Request');
+    }
+    if (
+      decodedPathname.includes('\\') ||
+      /(^|[\\/])\.\.([\\/]|$)/.test(decodedPathname) ||
+      /(^|[\\/])\.\.([\\/]|$)/.test(pathname)
+    ) {
+      res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      return res.end('Forbidden');
+    }
+
     const sessionUser = getFreshSessionUser(req);
     let relPath = decodedPathname === '/' ? 'index.html' : decodedPathname.replace(/^\/+/, '');
     if ((decodedPathname === '/' || relPath === 'index.html') && !sessionUser) {
@@ -6366,9 +6618,22 @@ const server = http.createServer(async (req, res) => {
     if (fs.existsSync(filePath)) {
       const stat = fs.statSync(filePath);
       if (stat.isFile()) {
+        const realPublicDir = fs.realpathSync(PUBLIC_DIR);
+        const realFilePath = fs.realpathSync(filePath);
+        if (!realFilePath.startsWith(realPublicDir + path.sep)) {
+          res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+          return res.end('Forbidden');
+        }
         const ext = path.extname(filePath).toLowerCase();
         const isHtml = ext === '.html';
         const isUpload = relPath.startsWith('uploads/');
+        if (isUpload) {
+          const realUploadsDir = fs.realpathSync(UPLOADS_DIR);
+          if (!realFilePath.startsWith(realUploadsDir + path.sep)) {
+            res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+            return res.end('Forbidden');
+          }
+        }
         const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
 
         if (!isHtml && req.headers['if-none-match'] === etag) {
@@ -6390,6 +6655,10 @@ const server = http.createServer(async (req, res) => {
           'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
           'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet, noimageindex'
         };
+        if (isUpload) {
+          headers['Content-Security-Policy'] = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'";
+          headers['Content-Disposition'] = 'inline';
+        }
 
         if (isHtml) {
           headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
@@ -6417,7 +6686,22 @@ const server = http.createServer(async (req, res) => {
     if (code >= 500) {
       console.error('Server error:', err.message);
     }
-    sendJson(res, code, { error: code === 413 ? 'Payload Too Large (Max 25MB)' : (err.message || 'Internal Server Error') });
+    if (!res.headersSent) {
+      const safeMessage =
+        code === 413
+          ? 'Payload Too Large'
+          : code >= 500
+            ? 'Internal Server Error'
+            : (err.message || 'Bad Request');
+      sendJson(
+        res,
+        code,
+        { error: safeMessage },
+        code === 413 ? { Connection: 'close' } : {}
+      );
+    } else {
+      try { res.end(); } catch {}
+    }
   }
 });
 

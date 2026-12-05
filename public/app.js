@@ -834,11 +834,13 @@ async function onSwitchDraw(drawId) {
   currentInspectedSlipId = null;
   currentInspectorRunner = '';
   lastRestrictedFormDrawId = '';
-  await fetch('/api/draws', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'switch', drawId })
-  });
+  if (currentUser?.role === 'admin') {
+    await fetch('/api/draws', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'switch', drawId })
+    });
+  }
   await fetchAppState(drawId);
   showToast(`📅 สลับไปยัง "${appState.currentDraw?.title || ''}" เรียบร้อย`);
 }
@@ -923,7 +925,7 @@ function renderHeaderAndKpis() {
   const drawSelect = document.getElementById('drawSelect');
   if (drawSelect && Array.isArray(appState.draws)) {
     drawSelect.innerHTML = appState.draws
-      .map(d => `<option value="${d.id}" ${d.id === appState.currentDrawId ? 'selected' : ''}>${d.title}</option>`)
+      .map(d => `<option value="${escapeHtml(d.id)}" ${d.id === appState.currentDrawId ? 'selected' : ''}>${escapeHtml(d.title)}</option>`)
       .join('');
   }
 
@@ -1539,7 +1541,7 @@ function renderCustomersInDraw() {
                 <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">
                   ${
                     has50
-                      ? `<span class="badge-50">🔒 ติดอั้น 50% (${sl.restrictedHits.join(', ')}) = ${sl.half50Money.toLocaleString()}฿</span>`
+                      ? `<span class="badge-50">🔒 ติดอั้น 50% (${(sl.restrictedHits || []).map(n => escapeHtml(n)).join(', ')}) = ${sl.half50Money.toLocaleString()}฿</span>`
                       : `<span class="badge-100">🟢 ส่งก่อนอั้น จ่ายเต็ม 100%</span>`
                   }
                   ${
@@ -1556,7 +1558,7 @@ function renderCustomersInDraw() {
               <div style="flex-shrink:0;text-align:right;">
                 <div style="font-family:var(--font-mono);font-weight:700;color:var(--text-main);white-space:nowrap;">${sl.totalMoney.toLocaleString()} ฿</div>
                 <button type="button" class="btn btn-outline btn-sm" style="margin-top:4px;padding:2px 7px;font-size:11px;white-space:nowrap;"
-                  onclick="event.stopPropagation(); jumpToSlipInspector('${sl.id}', 1, 1)">
+                  onclick="event.stopPropagation(); jumpToSlipInspector('${escapeJsArg(sl.id)}', 1, 1)">
                   🔍 ตรวจใบนี้
                 </button>
               </div>
@@ -1738,11 +1740,11 @@ function renderAggregatedTable() {
   if (allocBar) {
     const topKeptBadges = keptItems
       .slice(0, 5)
-      .map(a => `<span class="alloc-mini-pill" onclick="event.stopPropagation(); inspectAggNumber('${a.key}')"><strong>${a.number}</strong> (${a.netKeptAmt.toLocaleString()}฿)</span>`)
+      .map(a => `<span class="alloc-mini-pill" onclick="event.stopPropagation(); inspectAggNumber('${escapeJsArg(a.key)}')"><strong>${escapeHtml(a.number)}</strong> (${a.netKeptAmt.toLocaleString()}฿)</span>`)
       .join('');
     const topSentBadges = sentItems
       .slice(0, 5)
-      .map(a => `<span class="alloc-mini-pill" onclick="event.stopPropagation(); inspectAggNumber('${a.key}')"><strong>${a.number}</strong> (${a.alreadySentAmt.toLocaleString()}฿)</span>`)
+      .map(a => `<span class="alloc-mini-pill" onclick="event.stopPropagation(); inspectAggNumber('${escapeJsArg(a.key)}')"><strong>${escapeHtml(a.number)}</strong> (${a.alreadySentAmt.toLocaleString()}฿)</span>`)
       .join('');
 
     allocBar.innerHTML = `
@@ -1789,13 +1791,13 @@ function renderAggregatedTable() {
 
   let hlHtml = `<span>💡 <strong>คลิกดูตัวอย่างเลขที่ส่งมาหลายรอบและแยกเวลาส่งก่อนอั้น (100%) vs หลังอั้น (50%):</strong></span>`;
   if (num21) {
-    hlHtml += `<span class="hl-badge" onclick="inspectAggNumber('${num21.key}')">เลข <strong>21</strong> รวม = ${num21.totalAmt}฿ (100% = ${num21.fullPayout100Amt}฿ | 50% = ${num21.halfPayout50Amt}฿)</span>`;
+    hlHtml += `<span class="hl-badge" onclick="inspectAggNumber('${escapeJsArg(num21.key)}')">เลข <strong>21</strong> รวม = ${num21.totalAmt}฿ (100% = ${num21.fullPayout100Amt}฿ | 50% = ${num21.halfPayout50Amt}฿)</span>`;
   }
   if (num154) {
-    hlHtml += `<span class="hl-badge" onclick="inspectAggNumber('${num154.key}')">เลข <strong>154</strong> รวม = ${num154.totalAmt}฿ (100% = ${num154.fullPayout100Amt}฿ | 50% = ${num154.halfPayout50Amt}฿)</span>`;
+    hlHtml += `<span class="hl-badge" onclick="inspectAggNumber('${escapeJsArg(num154.key)}')">เลข <strong>154</strong> รวม = ${num154.totalAmt}฿ (100% = ${num154.fullPayout100Amt}฿ | 50% = ${num154.halfPayout50Amt}฿)</span>`;
   }
   if (num583) {
-    hlHtml += `<span class="hl-badge" onclick="inspectAggNumber('${num583.key}')">เลข <strong>583</strong> รวม = ${num583.totalAmt}฿ (รวม ${num583.hitCount} รอบ)</span>`;
+    hlHtml += `<span class="hl-badge" onclick="inspectAggNumber('${escapeJsArg(num583.key)}')">เลข <strong>583</strong> รวม = ${num583.totalAmt}฿ (รวม ${num583.hitCount} รอบ)</span>`;
   }
   highlightBar.innerHTML = hlHtml;
 
@@ -1924,7 +1926,7 @@ function renderAggregatedTable() {
 
       const permDropdownBtnHtml = hasPermDoors
         ? `<button type="button" class="perm-dropdown-btn"
-            onclick="event.stopPropagation(); togglePermDropdown('${item.key}')"
+            onclick="event.stopPropagation(); togglePermDropdown('${escapeJsArg(item.key)}')"
             title="คลิกเพื่อกางดูเลขกลับทั้ง ${item.permBreakdown.length} ประตู พร้อมราคาเฉลี่ยประตูละ ${avgDoorVal} บาท">
             🔀 ×${item.permBreakdown.length} (${avgDoorVal}฿) ${isPermExpanded ? '▲' : '▼'}
           </button>`
@@ -1936,14 +1938,14 @@ function renderAggregatedTable() {
           <tr class="perm-dropdown-row">
             <td colspan="11">
               <div style="font-size:12px;color:var(--text-main);margin-bottom:6px;font-weight:600;">
-                ↳ รายการแยกประตูของเลข <strong>${item.number}×${item.permBreakdown.length}</strong> (ยอดชุดกลับ ${item.threePermRawAmt.toLocaleString()}฿ ÷ ${item.permBreakdown.length} ประตู = เฉลี่ยประตูละ <strong>${avgDoorVal} บาท</strong>):
+                ↳ รายการแยกประตูของเลข <strong>${escapeHtml(item.number)}×${item.permBreakdown.length}</strong> (ยอดชุดกลับ ${item.threePermRawAmt.toLocaleString()}฿ ÷ ${item.permBreakdown.length} ประตู = เฉลี่ยประตูละ <strong>${avgDoorVal} บาท</strong>):
               </div>
               <div class="perm-doors-grid">
                 ${item.permBreakdown
                   .map(
                     d => `
                   <div class="perm-door-chip">
-                    <strong style="color:var(--primary);font-size:14px;">${d.doorNumber}</strong>
+                    <strong style="color:var(--primary);font-size:14px;">${escapeHtml(d.doorNumber)}</strong>
                     <span style="color:var(--success);font-weight:600;">เฉลี่ย ${d.avgPermAmt} ฿</span>
                     ${
                       d.directStraightAmt > 0
@@ -1974,10 +1976,10 @@ function renderAggregatedTable() {
           : '-';
 
       return `
-        <tr class="${isSelected ? 'selected-row' : ''}" onclick="inspectAggNumber('${item.key}')">
+        <tr class="${isSelected ? 'selected-row' : ''}" onclick="inspectAggNumber('${escapeJsArg(item.key)}')">
           <td>
             <div class="num-cell-wrap">
-              <span class="number-pill">${item.number}</span>
+              <span class="number-pill">${escapeHtml(item.number)}</span>
               ${permDropdownBtnHtml}
             </div>
           </td>
@@ -2148,7 +2150,7 @@ function handleRestrictedImageFile(file) {
     const statusEl = document.getElementById('restrictImageStatusText');
     if (imgEl) {
       imgEl.src = pendingRestrictImageDataUrl;
-      imgEl.onclick = () => window.open(pendingRestrictUploadedUrl || pendingRestrictImageDataUrl, '_blank');
+      imgEl.onclick = () => window.open(pendingRestrictUploadedUrl || pendingRestrictImageDataUrl, '_blank', 'noopener');
     }
     if (boxEl) boxEl.classList.remove('hidden');
     if (ocrEl) {
@@ -2414,7 +2416,7 @@ function renderRestrictedNumbersTab() {
             .map(
               att => `
             <div class="restrict-attach-card">
-              <img src="${escapeHtml(att.imageUrl)}" alt="ใบประกาศเลขอั้น" onclick="window.open('${escapeJsArg(att.imageUrl)}', '_blank')" title="คลิกเพื่อดูรูปขนาดเต็ม" />
+              <img src="${escapeHtml(att.imageUrl)}" alt="ใบประกาศเลขอั้น" onclick="window.open('${escapeJsArg(att.imageUrl)}', '_blank', 'noopener')" title="คลิกเพื่อดูรูปขนาดเต็ม" />
               <div class="restrict-attach-info">
                 <div class="restrict-attach-summary" title="${escapeHtml(att.summary || '')}">${escapeHtml(att.summary || 'ใบประกาศเลขอั้น')}</div>
                 <div class="text-muted" style="font-size:11px;">${formatThaiDateTime(att.uploadedAt)}</div>
@@ -3836,34 +3838,35 @@ function generateDealerLayoffExcelFile({ roundNumber, dealerName, drawTitle, cre
       (r, idx) => `
       <tr>
         <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${idx + 1}</td>
-        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;font-weight:bold;font-size:14pt;mso-number-format:'\\@';">${r.number}</td>
-        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${r.typeDesc || ''}</td>
+        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;font-weight:bold;font-size:14pt;mso-number-format:'\\@';">${escapeHtml(sanitizeSpreadsheetCell(r.number))}</td>
+        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${escapeHtml(sanitizeSpreadsheetCell(r.typeDesc || ''))}</td>
         <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;color:${r.payoutPercent < 100 ? '#d97706' : '#059669'};">
-          ${r.payoutPercent < 100 ? `เลขอั้น จ่าย ${r.payoutPercent}%` : 'จ่ายเต็ม 100%'}
+          ${r.payoutPercent < 100 ? `เลขอั้น จ่าย ${Number(r.payoutPercent) || 0}%` : 'จ่ายเต็ม 100%'}
         </td>
-        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;font-weight:bold;font-size:13pt;background:#fef3c7;">${r.sendTotal}</td>
-        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;color:#64748b;">${r.keepTotal || 0}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;font-weight:bold;font-size:13pt;background:#fef3c7;">${Number(r.sendTotal) || 0}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;color:#64748b;">${Number(r.keepTotal) || 0}</td>
       </tr>
     `
     )
     .join('');
 
+  const safeRound = Number(roundNumber) || 1;
   const html = `
     <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
     <head>
       <meta charset="UTF-8">
-      <!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>ใบส่งเจ้ามือ รอบที่ ${roundNumber}</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->
+      <!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>ใบส่งเจ้ามือ รอบที่ ${safeRound}</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->
     </head>
     <body style="font-family:'Tahoma',sans-serif;">
       <table style="border-collapse:collapse;width:100%;">
         <tr>
           <td colspan="6" style="font-size:16pt;font-weight:bold;background:#1e293b;color:#ffffff;padding:10px;text-align:center;">
-            ใบตัดยอดส่งเจ้ามือ: ${escapeHtml(dealerName)} — รอบที่ ${roundNumber}
+            ใบตัดยอดส่งเจ้ามือ: ${escapeHtml(sanitizeSpreadsheetCell(dealerName))} — รอบที่ ${safeRound}
           </td>
         </tr>
         <tr>
           <td colspan="6" style="font-size:11pt;background:#f1f5f9;padding:8px;text-align:center;border:1px solid #cbd5e1;">
-            ${escapeHtml(drawTitle)} | วัน-เวลาที่ทำรายการ: ${formatThaiDateTime(createdAt)} | จำนวน ${targetRows.length} รายการ
+            ${escapeHtml(sanitizeSpreadsheetCell(drawTitle))} | วัน-เวลาที่ทำรายการ: ${formatThaiDateTime(createdAt)} | จำนวน ${targetRows.length} รายการ
           </td>
         </tr>
         <tr style="background:#334155;color:#ffffff;font-weight:bold;">
@@ -3935,18 +3938,22 @@ function generateDealerLayoffCsvFile({ roundNumber, dealerName, rows }) {
 
   let totalSend = 0;
   let totalKeep = 0;
+  const csvQuote = val => `"${String(val ?? '').replace(/"/g, '""')}"`;
   targetRows.forEach((r, idx) => {
-    totalSend += Number(r.sendTotal) || 0;
-    totalKeep += Number(r.keepTotal) || 0;
-    // Use ="072" format so Excel preserves leading zeros in CSV
+    const sendVal = Number(r.sendTotal) || 0;
+    const keepVal = Number(r.keepTotal) || 0;
+    totalSend += sendVal;
+    totalKeep += keepVal;
+    const rawNum = String(r.number ?? '').trim();
+    const numCell = /^\d{1,6}$/.test(rawNum) ? `="${rawNum}"` : csvQuote(sanitizeSpreadsheetCell(rawNum));
     csvLines.push(
       [
         idx + 1,
-        `="${r.number}"`,
-        `"${r.typeDesc || ''}"`,
-        `"${r.payoutPercent < 100 ? `เลขอั้น ${r.payoutPercent}%` : 'ปกติ 100%'}"`,
-        r.sendTotal,
-        r.keepTotal || 0
+        numCell,
+        csvQuote(sanitizeSpreadsheetCell(r.typeDesc || '')),
+        csvQuote(sanitizeSpreadsheetCell(r.payoutPercent < 100 ? `เลขอั้น ${Number(r.payoutPercent) || 0}%` : 'ปกติ 100%')),
+        sendVal,
+        keepVal
       ].join(',')
     );
   });
@@ -3987,17 +3994,17 @@ function exportFullDrawSummaryExcel() {
       return `
         <tr>
           <td style="text-align:center;border:1px solid #cbd5e1;padding:5px;">${idx + 1}</td>
-          <td style="text-align:center;border:1px solid #cbd5e1;padding:5px;font-weight:bold;font-size:13pt;mso-number-format:'\\@';">${item.number}</td>
+          <td style="text-align:center;border:1px solid #cbd5e1;padding:5px;font-weight:bold;font-size:13pt;mso-number-format:'\\@';">${escapeHtml(sanitizeSpreadsheetCell(item.number))}</td>
           <td style="text-align:center;border:1px solid #cbd5e1;padding:5px;">${item.isRestricted ? 'เลขอั้น 50%' : 'ปกติ 100%'}</td>
-          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;">${topAmt}</td>
-          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;">${secondAmt}</td>
-          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;color:#2563eb;">${permAmt}</td>
-          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;font-weight:bold;background:#fef3c7;">${item.totalAmt}</td>
-          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;color:#059669;">${item.fullPayout100Amt}</td>
-          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;color:#d97706;">${item.halfPayout50Amt}</td>
-          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;color:#059669;font-weight:bold;">${netKeptAmt}</td>
-          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;color:#2563eb;font-weight:bold;">${sentAmt}</td>
-          <td style="text-align:left;border:1px solid #cbd5e1;padding:5px;">${escapeHtml(runners)}</td>
+          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;">${Number(topAmt) || 0}</td>
+          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;">${Number(secondAmt) || 0}</td>
+          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;color:#2563eb;">${Number(permAmt) || 0}</td>
+          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;font-weight:bold;background:#fef3c7;">${Number(item.totalAmt) || 0}</td>
+          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;color:#059669;">${Number(item.fullPayout100Amt) || 0}</td>
+          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;color:#d97706;">${Number(item.halfPayout50Amt) || 0}</td>
+          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;color:#059669;font-weight:bold;">${Number(netKeptAmt) || 0}</td>
+          <td style="text-align:right;border:1px solid #cbd5e1;padding:5px;color:#2563eb;font-weight:bold;">${Number(sentAmt) || 0}</td>
+          <td style="text-align:left;border:1px solid #cbd5e1;padding:5px;">${escapeHtml(sanitizeSpreadsheetCell(runners))}</td>
         </tr>
       `;
     })
@@ -4010,7 +4017,7 @@ function exportFullDrawSummaryExcel() {
       <table style="border-collapse:collapse;width:100%;">
         <tr>
           <td colspan="12" style="font-size:15pt;font-weight:bold;background:#1e293b;color:#ffffff;padding:10px;text-align:center;">
-            สรุปยอดรวมเลขหวยทั้งหมด — ${escapeHtml(drawTitle)}
+            สรุปยอดรวมเลขหวยทั้งหมด — ${escapeHtml(sanitizeSpreadsheetCell(drawTitle))}
           </td>
         </tr>
         <tr style="background:#334155;color:#ffffff;font-weight:bold;">
@@ -4174,7 +4181,7 @@ function renderSidebarListForInspector() {
             statusBadgeHtml = `<span class="badge-ai" style="padding:1px 7px;font-size:10.5px;" title="AI อ่านและตรวจกฎคณิตศาสตร์ผ่านอัตโนมัติ (รอคนกดปุ่มยืนยัน)">🤖 AI อ่านผ่าน</span>`;
           }
           return `
-            <div class="round-list-item ${isCurrent ? 'active' : ''}" onclick="selectSlipForInspection('${s.id}')">
+            <div class="round-list-item ${isCurrent ? 'active' : ''}" onclick="selectSlipForInspection('${escapeJsArg(s.id)}')">
               <div style="display:flex;justify-content:space-between;align-items:center;">
                 <strong style="color:${isCurrent ? 'var(--primary)' : 'var(--text-main)'};font-size:13px;">
                   📌 รอบที่ ${rNum}
@@ -6913,7 +6920,7 @@ function renderUploadFullImagePreview() {
   grid.innerHTML = `
     <div class="slice-item" style="grid-column: 1 / -1; text-align:center;">
       <div style="margin-bottom:6px;font-weight:700;color:var(--text-main);">📄 ภาพโพยความละเอียดสูงเต็มใบ (รองรับ 2, 4, 5 และ 8 คอลัมน์อัตโนมัติ)</div>
-      <img src="${uploadedBase64Image}" style="max-width:100%;max-height:280px;object-fit:contain;border-radius:6px;border:1px solid var(--border);" />
+      <img src="${escapeHtml(uploadedBase64Image)}" style="max-width:100%;max-height:280px;object-fit:contain;border-radius:6px;border:1px solid var(--border);" />
     </div>
   `;
 }
@@ -7423,14 +7430,14 @@ function exportWinnersExcel() {
       (t, idx) => `
       <tr>
         <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${idx + 1}</td>
-        <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${escapeHtml(t.customerName)} (รอบที่ ${t.roundNumber})</td>
-        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">คอลัมน์ ${t.col} แถว ${t.row} (${escapeHtml(t.originalWrite)})</td>
-        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;font-weight:bold;mso-number-format:'\\@';">${t.winNumber}</td>
-        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${escapeHtml(t.winType)}</td>
-        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${t.betAmount}</td>
-        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${t.payoutPercent === 100 ? 'จ่ายเต็ม 100%' : `เลขอั้น ${t.payoutPercent}%`}</td>
-        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${t.effectiveRate}</td>
-        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;font-weight:bold;background:#fef3c7;">${t.actualPrize}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${escapeHtml(sanitizeSpreadsheetCell(`${t.customerName} (รอบที่ ${Number(t.roundNumber) || 1})`))}</td>
+        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${escapeHtml(sanitizeSpreadsheetCell(`คอลัมน์ ${Number(t.col) || 1} แถว ${Number(t.row) || 1} (${t.originalWrite || ''})`))}</td>
+        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;font-weight:bold;mso-number-format:'\\@';">${escapeHtml(sanitizeSpreadsheetCell(t.winNumber))}</td>
+        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${escapeHtml(sanitizeSpreadsheetCell(t.winType))}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${Number(t.betAmount) || 0}</td>
+        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${t.payoutPercent === 100 ? 'จ่ายเต็ม 100%' : `เลขอั้น ${Number(t.payoutPercent) || 0}%`}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${Number(t.effectiveRate) || 0}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;font-weight:bold;background:#fef3c7;">${Number(t.actualPrize) || 0}</td>
       </tr>
     `
     )
@@ -7443,7 +7450,7 @@ function exportWinnersExcel() {
       <table style="border-collapse:collapse;width:100%;">
         <tr>
           <td colspan="9" style="font-size:15pt;font-weight:bold;background:#1e293b;color:#ffffff;padding:10px;text-align:center;">
-            สรุปรายชื่อผู้ถูกรางวัล — ${escapeHtml(drawTitle)} (3 ตัวหัว: ${win.threeHead || '-'} | 3 ตัวท้าย: ${win.threeTop || '-'} | 2 ตัวบน: ${win.twoTop || '-'} | 2 ตัวล่าง: ${win.twoBottom || '-'})
+            สรุปรายชื่อผู้ถูกรางวัล — ${escapeHtml(sanitizeSpreadsheetCell(drawTitle))} (3 ตัวหัว: ${escapeHtml(win.threeHead || '-')} | 3 ตัวท้าย: ${escapeHtml(win.threeTop || '-')} | 2 ตัวบน: ${escapeHtml(win.twoTop || '-')} | 2 ตัวล่าง: ${escapeHtml(win.twoBottom || '-')})
           </td>
         </tr>
         <tr style="background:#334155;color:#ffffff;font-weight:bold;">
@@ -7545,7 +7552,7 @@ async function handleNewUserAvatarSelect(event) {
     const dataUrl = await resizeAvatarFileToDataUrl(file, 256);
     pendingNewUserAvatarDataUrl = dataUrl;
     const preview = document.getElementById('newUserAvatarPreview');
-    if (preview) preview.innerHTML = `<img src="${dataUrl}" alt="preview" />`;
+    if (preview) preview.innerHTML = `<img src="${escapeHtml(dataUrl)}" alt="preview" />`;
     document.getElementById('btnClearNewUserAvatar')?.classList.remove('hidden');
   } catch (err) {
     showToast(`❌ ${err.message}`);
@@ -7744,7 +7751,7 @@ async function handleEditUserAvatarSelect(event) {
     pendingEditUserAvatarDataUrl = dataUrl;
     pendingEditUserRemoveAvatar = false;
     const previewEl = document.getElementById('editUserAvatarPreview');
-    if (previewEl) previewEl.innerHTML = `<img src="${dataUrl}" alt="preview" />`;
+    if (previewEl) previewEl.innerHTML = `<img src="${escapeHtml(dataUrl)}" alt="preview" />`;
     document.getElementById('btnRemoveEditUserAvatar')?.classList.remove('hidden');
   } catch (err) {
     showToast(`❌ ${err.message}`);
@@ -8213,6 +8220,15 @@ function escapeJsArg(str) {
     .replace(/>/g, '\\u003e');
 }
 
+function sanitizeSpreadsheetCell(val) {
+  const s = String(val ?? '');
+  const trimmedLeading = s.replace(/^[\s\uFEFF\xA0]+/, '');
+  if (/^[=+\-@\t\r]/.test(trimmedLeading) || /^[=+\-@\t\r]/.test(s)) {
+    return `'${s}`;
+  }
+  return s;
+}
+
 
 // ============================================================================
 // แท็บที่ 7: เคลียร์เงิน & ตรวจสลิปโอนเงินจากลูกค้า (Payment Settlement Dashboard)
@@ -8675,13 +8691,13 @@ function exportPaymentsExcel() {
       (r, idx) => `
       <tr>
         <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${idx + 1}</td>
-        <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${escapeHtml(r.customerName)}</td>
-        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${r.approvedBet}</td>
-        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${r.totalWinPrize}</td>
-        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${r.netBalanceDue}</td>
-        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${r.confirmedPaid}</td>
-        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${r.pendingPaid}</td>
-        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${r.remainingDue}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${escapeHtml(sanitizeSpreadsheetCell(r.customerName))}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${Number(r.approvedBet) || 0}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${Number(r.totalWinPrize) || 0}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${Number(r.netBalanceDue) || 0}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${Number(r.confirmedPaid) || 0}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${Number(r.pendingPaid) || 0}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${Number(r.remainingDue) || 0}</td>
       </tr>`
     )
     .join('');
@@ -8690,7 +8706,7 @@ function exportPaymentsExcel() {
     <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
     <head><meta charset="utf-8" /></head>
     <body>
-      <h3>สรุปเคลียร์เงินรายคน — ${escapeHtml(drawTitle)}</h3>
+      <h3>สรุปเคลียร์เงินรายคน — ${escapeHtml(sanitizeSpreadsheetCell(drawTitle))}</h3>
       <table border="1" cellspacing="0" cellpadding="4">
         <thead>
           <tr style="background:#f1f5f9;">
@@ -9147,7 +9163,7 @@ function renderMobileQuickMode() {
           }
           <div style="display:flex;align-items:center;gap:8px;">
             <label class="small-label" style="margin:0;white-space:nowrap;">ยอดโอนจริง:</label>
-            <input type="number" step="0.01" id="mqAmt_${p.id}" class="input" value="${Number(p.amount) || 0}" style="font-weight:700;" />
+            <input type="number" step="0.01" id="mqAmt_${escapeHtml(p.id)}" class="input" value="${Number(p.amount) || 0}" style="font-weight:700;" />
           </div>
           <div class="mq-action-row">
             <button type="button" class="btn btn-success" onclick="mobileQuickConfirmPayment('${escapeJsArg(p.id)}', '${escapeJsArg(p.drawId)}')">✅ ยืนยันรับเงิน</button>
