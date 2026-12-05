@@ -458,6 +458,7 @@ function renderActiveTabOnly(tabId) {
 
 function switchTab(tabId) {
   activeTabId = tabId;
+  updateWorkflowStepIndicators();
   document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-tab').forEach(b => b.classList.remove('active'));
 
@@ -792,7 +793,7 @@ function renderHeaderAndKpis() {
     ? `
       <div style="flex:1;min-width:220px;">
         <strong>⏳ มีบิลรอยืนยันการตรวจ OCR จำนวน ${unapprovedCount} บิล (ยอด ${(s.unapprovedMoney || 0).toLocaleString()} ฿)</strong>
-        <div style="font-size:12px;margin-top:2px;">ตัวเลขจะยังไม่เข้า Pool รวมจนกว่าจะกดปุ่ม <strong>"✅ ยืนยัน &amp; นำเข้า Pool"</strong> ในแท็บ 2. ตรวจบิล OCR</div>
+        <div style="font-size:12px;margin-top:2px;">ตัวเลขจะยังไม่เข้า Pool รวมจนกว่าจะกดปุ่ม <strong>"✅ ยืนยัน &amp; นำเข้า Pool"</strong> ในแท็บ ① ตรวจบิล OCR</div>
       </div>
       <button type="button" class="btn btn-primary btn-sm" onclick="switchTab('tab-inspector')" style="white-space:nowrap;">🔍 ไปตรวจ &amp; ยืนยันบิล</button>
     `
@@ -821,6 +822,67 @@ function renderHeaderAndKpis() {
   }
 
   renderAntigravityStatusUi();
+  updateWorkflowStepIndicators();
+}
+
+function updateWorkflowStepIndicators() {
+  if (!appState) return;
+  const restrictedCount = (appState.currentDraw?.restrictedNumbers || []).length;
+  const topbarRestBadge = document.getElementById('topbarRestrictedCount');
+  if (topbarRestBadge) topbarRestBadge.textContent = restrictedCount;
+
+  const totalSlips = Number(appState.summary?.totalSlips) || 0;
+  const approvedCount = Number(appState.summary?.approvedSlipsCount) || 0;
+  const unapprovedCount = Number(appState.summary?.unapprovedSlipsCount) || 0;
+  const hasLayoffDone = Array.isArray(appState.layoffs) && appState.layoffs.length > 0;
+  const hasOfficialResult = Boolean(
+    appState.currentDraw?.officialResult?.firstPrize || appState.winnerCheck?.hasResult
+  );
+  const pendingPayInDraw = Number(appState.paymentSummary?.pendingCountInDraw) || 0;
+  const outstandingInDraw =
+    (Number(appState.paymentSummary?.totalRemainingDue) || 0) +
+    (Number(appState.paymentSummary?.totalPayoutRefundDue) || 0);
+  const allSettled =
+    hasOfficialResult &&
+    (Number(appState.paymentSummary?.totalRunnersCount) || 0) > 0 &&
+    pendingPayInDraw === 0 &&
+    outstandingInDraw <= 0;
+
+  const setDot = (elId, num, done, recommended) => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    el.textContent = done ? '✓' : String(num);
+    el.classList.toggle('is-done', Boolean(done));
+    el.classList.toggle('is-recommended', Boolean(!done && recommended));
+  };
+
+  setDot('stepDotInspector', 1, totalSlips > 0 && unapprovedCount === 0, unapprovedCount > 0);
+  const readyForLayoff = approvedCount > 0 && unapprovedCount === 0;
+  setDot('stepDotLayoff', 2, hasLayoffDone, readyForLayoff && !hasLayoffDone && !hasOfficialResult);
+  setDot('stepDotWinners', 3, hasOfficialResult, false);
+  setDot(
+    'stepDotPayments',
+    4,
+    allSettled,
+    hasOfficialResult && (pendingPayInDraw > 0 || outstandingInDraw > 0)
+  );
+
+  const nextLayoffBadge = document.getElementById('badgeNextLayoff');
+  if (nextLayoffBadge) {
+    const showNextLayoff =
+      readyForLayoff && !hasLayoffDone && !hasOfficialResult && activeTabId !== 'tab-layoff';
+    nextLayoffBadge.classList.toggle('hidden', !showNextLayoff);
+  }
+
+  const inspectorNextBanner = document.getElementById('inspectorNextStepBanner');
+  if (inspectorNextBanner) {
+    inspectorNextBanner.classList.toggle('hidden', !readyForLayoff);
+  }
+
+  const winnersNextBtn = document.getElementById('btnWinnersNextPayments');
+  if (winnersNextBtn) {
+    winnersNextBtn.classList.toggle('hidden', !hasOfficialResult);
+  }
 }
 
 let aiRobotMode = 'active';

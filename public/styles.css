@@ -5075,3 +5075,178 @@ body.inspector-fs .workspace-topbar {
     min-width: 0;
   }
 }
+
+/* Sidebar 3-Group Step Workflow (① -> ④) & Topbar Restricted Shortcut */
+.sidebar-step-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.sidebar-step-range {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--tile-lavender-bg);
+  color: var(--tile-lavender-accent);
+}
+
+.sidebar-group-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 6px 8px 2px 8px;
+  opacity: 0.75;
+}
+
+.sidebar-step-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar-step-list::before {
+  content: "";
+  position: absolute;
+  left: 23px;
+  top: 20px;
+  bottom: 20px;
+  width: 2px;
+  background: linear-gradient(180deg, rgba(124, 92, 255, 0.35), rgba(16, 185, 129, 0.35));
+  pointer-events: none;
+  z-index: 0;
+}
+
+.app-shell.sidebar-collapsed .sidebar-step-list::before {
+  display: none;
+}
+
+.sidebar-step-list .nav-tab {
+  position: relative;
+  z-index: 1;
+}
+
+.nav-step-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-family: 'Nunito', var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 800;
+  background: var(--bg-card);
+  color: var(--text-muted);
+  border: 1.5px solid var(--border);
+  transition: all 0.18s ease;
+}
+
+.nav-step-dot.is-done {
+  background: #10b981;
+  color: #ffffff;
+  border-color: #10b981;
+}
+
+.nav-step-dot.is-recommended {
+  background: #635bff;
+  color: #ffffff;
+  border-color: #635bff;
+  box-shadow: 0 0 0 3px rgba(99, 91, 255, 0.16);
+}
+
+.nav-tab.active .nav-step-dot {
+  background: rgba(255, 255, 255, 0.2);
+  color: #FFD447;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+[data-theme="dark"] .nav-tab.active .nav-step-dot {
+  background: rgba(24, 26, 32, 0.16);
+  color: #181A20;
+  border-color: rgba(24, 26, 32, 0.25);
+}
+
+.nav-tab.active .nav-step-dot.is-done {
+  background: #10b981;
+  color: #ffffff;
+  border-color: #10b981;
+}
+
+.app-shell.sidebar-collapsed .sidebar-nav .nav-step-dot {
+  margin: 0 auto;
+}
+
+.tab-badge.next-step-pill {
+  background: var(--tile-sky-bg);
+  color: var(--tile-sky-accent);
+  border: 1px solid var(--tile-sky-border);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.topbar-restricted-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--tile-blush-bg);
+  color: var(--tile-blush-accent);
+  border: 1px solid var(--tile-blush-border);
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.topbar-restricted-pill:hover {
+  transform: translateY(-1px);
+  filter: brightness(0.97);
+}
+
+.topbar-restricted-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #e11d48;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.kpi-card.clickable-kpi {
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.kpi-card.clickable-kpi:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(225, 29, 72, 0.14);
+}
+
+.next-step-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-radius: 16px;
+  background: var(--tile-sky-bg);
+  color: var(--tile-sky-accent);
+  border: 1px solid var(--tile-sky-border);
+}
+
+.next-step-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+}
