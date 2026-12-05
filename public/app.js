@@ -837,7 +837,7 @@ function updateWorkflowStepIndicators() {
   const totalSlips = Number(appState.summary?.totalSlips) || 0;
   const approvedCount = Number(appState.summary?.approvedSlipsCount) || 0;
   const unapprovedCount = Number(appState.summary?.unapprovedSlipsCount) || 0;
-  const hasLayoffDone = Array.isArray(appState.layoffs) && appState.layoffs.length > 0;
+  const layoffRounds = Array.isArray(appState.layoffs) ? appState.layoffs.length : 0;
   const hasOfficialResult = Boolean(
     appState.currentDraw?.officialResult?.firstPrize || appState.winnerCheck?.hasResult
   );
@@ -861,7 +861,7 @@ function updateWorkflowStepIndicators() {
 
   setDot('stepDotInspector', 1, totalSlips > 0 && unapprovedCount === 0, unapprovedCount > 0);
   const readyForLayoff = approvedCount > 0 && unapprovedCount === 0;
-  setDot('stepDotLayoff', 2, hasLayoffDone, readyForLayoff && !hasLayoffDone && !hasOfficialResult);
+  setDot('stepDotLayoff', 2, false, readyForLayoff && layoffRounds === 0 && !hasOfficialResult);
   setDot('stepDotWinners', 3, hasOfficialResult, false);
   setDot(
     'stepDotPayments',
@@ -872,9 +872,15 @@ function updateWorkflowStepIndicators() {
 
   const nextLayoffBadge = document.getElementById('badgeNextLayoff');
   if (nextLayoffBadge) {
-    const showNextLayoff =
-      readyForLayoff && !hasLayoffDone && !hasOfficialResult && activeTabId !== 'tab-layoff';
-    nextLayoffBadge.classList.toggle('hidden', !showNextLayoff);
+    if (layoffRounds > 0) {
+      nextLayoffBadge.textContent = `${layoffRounds} รอบ`;
+      nextLayoffBadge.classList.remove('hidden');
+    } else if (readyForLayoff && !hasOfficialResult && activeTabId !== 'tab-layoff') {
+      nextLayoffBadge.textContent = 'ถัดไป';
+      nextLayoffBadge.classList.remove('hidden');
+    } else {
+      nextLayoffBadge.classList.add('hidden');
+    }
   }
 
   const inspectorNextBanner = document.getElementById('inspectorNextStepBanner');
