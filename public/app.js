@@ -472,7 +472,10 @@ function switchTab(tabId) {
   if (topKpiStrip) {
     topKpiStrip.classList.toggle(
       'hidden',
-      tabId === 'tab-inspector' || tabId === 'tab-winners' || tabId === 'tab-payments'
+      tabId === 'tab-inspector' ||
+        tabId === 'tab-layoff' ||
+        tabId === 'tab-winners' ||
+        tabId === 'tab-payments'
     );
   }
 
