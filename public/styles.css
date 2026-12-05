@@ -4103,6 +4103,11 @@ body,
   box-shadow: 0 4px 12px rgba(108, 92, 231, 0.18);
 }
 
+.sidebar-brand,
+.sidebar-footer {
+  flex-shrink: 0;
+}
+
 .sidebar-collapse-btn {
   border-radius: 11px;
 }
@@ -4117,6 +4122,7 @@ body,
   box-shadow: 0 10px 24px rgba(107, 85, 246, 0.28);
   position: relative;
   overflow: hidden;
+  flex-shrink: 0;
 }
 
 .sidebar-section::before {
@@ -4174,6 +4180,7 @@ body,
 
 .sidebar-nav {
   gap: 5px;
+  flex: 1 0 auto;
 }
 
 .sidebar-nav .nav-tab {
@@ -4817,6 +4824,13 @@ body,
 
   [data-theme="dark"] .data-table th:first-child {
     background: var(--bg-elevated);
+  }
+}
+
+@media (max-width: 960px) {
+  .sidebar-section {
+    padding: 10px 12px;
+    border-radius: 18px;
   }
 }
 
