@@ -829,6 +829,7 @@ async function onSwitchDraw(drawId) {
   selectedCustomerFilter = null;
   selectedSlipRoundFilter = null;
   selectedAggNumberKey = null;
+  expandedPermDropdownKeys.clear();
   selectedLayoffKeys.clear();
   customLayoffAmounts = {};
   currentInspectedSlipId = null;
@@ -896,6 +897,7 @@ async function createDrawFromSchedule(title, drawDate) {
     selectedCustomerFilter = null;
     selectedSlipRoundFilter = null;
     selectedAggNumberKey = null;
+    expandedPermDropdownKeys.clear();
     selectedLayoffKeys.clear();
     customLayoffAmounts = {};
     currentInspectedSlipId = null;
@@ -1895,17 +1897,19 @@ function renderAggregatedTable() {
     return totalDiff !== 0 ? totalDiff : a.number.localeCompare(b.number, 'en');
   });
 
-  if (!selectedAggNumberKey && list.length > 0) {
-    selectedAggNumberKey = num21 ? num21.key : list[0].key;
-  }
-
   if (list.length === 0) {
+    selectedAggNumberKey = null;
     const s = appState.summary || {};
     const pendingMsg = (s.unapprovedSlipsCount || 0) > 0 && allAgg.length === 0
-      ? `🔒 ยังไม่มีตัวเลขใน Pool — มี ${s.unapprovedSlipsCount} บิล (${(s.unapprovedMoney || 0).toLocaleString()} ฿) รอการยืนยันในแท็บ <strong>2. ตรวจบิล OCR</strong> ก่อน <button type="button" class="btn btn-primary btn-sm" style="margin-left:8px;" onclick="switchTab('tab-inspector')">🔍 ไปยืนยันบิล</button>`
+      ? `🔒 ยังไม่มีตัวเลขใน Pool — มี ${s.unapprovedSlipsCount} บิล (${(s.unapprovedMoney || 0).toLocaleString()} ฿) รอการยืนยันในแท็บ <strong>① ตรวจบิล OCR</strong> ก่อน <button type="button" class="btn btn-primary btn-sm" style="margin-left:8px;" onclick="switchTab('tab-inspector')">🔍 ไปยืนยันบิล</button>`
       : 'ไม่พบรายการตัวเลขในเงื่อนไขที่เลือก';
     tbody.innerHTML = `<tr><td colspan="12" style="text-align:center;padding:24px;color:var(--text-muted);">${pendingMsg}</td></tr>`;
+    renderSelectedNumberDetail();
     return;
+  }
+
+  if (!selectedAggNumberKey || !list.some(a => a.key === selectedAggNumberKey)) {
+    selectedAggNumberKey = (num21 && list.some(a => a.key === num21.key)) ? num21.key : list[0].key;
   }
 
   tbody.innerHTML = list
@@ -2036,9 +2040,13 @@ function inspectAggNumber(key) {
 
 function renderSelectedNumberDetail() {
   const container = document.getElementById('selectedNumberBreakdownBox');
-  const item = (appState.aggregated || []).find(a => a.key === selectedAggNumberKey);
+  if (!container) return;
+  const aggList = appState.aggregated || [];
+  const item = aggList.find(a => a.key === selectedAggNumberKey);
   if (!item) {
-    container.innerHTML = `<div class="text-muted">คลิกที่แถวตัวเลขในตารางด้านบน เพื่อดูว่าใครส่งเลขนั้นมาบ้าง ส่งเวลาไหน ได้เรท 100% หรือ 50%</div>`;
+    container.innerHTML = aggList.length === 0
+      ? `<div class="text-muted">ยังไม่มีรายการตัวเลขในงวดนี้</div>`
+      : `<div class="text-muted">คลิกที่แถวตัวเลขในตารางด้านบน เพื่อดูว่าใครส่งเลขนั้นมาบ้าง ส่งเวลาไหน ได้เรท 100% หรือ 50%</div>`;
     return;
   }
 
