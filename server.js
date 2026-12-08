@@ -1990,7 +1990,9 @@ const MIME_TYPES = {
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
-  '.svg': 'image/svg+xml'
+  '.svg': 'image/svg+xml',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm'
 };
 
 const GEMINI_OCR_CONCURRENCY = 2;
@@ -6601,6 +6603,8 @@ const server = http.createServer(async (req, res) => {
       relPath === 'mascot-logo.jpg' ||
       relPath === 'favicon.svg' ||
       relPath === 'index.html' ||
+      relPath === 'media' ||
+      relPath.startsWith('media/') ||
       relPath === 'uploads' ||
       relPath.startsWith('uploads/') ||
       filePath === UPLOADS_DIR ||
@@ -6635,8 +6639,9 @@ const server = http.createServer(async (req, res) => {
           }
         }
         const etag = `W/"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+        const rangeHeader = !isHtml && typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
 
-        if (!isHtml && req.headers['if-none-match'] === etag) {
+        if (!isHtml && !rangeHeader && req.headers['if-none-match'] === etag) {
           res.writeHead(304, {
             'Cache-Control': isUpload || parsedUrl.searchParams.has('v')
               ? 'private, max-age=86400, immutable'
@@ -6649,6 +6654,7 @@ const server = http.createServer(async (req, res) => {
 
         const headers = {
           'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Accept-Ranges': 'bytes',
           'X-Content-Type-Options': 'nosniff',
           'X-Frame-Options': 'SAMEORIGIN',
           'Referrer-Policy': 'no-referrer',
@@ -6671,8 +6677,48 @@ const server = http.createServer(async (req, res) => {
           headers['ETag'] = etag;
         }
 
+        if (rangeHeader) {
+          const rangeMatch = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+          if (!rangeMatch || (rangeMatch[1] === '' && rangeMatch[2] === '')) {
+            res.writeHead(416, {
+              'Content-Range': `bytes */${stat.size}`,
+              'Content-Type': 'text/plain; charset=utf-8'
+            });
+            return res.end();
+          }
+          let start = rangeMatch[1] === '' ? Math.max(0, stat.size - parseInt(rangeMatch[2], 10)) : parseInt(rangeMatch[1], 10);
+          let end = rangeMatch[1] === ''
+            ? stat.size - 1
+            : (rangeMatch[2] !== '' ? Math.min(parseInt(rangeMatch[2], 10), stat.size - 1) : stat.size - 1);
+          if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start > end || start >= stat.size) {
+            res.writeHead(416, {
+              'Content-Range': `bytes */${stat.size}`,
+              'Content-Type': 'text/plain; charset=utf-8'
+            });
+            return res.end();
+          }
+          headers['Content-Range'] = `bytes ${start}-${end}/${stat.size}`;
+          headers['Content-Length'] = String(end - start + 1);
+          res.writeHead(206, headers);
+          if (req.method === 'HEAD') return res.end();
+          const stream = fs.createReadStream(filePath, { start, end });
+          stream.on('error', () => {
+            if (!res.headersSent) res.writeHead(500);
+            res.end();
+          });
+          stream.pipe(res);
+          return;
+        }
+
+        headers['Content-Length'] = String(stat.size);
         res.writeHead(200, headers);
-        fs.createReadStream(filePath).pipe(res);
+        if (req.method === 'HEAD') return res.end();
+        const stream = fs.createReadStream(filePath);
+        stream.on('error', () => {
+          if (!res.headersSent) res.writeHead(500);
+          res.end();
+        });
+        stream.pipe(res);
       } else {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Not Found');

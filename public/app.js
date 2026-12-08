@@ -229,6 +229,7 @@ function getAllowedTabsForUser(user = currentUser) {
 }
 
 function canAccessTab(tabId, user = currentUser) {
+  if (tabId === 'tab-guide') return true;
   if (!user) return true;
   return getAllowedTabsForUser(user).includes(tabId);
 }
@@ -240,16 +241,16 @@ function applyRolePermissionsUi() {
 
   document.querySelectorAll('.sidebar-nav .nav-tab[data-tab]').forEach(btn => {
     const tid = btn.getAttribute('data-tab');
-    btn.classList.toggle('hidden', !allowed.includes(tid));
+    btn.classList.toggle('hidden', tid !== 'tab-guide' && !allowed.includes(tid));
   });
 
   const groupTabsMap = {
     overview: ['tab-dashboard', 'tab-line'],
     steps: ['tab-inspector', 'tab-layoff', 'tab-winners', 'tab-payments'],
-    system: ['tab-restricted', 'tab-template']
+    system: ['tab-restricted', 'tab-template', 'tab-guide']
   };
   Object.entries(groupTabsMap).forEach(([groupKey, tabs]) => {
-    const hasAny = tabs.some(t => allowed.includes(t));
+    const hasAny = tabs.some(t => t === 'tab-guide' || allowed.includes(t));
     document.querySelectorAll(`[data-sidebar-group="${groupKey}"]`).forEach(el => {
       el.classList.toggle('hidden', !hasAny);
     });
@@ -268,7 +269,7 @@ function applyRolePermissionsUi() {
   document.getElementById('mqBarBtnUnpaid')?.classList.toggle('hidden', !allowed.includes('tab-payments'));
   document.getElementById('mqBarBtnRestrict')?.classList.toggle('hidden', !allowed.includes('tab-restricted'));
 
-  if (!allowed.includes(activeTabId) && allowed.length > 0) {
+  if (activeTabId !== 'tab-guide' && !allowed.includes(activeTabId) && allowed.length > 0) {
     switchTab(allowed[0]);
   } else {
     const topKpiStrip = document.getElementById('topSummaryKpiStrip');
@@ -279,7 +280,8 @@ function applyRolePermissionsUi() {
           activeTabId === 'tab-inspector' ||
           activeTabId === 'tab-layoff' ||
           activeTabId === 'tab-winners' ||
-          activeTabId === 'tab-payments'
+          activeTabId === 'tab-payments' ||
+          activeTabId === 'tab-guide'
       );
     }
   }
@@ -596,6 +598,9 @@ function renderActiveTabOnly(tabId) {
       populateSettingsForm();
       renderUsersAndAuditLogs();
       break;
+    case 'tab-guide':
+      initUserGuidePlayer();
+      break;
     default:
       renderCustomersInDraw();
       renderAggregatedTable();
@@ -626,8 +631,18 @@ function switchTab(tabId) {
         tabId === 'tab-inspector' ||
         tabId === 'tab-layoff' ||
         tabId === 'tab-winners' ||
-        tabId === 'tab-payments'
+        tabId === 'tab-payments' ||
+        tabId === 'tab-guide'
     );
+  }
+
+  if (tabId !== 'tab-guide') {
+    const guideVid = document.getElementById('userGuideVideo');
+    if (guideVid && !guideVid.paused) {
+      guideVid.pause();
+    }
+  } else {
+    initUserGuidePlayer();
   }
 
   if (tabId !== 'tab-inspector' && inspectorFullscreen) {
@@ -9297,5 +9312,53 @@ async function mobileQuickAddRestricted() {
     showToast('🔒 เพิ่มเลขอั้นด่วนเรียบร้อยแล้ว!');
   } catch (err) {
     showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+  }
+}
+
+function initUserGuidePlayer() {
+  const vid = document.getElementById('userGuideVideo');
+  if (!vid || vid.dataset.bound === '1') return;
+  vid.dataset.bound = '1';
+  vid.addEventListener('timeupdate', syncUserGuideActiveChapter);
+  vid.addEventListener('seeked', syncUserGuideActiveChapter);
+  syncUserGuideActiveChapter();
+}
+
+function seekUserGuideChapter(seconds) {
+  const vid = document.getElementById('userGuideVideo');
+  if (!vid) return;
+  initUserGuidePlayer();
+  vid.currentTime = Number(seconds) || 0;
+  vid.play().catch(() => {});
+  syncUserGuideActiveChapter();
+  if (window.innerWidth <= 1024) {
+    vid.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+function setUserGuideSpeed(rate, btnEl) {
+  const vid = document.getElementById('userGuideVideo');
+  if (vid) vid.playbackRate = Number(rate) || 1;
+  document.querySelectorAll('.guide-speed-btn').forEach(btn => {
+    btn.classList.toggle('active', btn === btnEl);
+  });
+}
+
+function syncUserGuideActiveChapter() {
+  const vid = document.getElementById('userGuideVideo');
+  const items = Array.from(document.querySelectorAll('#guideChapterList .guide-chapter-item'));
+  if (!vid || items.length === 0) return;
+  const now = vid.currentTime || 0;
+  let activeItem = items[0];
+  for (const item of items) {
+    const startSec = Number(item.dataset.start || 0);
+    if (now + 0.25 >= startSec) {
+      activeItem = item;
+    }
+  }
+  items.forEach(item => item.classList.toggle('active', item === activeItem));
+  const labelEl = document.getElementById('guideActiveChapterLabel');
+  if (labelEl && activeItem?.dataset?.label) {
+    labelEl.textContent = activeItem.dataset.label;
   }
 }
