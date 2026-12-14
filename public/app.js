@@ -3212,7 +3212,7 @@ function renderLayoffBuilder() {
               <td class="num-col" style="color:var(--info);">
                 ${row.alreadySentAmt > 0 ? `${row.alreadySentAmt.toLocaleString()} ฿` : '-'}
               </td>
-              <td class="num-col" style="color:var(--success);font-weight:700;font-size:14px;">
+              <td class="num-col" style="color:var(--success);font-weight:700;font-size:13px;">
                 ${row.remainingAmt > 0 ? `${row.remainingAmt.toLocaleString()} ฿` : '0 ฿'}
               </td>
               <td style="text-align:right;">${inputHtml}</td>

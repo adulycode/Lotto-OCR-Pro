@@ -6409,3 +6409,158 @@ body.inspector-fs .workspace-topbar {
   color: var(--text-main);
   cursor: pointer;
 }
+
+#tab-layoff .kpi-strip {
+  padding: 0 0 8px 0 !important;
+  gap: 8px;
+}
+
+#tab-layoff .kpi-card {
+  padding: 7px 12px;
+  border-radius: 14px;
+}
+
+#tab-layoff .kpi-title {
+  font-size: 11px;
+}
+
+#tab-layoff .kpi-value {
+  font-size: 19px;
+  line-height: 1.15;
+}
+
+#tab-layoff .kpi-sub {
+  font-size: 10.5px;
+  margin-top: 1px;
+}
+
+#tab-layoff .layoff-workspace-grid {
+  gap: 12px;
+}
+
+#tab-layoff .layoff-workspace-grid > .card {
+  padding: 12px 14px;
+}
+
+#tab-layoff .card-header {
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+}
+
+#tab-layoff .card-header h2 {
+  font-size: 15px;
+}
+
+#tab-layoff .card-header p {
+  font-size: 11.5px;
+  margin-top: 1px;
+}
+
+#tab-layoff .layoff-controls-summary-row {
+  margin-bottom: 6px;
+  gap: 8px;
+}
+
+#tab-layoff .layoff-controls-col {
+  gap: 4px;
+}
+
+#tab-layoff .layoff-controls-col .chip {
+  padding: 3px 9px;
+  font-size: 11.5px;
+}
+
+#tab-layoff #layoffSearchInput {
+  height: 28px !important;
+  font-size: 12px !important;
+}
+
+#tab-layoff .layoff-pending-inline-card {
+  padding: 6px 12px;
+  border-radius: 12px;
+}
+
+#tab-layoff .layoff-pending-inline-value {
+  font-size: 18px;
+}
+
+#tab-layoff .layoff-pending-inline-sub {
+  font-size: 10.5px;
+}
+
+.layoff-table-scroll {
+  max-height: calc(100vh - 175px);
+  min-height: 460px;
+}
+
+#tab-layoff .data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 5px 6px;
+  font-size: 11.5px;
+}
+
+#tab-layoff .data-table tbody td {
+  padding: 2px 6px;
+  font-size: 12.5px;
+  line-height: 1.15;
+  height: 28px;
+  vertical-align: middle;
+}
+
+#tab-layoff .data-table tbody .number-pill {
+  padding: 1px 8px;
+  font-size: 12.5px;
+  border-radius: 6px;
+  line-height: 1.25;
+}
+
+#tab-layoff .data-table tbody .layoff-ch-badge {
+  padding: 1px 7px;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+#tab-layoff .data-table tbody .badge-50 {
+  padding: 1px 5px;
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+#tab-layoff .data-table tbody .layoff-inline-input {
+  width: 64px;
+  height: 22px;
+  padding: 1px 5px;
+  font-size: 12px;
+}
+
+#tab-layoff .data-table tbody .layoff-quick-max-btn {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+#tab-layoff .data-table tbody input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+@media (max-width: 760px) {
+  .layoff-table-scroll {
+    max-height: 68vh;
+    min-height: 360px;
+  }
+
+  #tab-layoff .data-table tbody td {
+    padding: 5px 6px;
+    height: auto;
+  }
+
+  #tab-layoff .data-table tbody .layoff-inline-input,
+  #tab-layoff .data-table tbody .layoff-quick-max-btn {
+    height: 28px;
+  }
+}
