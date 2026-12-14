@@ -1844,11 +1844,17 @@ function renderAggregatedTable() {
       if (fc.payoutPercent === 100) full100 += fc.amount;
       else half50 += fc.amount;
 
-      if (fc.fieldKey === 'threeStraightAmt') threeStraightAmt += fc.amount;
-      else if (fc.fieldKey === 'threeToadAmt') threeToadAmt += fc.amount;
-      else if (fc.fieldKey === 'threePermRawAmt') threePermRawAmt += fc.amount;
-      else if (fc.fieldKey === 'twoTopAmt') twoTopAmt += fc.amount;
-      else if (fc.fieldKey === 'twoBottomAmt') twoBottomAmt += fc.amount;
+      if (fc.fieldKey === 'threeStraightAmt' || fc.fieldKey === 'threeHeadAmt' || fc.fieldKey === 'threeTailAmt') {
+        threeStraightAmt += fc.amount;
+      } else if (fc.fieldKey === 'threeToadAmt' || fc.fieldKey === 'threeToadHeadAmt' || fc.fieldKey === 'threeToadTailAmt') {
+        threeToadAmt += fc.amount;
+      } else if (fc.fieldKey === 'threePermRawAmt' || fc.fieldKey === 'threeHeadPermAmt' || fc.fieldKey === 'threeTailPermAmt') {
+        threePermRawAmt += fc.amount;
+      } else if (fc.fieldKey === 'twoTopAmt') {
+        twoTopAmt += fc.amount;
+      } else if (fc.fieldKey === 'twoBottomAmt') {
+        twoBottomAmt += fc.amount;
+      }
     }
 
     const distinctRowCount = new Set(filteredContribs.map(c => c.rowKey || `${c.slipId}_${c.col}_${c.row}`)).size;
@@ -2610,16 +2616,40 @@ function buildLayoffTypeSummary(item) {
     }
   } else {
     if ((item.threeStraightAmt || 0) > 0) {
-      parts.push(`เต็ง ${item.threeStraightAmt.toLocaleString()}฿`);
+      parts.push(`เต็ง(หท) ${item.threeStraightAmt.toLocaleString()}฿`);
       badges.push(`<span class="badge-100" style="font-size:11px;padding:2px 6px;">เต็ง ${item.threeStraightAmt.toLocaleString()}฿</span>`);
     }
     if ((item.threeToadAmt || 0) > 0) {
-      parts.push(`โต๊ด ${item.threeToadAmt.toLocaleString()}฿`);
+      parts.push(`โต๊ด(หท) ${item.threeToadAmt.toLocaleString()}฿`);
       badges.push(`<span class="badge-ai" style="font-size:11px;padding:2px 6px;">โต๊ด ${item.threeToadAmt.toLocaleString()}฿</span>`);
     }
     if ((item.threePermRawAmt || 0) > 0) {
       parts.push(`ชุดกลับ(×${doorCount}) ${item.threePermRawAmt.toLocaleString()}฿`);
       badges.push(`<span class="badge-50" style="font-size:11px;padding:2px 6px;">ชุดกลับ×${doorCount} ${item.threePermRawAmt.toLocaleString()}฿</span>`);
+    }
+    if ((item.threeHeadAmt || 0) > 0) {
+      parts.push(`หัวที่1 ${item.threeHeadAmt.toLocaleString()}฿`);
+      badges.push(`<span class="badge-ai" style="font-size:11px;padding:2px 6px;">หัวที่1 ${item.threeHeadAmt.toLocaleString()}฿</span>`);
+    }
+    if ((item.threeToadHeadAmt || 0) > 0) {
+      parts.push(`โต๊ดหัว ${item.threeToadHeadAmt.toLocaleString()}฿`);
+      badges.push(`<span class="badge-ai" style="font-size:11px;padding:2px 6px;">โต๊ดหัว ${item.threeToadHeadAmt.toLocaleString()}฿</span>`);
+    }
+    if ((item.threeHeadPermAmt || 0) > 0) {
+      parts.push(`หัวกลับ ${item.threeHeadPermAmt.toLocaleString()}฿`);
+      badges.push(`<span class="badge-50" style="font-size:11px;padding:2px 6px;">หัวกลับ ${item.threeHeadPermAmt.toLocaleString()}฿</span>`);
+    }
+    if ((item.threeTailAmt || 0) > 0) {
+      parts.push(`ท้ายที่1 ${item.threeTailAmt.toLocaleString()}฿`);
+      badges.push(`<span class="badge-100" style="font-size:11px;padding:2px 6px;">ท้ายที่1 ${item.threeTailAmt.toLocaleString()}฿</span>`);
+    }
+    if ((item.threeToadTailAmt || 0) > 0) {
+      parts.push(`โต๊ดท้าย ${item.threeToadTailAmt.toLocaleString()}฿`);
+      badges.push(`<span class="badge-100" style="font-size:11px;padding:2px 6px;">โต๊ดท้าย ${item.threeToadTailAmt.toLocaleString()}฿</span>`);
+    }
+    if ((item.threeTailPermAmt || 0) > 0) {
+      parts.push(`ท้ายกลับ ${item.threeTailPermAmt.toLocaleString()}฿`);
+      badges.push(`<span class="badge-50" style="font-size:11px;padding:2px 6px;">ท้ายกลับ ${item.threeTailPermAmt.toLocaleString()}฿</span>`);
     }
     if (parts.length === 0) {
       parts.push('3 ตัวเต็ง');
@@ -2637,9 +2667,15 @@ const LAYOFF_CHANNEL_ORDER = {
   three_straight: 1,
   three_toad: 2,
   three_perm: 3,
-  two_top: 4,
-  two_bottom: 5,
-  two_perm: 6
+  three_head: 4,
+  three_toad_head: 5,
+  three_head_perm: 6,
+  three_tail: 7,
+  three_toad_tail: 8,
+  three_tail_perm: 9,
+  two_top: 10,
+  two_bottom: 11,
+  two_perm: 12
 };
 
 function getLayoffChannelBadgeClass(betChannel) {
@@ -2647,6 +2683,8 @@ function getLayoffChannelBadgeClass(betChannel) {
   if (betChannel === 'two_bottom') return 'ch-two-bottom';
   if (betChannel === 'three_straight') return 'ch-three-straight';
   if (betChannel === 'three_toad') return 'ch-three-toad';
+  if (betChannel === 'three_head' || betChannel === 'three_toad_head') return 'ch-three-head';
+  if (betChannel === 'three_tail' || betChannel === 'three_toad_tail') return 'ch-three-tail';
   return 'ch-perm';
 }
 
@@ -2705,7 +2743,34 @@ function getFilteredLayoffList() {
   }
 
   if (layoffChannelFilter === 'perm') {
-    list = list.filter(row => row.betChannel === 'three_perm' || row.betChannel === 'two_perm');
+    list = list.filter(
+      row =>
+        row.betChannel === 'three_perm' ||
+        row.betChannel === 'two_perm' ||
+        row.betChannel === 'three_head_perm' ||
+        row.betChannel === 'three_tail_perm'
+    );
+  } else if (layoffChannelFilter === 'three_head') {
+    list = list.filter(
+      row =>
+        row.betChannel === 'three_head' ||
+        row.betChannel === 'three_toad_head' ||
+        row.betChannel === 'three_head_perm'
+    );
+  } else if (layoffChannelFilter === 'three_tail') {
+    list = list.filter(
+      row =>
+        row.betChannel === 'three_tail' ||
+        row.betChannel === 'three_toad_tail' ||
+        row.betChannel === 'three_tail_perm'
+    );
+  } else if (layoffChannelFilter === 'three_toad') {
+    list = list.filter(
+      row =>
+        row.betChannel === 'three_toad' ||
+        row.betChannel === 'three_toad_head' ||
+        row.betChannel === 'three_toad_tail'
+    );
   } else if (layoffChannelFilter !== 'all') {
     list = list.filter(row => row.betChannel === layoffChannelFilter);
   }
@@ -2732,6 +2797,8 @@ function setLayoffChannelFilter(chMode) {
   document.getElementById('btnLayoffChTwoTop')?.classList.toggle('active', layoffChannelFilter === 'two_top');
   document.getElementById('btnLayoffChTwoBottom')?.classList.toggle('active', layoffChannelFilter === 'two_bottom');
   document.getElementById('btnLayoffChThreeStraight')?.classList.toggle('active', layoffChannelFilter === 'three_straight');
+  document.getElementById('btnLayoffChThreeHead')?.classList.toggle('active', layoffChannelFilter === 'three_head');
+  document.getElementById('btnLayoffChThreeTail')?.classList.toggle('active', layoffChannelFilter === 'three_tail');
   document.getElementById('btnLayoffChThreeToad')?.classList.toggle('active', layoffChannelFilter === 'three_toad');
   document.getElementById('btnLayoffChPerm')?.classList.toggle('active', layoffChannelFilter === 'perm');
   renderLayoffBuilder();
@@ -3478,6 +3545,12 @@ function getDealerPdfChannelLabel(row) {
   if (ch === 'three_straight') return 'เต็ง';
   if (ch === 'three_toad') return 'โต๊ด';
   if (ch === 'three_perm') return row.channelLabel || 'ชุดกลับ';
+  if (ch === 'three_head') return 'เต็งหัว';
+  if (ch === 'three_toad_head') return 'โต๊ดหัว';
+  if (ch === 'three_head_perm') return row.channelLabel || 'หัวกลับ';
+  if (ch === 'three_tail') return 'เต็งท้าย';
+  if (ch === 'three_toad_tail') return 'โต๊ดท้าย';
+  if (ch === 'three_tail_perm') return row.channelLabel || 'ท้ายกลับ';
   return normalizeDealerPdfText(row.channelLabel || '');
 }
 
@@ -3487,31 +3560,60 @@ function formatDealerPdfAmount(val) {
 }
 
 function buildDealerPdfSideGroups(validRows) {
-  const threeMap = new Map();
+  const htMap = new Map();
   const twoMap = new Map();
+  const headMap = new Map();
+  const tailMap = new Map();
 
   for (const r of validRows || []) {
     const num = String(r.number || '').trim();
     const sendVal = Math.round((Number(r.sendTotal) || 0) * 100) / 100;
     if (!num || sendVal <= 0) continue;
 
-    const targetMap = num.length === 3 ? threeMap : twoMap;
-    if (!targetMap.has(num)) {
-      targetMap.set(num, {
-        number: num,
-        parts: [],
-        totalSend: 0,
-        payoutPercent: Number(r.payoutPercent) || 100
-      });
-    }
-    const grp = targetMap.get(num);
-    grp.totalSend = Math.round((grp.totalSend + sendVal) * 100) / 100;
-    if ((Number(r.payoutPercent) || 100) < grp.payoutPercent) {
-      grp.payoutPercent = Number(r.payoutPercent) || 100;
+    const ch = String(r.betChannel || '').trim();
+    const descNorm = `${ch} ${r.channelLabel || ''} ${r.typeDesc || ''}`;
+    const isPermRow =
+      ch === 'three_perm' ||
+      ch === 'three_head_perm' ||
+      ch === 'three_tail_perm' ||
+      ch === 'two_perm' ||
+      /ชุดกลับ|กลับ×/.test(descNorm);
+
+    let targetMap = htMap;
+    if (num.length === 2) {
+      targetMap = twoMap;
+    } else if (
+      ch === 'three_head' ||
+      ch === 'three_toad_head' ||
+      ch === 'three_head_perm' ||
+      (/หัวที่\s*1|หัวล้วน|โต๊ดหัว|หัวกลับ/.test(descNorm) && !/ท้าย|หท/.test(descNorm))
+    ) {
+      targetMap = headMap;
+    } else if (
+      ch === 'three_tail' ||
+      ch === 'three_toad_tail' ||
+      ch === 'three_tail_perm' ||
+      (/ท้ายที่\s*1|ท้ายล้วน|โต๊ดท้าย|ท้ายกลับ/.test(descNorm) && !/หัว|หท/.test(descNorm))
+    ) {
+      targetMap = tailMap;
     }
 
     const sendStr = formatDealerPdfAmount(sendVal);
     const chLabel = getDealerPdfChannelLabel(r);
+    const payoutPct = Number(r.payoutPercent) || 100;
+    // แยกชุดกลับ (×6/×3) ออกจากเต็ง/โต๊ดเสมอ แม้จะเป็นเลขเดียวกัน เช่น 532 ชุดกลับ×6 กับ 532 เต็ง
+    const groupKey = isPermRow ? `${num}::perm::${chLabel}::${payoutPct}` : `${num}::base::${payoutPct}`;
+
+    if (!targetMap.has(groupKey)) {
+      targetMap.set(groupKey, {
+        number: num,
+        parts: [],
+        totalSend: 0,
+        payoutPercent: payoutPct
+      });
+    }
+    const grp = targetMap.get(groupKey);
+    grp.totalSend = Math.round((grp.totalSend + sendVal) * 100) / 100;
 
     if (r.betChannel || r.channelLabel) {
       grp.parts.push(`${chLabel || 'ยอด'} ${sendStr}`);
@@ -3553,31 +3655,31 @@ function buildDealerPdfSideGroups(validRows) {
       payoutPercent: g.payoutPercent
     }));
 
-  const threeGroups = finalize(threeMap);
+  const htGroups = finalize(htMap);
   const twoGroups = finalize(twoMap);
-  const threeTotal = Math.round(threeGroups.reduce((s, g) => s + g.totalSend, 0) * 100) / 100;
-  const twoTotal = Math.round(twoGroups.reduce((s, g) => s + g.totalSend, 0) * 100) / 100;
+  const headGroups = finalize(headMap);
+  const tailGroups = finalize(tailMap);
+  const sumGroups = arr => Math.round(arr.reduce((s, g) => s + g.totalSend, 0) * 100) / 100;
 
-  return { threeGroups, twoGroups, threeTotal, twoTotal };
+  return {
+    htGroups,
+    twoGroups,
+    headGroups,
+    tailGroups,
+    threeGroups: htGroups,
+    htTotal: sumGroups(htGroups),
+    twoTotal: sumGroups(twoGroups),
+    headTotal: sumGroups(headGroups),
+    tailTotal: sumGroups(tailGroups),
+    threeTotal: sumGroups(htGroups)
+  };
 }
 
-async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle, createdAt, rows }) {
+function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, createdAt, rows }) {
   const validRows = (rows || []).filter(r => Number(r.sendTotal) > 0);
-  if (validRows.length === 0) {
-    showToast('⚠️ ไม่มีรายการส่งเจ้ามือในรอบนี้สำหรับสร้าง PDF');
-    return;
-  }
-
-  // Ensure loaded webfont (Sarabun / Noto Sans Thai) is ready for sharp Thai canvas text
-  if (document.fonts && document.fonts.ready) {
-    await Promise.race([
-      document.fonts.ready.catch(() => {}),
-      new Promise(resolve => setTimeout(resolve, 800))
-    ]);
-  }
-
-  const { threeGroups, twoGroups, threeTotal, twoTotal } = buildDealerPdfSideGroups(validRows);
-  const totalSend = Math.round((threeTotal + twoTotal) * 100) / 100;
+  const { htGroups, twoGroups, headGroups, tailGroups, htTotal, twoTotal, headTotal, tailTotal } =
+    buildDealerPdfSideGroups(validRows);
+  const totalSend = Math.round((htTotal + twoTotal + headTotal + tailTotal) * 100) / 100;
   const tsText = formatThaiDateTime(createdAt || new Date().toISOString());
 
   const W = 1240;
@@ -3590,24 +3692,81 @@ async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle,
   const rightX = M + panelW + gap; // 628
   const colWidths = [66, 102, 388]; // sum = 556
   const rowH = 38;
-
-  const maxRows = Math.max(1, threeGroups.length, twoGroups.length);
-  const firstPageCap = 34;
-  const nextPageCap = 35;
-  const pageRanges = [];
-  let cursor = 0;
-  while (cursor < maxRows) {
-    const cap = pageRanges.length === 0 ? firstPageCap : nextPageCap;
-    pageRanges.push({ start: cursor, end: Math.min(maxRows, cursor + cap) });
-    cursor += cap;
-  }
+  const bannerH = 36;
+  const thH = 38;
+  const footH = 42;
+  const grandH = 44;
+  const safeBottom = H - 62;
 
   const thaiFont = '"Sarabun", "Noto Sans Thai", "Tahoma", sans-serif';
   const monoFont = '"JetBrains Mono", "Consolas", monospace';
-  const jpegPages = [];
+
+  const sections = [];
+  if (htGroups.length > 0 || twoGroups.length > 0 || (headGroups.length === 0 && tailGroups.length === 0)) {
+    sections.push({
+      leftTitle: `ชุดเลข 3 ตัว หัว-ท้าย หท (${htGroups.length} แถว • รวม ${formatDealerPdfAmount(htTotal)} บาท)`,
+      leftRows: htGroups,
+      leftBg: '#ecfdf5',
+      leftFg: '#065f46',
+      leftFoot: `รวม 3 ตัว หท: ${formatDealerPdfAmount(htTotal)} บาท`,
+      rightTitle: `ชุดเลข 2 ตัว ล่าง-บน (${twoGroups.length} แถว • รวม ${formatDealerPdfAmount(twoTotal)} บาท)`,
+      rightRows: twoGroups,
+      rightBg: '#eff6ff',
+      rightFg: '#1e40af',
+      rightFoot: `รวมชุด 2 ตัว: ${formatDealerPdfAmount(twoTotal)} บาท`
+    });
+  }
+  if (headGroups.length > 0 || tailGroups.length > 0) {
+    sections.push({
+      leftTitle: `ชุดเลข 3 ตัว หัวที่ 1 ล้วน (${headGroups.length} แถว • รวม ${formatDealerPdfAmount(headTotal)} บาท)`,
+      leftRows: headGroups,
+      leftBg: '#fffbeb',
+      leftFg: '#92400e',
+      leftFoot: `รวมหัวที่ 1: ${formatDealerPdfAmount(headTotal)} บาท`,
+      rightTitle: `ชุดเลข 3 ตัว ท้ายที่ 1 ล้วน (${tailGroups.length} แถว • รวม ${formatDealerPdfAmount(tailTotal)} บาท)`,
+      rightRows: tailGroups,
+      rightBg: '#f0f9ff',
+      rightFg: '#0369a1',
+      rightFoot: `รวมท้ายที่ 1: ${formatDealerPdfAmount(tailTotal)} บาท`
+    });
+  }
+
+  function startNewPage(pages, isContinuation) {
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, H);
+
+    let y = M;
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `700 24px ${thaiFont}`;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillText(isContinuation ? `รอบที่ ${roundNumber} (ต่อ)` : `รอบที่ ${roundNumber}`, M, y);
+
+    ctx.fillStyle = '#334155';
+    ctx.font = `600 18px ${thaiFont}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(`วันที่: ${tsText}`, W - M, y + 4);
+    ctx.textAlign = 'left';
+
+    y += 36;
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(M, y);
+    ctx.lineTo(W - M, y);
+    ctx.stroke();
+    y += 14;
+
+    pages.push({ canvas, ctx });
+    return { canvas, ctx, y };
+  }
 
   function drawSidePanelHeader(ctx, baseX, yTop, bannerText, bannerBg, bannerFg) {
-    const bannerH = 36;
     ctx.fillStyle = bannerBg;
     ctx.fillRect(baseX, yTop, panelW, bannerH);
     ctx.strokeStyle = '#94a3b8';
@@ -3615,13 +3774,12 @@ async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle,
     ctx.strokeRect(baseX, yTop, panelW, bannerH);
 
     ctx.fillStyle = bannerFg;
-    ctx.font = `700 17px ${thaiFont}`;
+    ctx.font = `700 16px ${thaiFont}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(bannerText, baseX + 12, yTop + bannerH / 2);
 
     const thY = yTop + bannerH;
-    const thH = 38;
     ctx.fillStyle = '#e2e8f0';
     ctx.fillRect(baseX, thY, panelW, thH);
     ctx.strokeStyle = '#94a3b8';
@@ -3665,20 +3823,17 @@ async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle,
     if (!item) return;
     const midY = ry + rowH / 2;
 
-    // ลำดับ
     ctx.fillStyle = '#64748b';
     ctx.font = `500 15px ${thaiFont}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(String(rowNum), cx[0] + colWidths[0] / 2, midY);
 
-    // เลข
     ctx.fillStyle = '#0f172a';
     ctx.font = `700 19px ${monoFont}`;
     ctx.textAlign = 'left';
     ctx.fillText(String(item.number), cx[1] + 12, midY);
 
-    // ประเภท (fit cleanly inside cell; optional compact 50% badge on far right)
     const isHalf = (item.payoutPercent || 100) < 100;
     const tagReserve = isHalf ? 72 : 10;
     const maxDescW = colWidths[2] - 20 - tagReserve;
@@ -3710,126 +3865,128 @@ async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle,
     ctx.restore();
   }
 
-  for (let pIdx = 0; pIdx < pageRanges.length; pIdx++) {
-    const { start, end } = pageRanges[pIdx];
-    const sliceLen = end - start;
-    const isFirst = pIdx === 0;
-    const isLast = pIdx === pageRanges.length - 1;
+  const pages = [];
+  let pageState = startNewPage(pages, false);
 
-    const canvas = document.createElement('canvas');
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext('2d');
+  for (let sIdx = 0; sIdx < sections.length; sIdx++) {
+    const sec = sections[sIdx];
+    const isLastSection = sIdx === sections.length - 1;
+    const maxRows = Math.max(1, sec.leftRows.length, sec.rightRows.length);
+    let cursor = 0;
 
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, W, H);
+    while (cursor < maxRows) {
+      const remainingOnPage = safeBottom - pageState.y;
+      const minNeeded = bannerH + thH + Math.min(2, maxRows - cursor) * rowH + footH;
+      if (remainingOnPage < minNeeded) {
+        pageState = startNewPage(pages, true);
+      }
 
-    let y = M;
+      const availForRows = safeBottom - pageState.y - bannerH - thH - footH - (isLastSection ? grandH + 10 : 0);
+      const rowsThatFit = Math.max(1, Math.floor(availForRows / rowH));
+      const sliceEnd = Math.min(maxRows, cursor + rowsThatFit);
+      const sliceLen = sliceEnd - cursor;
+      const isLastSliceOfSection = sliceEnd === maxRows;
 
-    ctx.fillStyle = '#0f172a';
-    ctx.font = `700 24px ${thaiFont}`;
-    ctx.textBaseline = 'top';
-    ctx.textAlign = 'left';
-    ctx.fillText(isFirst ? `รอบที่ ${roundNumber}` : `รอบที่ ${roundNumber} (ต่อ)`, M, y);
+      const leftBodyY = drawSidePanelHeader(pageState.ctx, leftX, pageState.y, sec.leftTitle, sec.leftBg, sec.leftFg);
+      const rightBodyY = drawSidePanelHeader(pageState.ctx, rightX, pageState.y, sec.rightTitle, sec.rightBg, sec.rightFg);
+      pageState.y = Math.max(leftBodyY, rightBodyY);
 
-    ctx.fillStyle = '#334155';
-    ctx.font = `600 18px ${thaiFont}`;
-    ctx.textAlign = 'right';
-    ctx.fillText(`วันที่: ${tsText}`, W - M, y + 4);
-    ctx.textAlign = 'left';
+      for (let offset = 0; offset < sliceLen; offset++) {
+        const idx = cursor + offset;
+        const ry = pageState.y + offset * rowH;
+        const zebra = offset % 2 === 1;
+        drawSidePanelRow(pageState.ctx, leftX, ry, idx + 1, sec.leftRows[idx] || null, zebra);
+        drawSidePanelRow(pageState.ctx, rightX, ry, idx + 1, sec.rightRows[idx] || null, zebra);
+      }
+      pageState.y += sliceLen * rowH;
 
-    y += 36;
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(M, y);
-    ctx.lineTo(W - M, y);
-    ctx.stroke();
-    y += 14;
+      if (isLastSliceOfSection) {
+        [
+          { x: leftX, label: sec.leftFoot, color: sec.leftFg },
+          { x: rightX, label: sec.rightFoot, color: sec.rightFg }
+        ].forEach(side => {
+          pageState.ctx.fillStyle = '#f1f5f9';
+          pageState.ctx.fillRect(side.x, pageState.y, panelW, footH);
+          pageState.ctx.strokeStyle = '#94a3b8';
+          pageState.ctx.lineWidth = 1.5;
+          pageState.ctx.strokeRect(side.x, pageState.y, panelW, footH);
+          pageState.ctx.fillStyle = side.color;
+          pageState.ctx.font = `700 17px ${thaiFont}`;
+          pageState.ctx.textAlign = 'right';
+          pageState.ctx.textBaseline = 'middle';
+          pageState.ctx.fillText(side.label, side.x + panelW - 14, pageState.y + footH / 2);
+        });
+        pageState.y += footH + 18;
+      }
 
-    const leftBodyY = drawSidePanelHeader(
-      ctx,
-      leftX,
-      y,
-      `ชุดเลข 3 ตัว (${threeGroups.length} เลข • รวม ${formatDealerPdfAmount(threeTotal)} บาท)`,
-      '#ecfdf5',
-      '#065f46'
-    );
-    const rightBodyY = drawSidePanelHeader(
-      ctx,
-      rightX,
-      y,
-      `ชุดเลข 2 ตัว (${twoGroups.length} เลข • รวม ${formatDealerPdfAmount(twoTotal)} บาท)`,
-      '#eff6ff',
-      '#1e40af'
-    );
-    y = Math.max(leftBodyY, rightBodyY);
-
-    for (let offset = 0; offset < sliceLen; offset++) {
-      const idx = start + offset;
-      const ry = y + offset * rowH;
-      const zebra = offset % 2 === 1;
-      drawSidePanelRow(ctx, leftX, ry, idx + 1, threeGroups[idx] || null, zebra);
-      drawSidePanelRow(ctx, rightX, ry, idx + 1, twoGroups[idx] || null, zebra);
+      cursor = sliceEnd;
+      if (cursor < maxRows) {
+        pageState = startNewPage(pages, true);
+      }
     }
+  }
 
-    y += sliceLen * rowH;
+  if (pageState.y + grandH > safeBottom) {
+    pageState = startNewPage(pages, true);
+  }
+  const grandY = pageState.y - 6;
+  drawRoundedRectPath(pageState.ctx, M, grandY, CW, grandH, 8);
+  pageState.ctx.fillStyle = '#fff7ed';
+  pageState.ctx.fill();
+  pageState.ctx.strokeStyle = '#fb923c';
+  pageState.ctx.lineWidth = 1.5;
+  pageState.ctx.stroke();
 
-    if (isLast) {
-      const footH = 42;
-      [
-        { x: leftX, label: `รวมชุด 3 ตัว: ${formatDealerPdfAmount(threeTotal)} บาท`, color: '#065f46' },
-        { x: rightX, label: `รวมชุด 2 ตัว: ${formatDealerPdfAmount(twoTotal)} บาท`, color: '#1e40af' }
-      ].forEach(side => {
-        ctx.fillStyle = '#f1f5f9';
-        ctx.fillRect(side.x, y, panelW, footH);
-        ctx.strokeStyle = '#94a3b8';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(side.x, y, panelW, footH);
-        ctx.fillStyle = side.color;
-        ctx.font = `700 17px ${thaiFont}`;
-        ctx.textAlign = 'right';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(side.label, side.x + panelW - 14, y + footH / 2);
-      });
+  pageState.ctx.fillStyle = '#9a3412';
+  pageState.ctx.font = `700 19px ${thaiFont}`;
+  pageState.ctx.textAlign = 'center';
+  pageState.ctx.textBaseline = 'middle';
+  pageState.ctx.fillText(
+    `รวมยอดส่งเจ้ามือรอบที่ ${roundNumber} ทั้งสิ้น: ${formatDealerPdfAmount(totalSend)} บาท`,
+    M + CW / 2,
+    grandY + grandH / 2
+  );
 
-      y += footH + 10;
-      const grandH = 44;
-      drawRoundedRectPath(ctx, M, y, CW, grandH, 8);
-      ctx.fillStyle = '#fff7ed';
-      ctx.fill();
-      ctx.strokeStyle = '#fb923c';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      ctx.fillStyle = '#9a3412';
-      ctx.font = `700 19px ${thaiFont}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(
-        `รวมยอดส่งเจ้ามือรอบที่ ${roundNumber} ทั้งสิ้น: ${formatDealerPdfAmount(totalSend)} บาท`,
-        M + CW / 2,
-        y + grandH / 2
-      );
-    }
-
+  for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+    const ctx = pages[pIdx].ctx;
     ctx.fillStyle = '#64748b';
     ctx.font = `500 14px ${thaiFont}`;
     ctx.textBaseline = 'bottom';
     ctx.textAlign = 'left';
     ctx.fillText('สร้างโดย LottoOCR Pro (mlots.net)', M, H - 30);
     ctx.textAlign = 'right';
-    ctx.fillText(`หน้า ${pIdx + 1} / ${pageRanges.length}`, W - M, H - 30);
+    ctx.fillText(`หน้า ${pIdx + 1} / ${pages.length}`, W - M, H - 30);
     ctx.textAlign = 'left';
+  }
 
+  return pages.map(p => p.canvas);
+}
+
+async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle, createdAt, rows }) {
+  const validRows = (rows || []).filter(r => Number(r.sendTotal) > 0);
+  if (validRows.length === 0) {
+    showToast('⚠️ ไม่มีรายการส่งเจ้ามือในรอบนี้สำหรับสร้าง PDF');
+    return;
+  }
+
+  // Ensure loaded webfont (Sarabun / Noto Sans Thai) is ready for sharp Thai canvas text
+  if (document.fonts && document.fonts.ready) {
+    await Promise.race([
+      document.fonts.ready.catch(() => {}),
+      new Promise(resolve => setTimeout(resolve, 800))
+    ]);
+  }
+
+  const canvases = renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, createdAt, rows: validRows });
+  const jpegPages = canvases.map(canvas => {
     const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
     const b64 = dataUrl.split(',')[1] || '';
-    jpegPages.push({
-      width: W,
-      height: H,
+    return {
+      width: canvas.width,
+      height: canvas.height,
       bytes: base64ToUint8Array(b64)
-    });
-  }
+    };
+  });
 
   const pdfBytes = buildJpegPagesPdfBytes(jpegPages);
   const safeDealer = String(dealerName || 'เจ้ามือ')
@@ -4910,15 +5067,26 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
             ? Math.max(30, maxRowInCol)
             : Math.max(maxRowInCol, colItems.length, 1));
       const sampleColItem = colItems.find(i => i.colHeader || i.categoryHint) || {};
+      const colHint = sampleColItem.categoryHint || '3_top';
       const colHeaderLabel = sampleColItem.colHeader
         ? sampleColItem.colHeader
-        : sampleColItem.categoryHint === '3_toad'
-          ? 'โต๊ด ห.ท.1'
-          : sampleColItem.categoryHint === '2_bottom'
-            ? '2 ล่าง'
-            : sampleColItem.categoryHint === '2_bottom_top'
-              ? 'ล.บ'
-              : '3 ตัว/2 ตัว';
+        : colHint === '3_head'
+          ? 'หัวที่ 1'
+          : colHint === '3_tail'
+            ? 'ท้ายที่ 1'
+            : colHint === '3_toad_head'
+              ? 'โต๊ดหัว'
+              : colHint === '3_toad_tail'
+                ? 'โต๊ดท้าย'
+                : colHint === '3_toad'
+                  ? 'โต๊ด ห.ท.1'
+                  : colHint === '2_bottom'
+                    ? '2 ล่าง'
+                    : colHint === '2_top'
+                      ? '2 บน'
+                      : colHint === '2_bottom_top'
+                        ? 'ล.บ'
+                        : 'ห.ท.1';
       const rowsHtml = [];
       let colTotal = 0;
 
@@ -4997,11 +5165,27 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
             : `⚠️ ใบเขียน ${subEntry.writtenTotal.toLocaleString()}฿ (ต่าง ${subEntry.diff > 0 ? '+' : ''}${subEntry.diff.toLocaleString()}฿)`)
         : '+ เทียบยอดรวมใบ';
 
+      const colCatOptions = [
+        { val: '3_top', hdr: 'ห.ท.1', label: 'ห.ท. (หัว-ท้าย)' },
+        { val: '3_head', hdr: 'หัวที่ 1', label: 'หัวที่ 1 (ล้วน)' },
+        { val: '3_tail', hdr: 'ท้ายที่ 1', label: 'ท้ายที่ 1 (ล้วน)' },
+        { val: '3_toad', hdr: 'โต๊ด ห.ท.1', label: 'โต๊ด ห.ท.' },
+        { val: '3_toad_head', hdr: 'โต๊ดหัว', label: 'โต๊ดหัวล้วน' },
+        { val: '3_toad_tail', hdr: 'โต๊ดท้าย', label: 'โต๊ดท้ายล้วน' },
+        { val: '2_bottom_top', hdr: 'ล.บ.', label: 'ล.บ. (2 ตัว)' },
+        { val: '2_top', hdr: '2 บน', label: '2 ตัวบน' },
+        { val: '2_bottom', hdr: '2 ล่าง', label: '2 ตัวล่าง' }
+      ];
+      const currentSelectVal = colCatOptions.some(o => o.val === colHint) ? colHint : '3_top';
+      const colSelectHtml = `<select class="col-category-select" title="เปลี่ยนประเภทของคอลัมน์นี้ทั้งแถว" onchange="onChangeColumnCategory(${colNum}, this.value)">${colCatOptions
+        .map(o => `<option value="${o.val}" data-hdr="${escapeHtml(o.hdr)}" ${o.val === currentSelectVal ? 'selected' : ''}>${escapeHtml(o.label)}</option>`)
+        .join('')}</select>`;
+
       return `
         <div class="paper-col-box">
           <div class="paper-col-header">
-            <span>${paperMode ? `${colNum}. ${escapeHtml(colHeaderLabel)}` : `คอลัมน์ที่ ${colNum} (${escapeHtml(colHeaderLabel)})`}</span>
-            ${paperMode ? '' : `<span>แถว 1-${maxRows}</span>`}
+            <span>${paperMode ? `${colNum}. ${escapeHtml(colHeaderLabel)}` : `คอลัมน์ที่ ${colNum}`}</span>
+            ${colSelectHtml}
           </div>
           <div class="paper-col-body">
             ${rowsHtml.join('') || '<div class="text-muted" style="padding:12px;text-align:center;">ไม่มีรายการในคอลัมน์นี้</div>'}
@@ -5240,6 +5424,37 @@ function syncCellInputSizeClass(inputEl) {
   inputEl.classList.toggle('cell-long', isLong && !isXLong);
   inputEl.classList.toggle('cell-xlong', isXLong);
   inputEl.title = inputEl.value || '';
+}
+
+async function onChangeColumnCategory(colNum, newHint) {
+  const hdrMap = {
+    '3_top': 'ห.ท.1',
+    '3_head': 'หัวที่ 1',
+    '3_tail': 'ท้ายที่ 1',
+    '3_toad': 'โต๊ด ห.ท.1',
+    '3_toad_head': 'โต๊ดหัว',
+    '3_toad_tail': 'โต๊ดท้าย',
+    '2_bottom_top': 'ล.บ.',
+    '2_top': '2 บน',
+    '2_bottom': '2 ล่าง'
+  };
+  const newHdr = hdrMap[newHint] || 'ห.ท.1';
+  const allInspectableSlips = [...(appState.slips || []), ...(appState.trainingSlips || [])];
+  const slip = allInspectableSlips.find(s => s.id === currentInspectedSlipId);
+  if (slip) {
+    for (const it of slip.items || []) {
+      if (Number(it.col || 1) === Number(colNum)) {
+        it.categoryHint = newHint;
+        it.colHeader = newHdr;
+      }
+    }
+  }
+  document.querySelectorAll(`.cell-input[data-col="${colNum}"][data-field="numText"]`).forEach(el => {
+    el.setAttribute('data-category-hint', newHint);
+    el.setAttribute('data-col-header', newHdr);
+  });
+  await saveAndVerifyCurrentSlip(false);
+  showToast(`✅ อัปเดตประเภทคอลัมน์ที่ ${colNum} เป็น "${newHdr}" แล้ว`);
 }
 
 async function onCellEdit(col, row) {
