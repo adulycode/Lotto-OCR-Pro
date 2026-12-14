@@ -924,10 +924,10 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
       const headDoorCount = r.headPermMult || (Array.isArray(r.permDoors) && r.permDoors.length) || 6;
       const tailDoorCount = r.tailPermMult || (Array.isArray(r.permDoors) && r.permDoors.length) || 6;
       if ((r.threeStraightAmt || 0) > 0) {
-        rawChannelDefs.push({ betChannel: 'three_straight', channelLabel: 'เต็ง (หท)', channelFullLabel: '3 ตัวเต็ง (หัว-ท้าย)', receivedAmt: r.threeStraightAmt });
+        rawChannelDefs.push({ betChannel: 'three_straight', channelLabel: 'เต็ง', channelFullLabel: '3 ตัวเต็ง (หัว-ท้าย)', receivedAmt: r.threeStraightAmt });
       }
       if ((r.threeToadAmt || 0) > 0) {
-        rawChannelDefs.push({ betChannel: 'three_toad', channelLabel: 'โต๊ด (หท)', channelFullLabel: '3 ตัวโต๊ด (หัว-ท้าย)', receivedAmt: r.threeToadAmt });
+        rawChannelDefs.push({ betChannel: 'three_toad', channelLabel: 'โต๊ด', channelFullLabel: '3 ตัวโต๊ด (หัว-ท้าย)', receivedAmt: r.threeToadAmt });
       }
       if ((r.threePermRawAmt || 0) > 0) {
         rawChannelDefs.push({
@@ -938,7 +938,7 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
         });
       }
       if ((r.threeHeadAmt || 0) > 0) {
-        rawChannelDefs.push({ betChannel: 'three_head', channelLabel: 'หัวที่ 1', channelFullLabel: '3 ตัวหัวล้วน (ตรง)', receivedAmt: r.threeHeadAmt });
+        rawChannelDefs.push({ betChannel: 'three_head', channelLabel: 'เต็งหัว', channelFullLabel: '3 ตัวหัวล้วน (ตรง)', receivedAmt: r.threeHeadAmt });
       }
       if ((r.threeToadHeadAmt || 0) > 0) {
         rawChannelDefs.push({ betChannel: 'three_toad_head', channelLabel: 'โต๊ดหัว', channelFullLabel: '3 ตัวโต๊ดหัวล้วน', receivedAmt: r.threeToadHeadAmt });
@@ -952,7 +952,7 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
         });
       }
       if ((r.threeTailAmt || 0) > 0) {
-        rawChannelDefs.push({ betChannel: 'three_tail', channelLabel: 'ท้ายที่ 1', channelFullLabel: '3 ตัวท้ายล้วน (ตรง)', receivedAmt: r.threeTailAmt });
+        rawChannelDefs.push({ betChannel: 'three_tail', channelLabel: 'เต็งท้าย', channelFullLabel: '3 ตัวท้ายล้วน (ตรง)', receivedAmt: r.threeTailAmt });
       }
       if ((r.threeToadTailAmt || 0) > 0) {
         rawChannelDefs.push({ betChannel: 'three_toad_tail', channelLabel: 'โต๊ดท้าย', channelFullLabel: '3 ตัวโต๊ดท้ายล้วน', receivedAmt: r.threeToadTailAmt });

@@ -3146,12 +3146,24 @@ function renderLayoffBuilder() {
           const payoutPct = row.restrictedRule?.payoutPercent || 50;
           const chBadgeClass = getLayoffChannelBadgeClass(row.betChannel);
 
-          let rateCellHtml = '';
-          if (row.isRestricted) {
-            rateCellHtml = `<span class="badge-50">🔒 อั้น ${payoutPct}%</span>`;
+          let sideBadgeHtml = '';
+          if (row.betChannel === 'three_head' || row.betChannel === 'three_toad_head' || row.betChannel === 'three_head_perm') {
+            sideBadgeHtml = `<span class="layoff-ch-badge ch-three-head">หัว</span>`;
+          } else if (row.betChannel === 'three_tail' || row.betChannel === 'three_toad_tail' || row.betChannel === 'three_tail_perm') {
+            sideBadgeHtml = `<span class="layoff-ch-badge ch-three-tail">ท้าย</span>`;
+          } else if (row.betChannel === 'two_top') {
+            sideBadgeHtml = `<span class="layoff-ch-badge ch-two-top">บน</span>`;
+          } else if (row.betChannel === 'two_bottom') {
+            sideBadgeHtml = `<span class="layoff-ch-badge ch-two-bottom">ล่าง</span>`;
+          } else if (row.betChannel === 'two_perm') {
+            sideBadgeHtml = `<span class="layoff-ch-badge ch-perm">ล่าง-บน</span>`;
           } else {
-            rateCellHtml = `<span class="badge-100">🟢 100%</span>`;
+            sideBadgeHtml = `<span class="layoff-ch-badge ch-three-straight">หัว-ท้าย</span>`;
           }
+
+          const rateCellHtml = row.isRestricted
+            ? `<div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">${sideBadgeHtml}<span class="badge-50" style="font-size:10.5px;padding:1px 6px;">🔒 ${payoutPct}%</span></div>`
+            : sideBadgeHtml;
 
           const inputHtml = row.hasNewPending
             ? `
