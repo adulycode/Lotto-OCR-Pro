@@ -40,6 +40,7 @@ function normalizeColumnSubtotals(raw) {
 function computeColumnSubtotalChecks(slip) {
   const calcByCol = new Map();
   for (const it of slip?.items || []) {
+    if (it.excluded) continue;
     const col = Math.max(1, Number(it.col) || 1);
     calcByCol.set(col, (calcByCol.get(col) || 0) + (Number(it.rowTotalMoney) || 0));
   }
@@ -1875,7 +1876,9 @@ function saveDb(db) {
 function recalculateSlipItems(slip, settings) {
   if (isPendingOcrStatus(slip.status)) return slip;
   const newItems = (slip.items || []).map(it => {
+    const isExcluded = Boolean(it.excluded);
     const hadExplicitReview =
+      !isExcluded &&
       Boolean(it.needsReview) &&
       (!Array.isArray(it.warnings) || it.warnings.length === 0 || Boolean(it.note));
     const parsed = parseAndValidateRow(
@@ -1894,6 +1897,8 @@ function recalculateSlipItems(slip, settings) {
     );
     return {
       ...parsed,
+      excluded: isExcluded,
+      needsReview: isExcluded ? false : parsed.needsReview,
       colHeader: it.colHeader || parsed.colHeader || '',
       categoryHint: parsed.categoryHint || it.categoryHint || '3_top',
       box2d: it.box2d || null,
@@ -1902,9 +1907,10 @@ function recalculateSlipItems(slip, settings) {
     };
   });
   slip.items = newItems;
-  slip.totalItems = newItems.filter(i => !i.isEmpty).length;
-  slip.totalMoney = Math.round(newItems.reduce((s, i) => s + (i.rowTotalMoney || 0), 0) * 100) / 100;
-  slip.reviewCount = newItems.filter(i => i.needsReview).length;
+  slip.totalItems = newItems.filter(i => !i.isEmpty && !i.excluded).length;
+  slip.excludedCount = newItems.filter(i => !i.isEmpty && i.excluded).length;
+  slip.totalMoney = Math.round(newItems.reduce((s, i) => s + (i.excluded ? 0 : (i.rowTotalMoney || 0)), 0) * 100) / 100;
+  slip.reviewCount = newItems.filter(i => i.needsReview && !i.excluded).length;
   normalizeSlipVerificationStatus(slip);
   return slip;
 }
@@ -2452,7 +2458,7 @@ const server = http.createServer(async (req, res) => {
         const restrictedHits = [];
 
         for (const it of s.items || []) {
-          if (it.isEmpty || !it.baseNumber) continue;
+          if (it.isEmpty || it.excluded || !it.baseNumber) continue;
           const ev = evaluateNumberRestriction(it.baseNumber, s.createdAt, currentDraw.restrictedNumbers);
           if (ev.payoutPercentForThisSlip === 100) {
             full100Money += it.rowTotalMoney || 0;
@@ -2473,6 +2479,7 @@ const server = http.createServer(async (req, res) => {
           restrictedHits: Array.from(new Set(restrictedHits)),
           columnSubtotalChecks: subCheck.checks,
           subtotalMismatchCount: subCheck.mismatches.length,
+          excludedCount: (s.items || []).filter(i => !i.isEmpty && i.excluded).length,
           humanApproved: Boolean(s.humanApproved),
           approvedBy: s.approvedBy || null,
           approvedAt: s.approvedAt || null,
@@ -5488,7 +5495,7 @@ const server = http.createServer(async (req, res) => {
           if (s.humanApproved) approvedCount += 1;
           reviewCount += Number(s.reviewCount) || 0;
           for (const it of s.items || []) {
-            if (it.isEmpty) continue;
+            if (it.isEmpty || it.excluded) continue;
             const pt = it.patternType || 'unknown';
             patternCounts[pt] = (patternCounts[pt] || 0) + 1;
           }
@@ -5508,7 +5515,7 @@ const server = http.createServer(async (req, res) => {
         for (const sl of db.slips || []) {
           beforeSigMap.set(
             sl.id,
-            (sl.items || []).map(it => `${it.baseNumber}|${it.patternType}|${it.straightAmt}|${it.toadAmt}|${it.bottomAmt}|${it.permTotalAmt}`)
+            (sl.items || []).map(it => `${it.baseNumber}|${it.patternType}|${it.straightAmt}|${it.toadAmt}|${it.bottomAmt}|${it.permTotalAmt}|${it.excluded ? 1 : 0}`)
           );
         }
 
@@ -5522,7 +5529,7 @@ const server = http.createServer(async (req, res) => {
         for (const sl of db.slips || []) {
           const oldSigs = beforeSigMap.get(sl.id) || [];
           (sl.items || []).forEach((it, idx) => {
-            const newSig = `${it.baseNumber}|${it.patternType}|${it.straightAmt}|${it.toadAmt}|${it.bottomAmt}|${it.permTotalAmt}`;
+            const newSig = `${it.baseNumber}|${it.patternType}|${it.straightAmt}|${it.toadAmt}|${it.bottomAmt}|${it.permTotalAmt}|${it.excluded ? 1 : 0}`;
             if (oldSigs[idx] !== newSig) changedItemsCount += 1;
           });
         }
@@ -5564,7 +5571,7 @@ const server = http.createServer(async (req, res) => {
         if (s.drawId !== targetDrawId || s.isTrainingOnly) continue;
         if (s.humanApproved || isPendingOcrStatus(s.status)) continue;
         if ((Number(s.reviewCount) || 0) > 0) continue;
-        const hasRealItems = Array.isArray(s.items) && s.items.some(it => !it.isEmpty && it.numText);
+        const hasRealItems = Array.isArray(s.items) && s.items.some(it => !it.isEmpty && !it.excluded && it.numText);
         if (!hasRealItems) continue;
 
         s.humanApproved = true;
@@ -5649,6 +5656,7 @@ const server = http.createServer(async (req, res) => {
         slip.items = body.items.map(it => {
           const key = `${it.col || 1}_${it.row || 1}`;
           const prev = prevMap.get(key);
+          const isExcluded = it.excluded !== undefined ? Boolean(it.excluded) : Boolean(prev?.excluded);
           const origNum = prev?.ocrOriginalNumText || prev?.numText || '';
           const origAmt = prev?.ocrOriginalAmtText || prev?.amtText || '';
 
@@ -5714,6 +5722,8 @@ const server = http.createServer(async (req, res) => {
 
           return {
             ...parsed,
+            excluded: isExcluded,
+            needsReview: isExcluded ? false : parsed.needsReview,
             colHeader: it.colHeader || prev?.colHeader || parsed.colHeader || '',
             categoryHint: parsed.categoryHint || it.categoryHint || prev?.categoryHint || '3_top',
             box2d: prev?.box2d || it.box2d || null,
@@ -5723,9 +5733,10 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      slip.totalItems = slip.items.filter(i => !i.isEmpty).length;
-      slip.totalMoney = Math.round(slip.items.reduce((s, i) => s + (i.rowTotalMoney || 0), 0) * 100) / 100;
-      slip.reviewCount = slip.items.filter(i => i.needsReview).length;
+      slip.totalItems = slip.items.filter(i => !i.isEmpty && !i.excluded).length;
+      slip.excludedCount = slip.items.filter(i => !i.isEmpty && i.excluded).length;
+      slip.totalMoney = Math.round(slip.items.reduce((s, i) => s + (i.excluded ? 0 : (i.rowTotalMoney || 0)), 0) * 100) / 100;
+      slip.reviewCount = slip.items.filter(i => i.needsReview && !i.excluded).length;
 
       const actorName = getActorFromReq(req, body);
       if (body.markVerified) {
@@ -5767,7 +5778,7 @@ const server = http.createServer(async (req, res) => {
           db,
           actorName,
           'แก้ไขตัวเลขในบิล',
-          `แก้ไขข้อมูลโพยของ "${slip.customerName}" (${slip.title})${newlyLearned.length > 0 ? ` [${newlyLearned.join(', ')}]` : ''} ยอดรวม ${slip.totalMoney.toLocaleString()} บาท`
+          `แก้ไขข้อมูลโพยของ "${slip.customerName}" (${slip.title})${newlyLearned.length > 0 ? ` [${newlyLearned.join(', ')}]` : ''}${slip.excludedCount > 0 ? ` (ขีดฆ่าไม่เข้า Pool ${slip.excludedCount} รายการ)` : ''} ยอดรวม ${slip.totalMoney.toLocaleString()} บาท`
         );
       }
 

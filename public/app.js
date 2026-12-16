@@ -5171,8 +5171,13 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
 
   const banner = document.getElementById('validationSummaryBanner');
   const warnItems = (slip.items || []).filter(
-    i => i.needsReview || (i.warnings && i.warnings.length > 0)
+    i => !i.excluded && (i.needsReview || (i.warnings && i.warnings.length > 0))
   );
+  const excludedItems = (slip.items || []).filter(i => !i.isEmpty && i.excluded);
+  const excludedMoney = Math.round(excludedItems.reduce((s, i) => s + (i.rowTotalMoney || 0), 0) * 100) / 100;
+  const excludedBadgeHtml = excludedItems.length > 0
+    ? `<span class="val-excluded-pill">🚫 ขีดฆ่าไม่เข้า Pool ${excludedItems.length} แถว (-${excludedMoney.toLocaleString()}฿)</span>`
+    : '';
   const subtotalMismatches = (slip.columnSubtotalChecks || []).filter(c => !c.isMatch);
   const mismatchHtml = subtotalMismatches.length > 0
     ? `<div style="margin-top:6px;padding:6px 8px;border-radius:6px;background:rgba(239,68,68,0.14);border:1px solid rgba(239,68,68,0.45);color:#fca5a5;">
@@ -5230,6 +5235,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           ${warnItems.length > 0 ? `<strong>⚠️ พบจุดที่ควรเช็ค ${warnItems.length} จุด</strong>` : `<strong>⚠️ ตรวจสอบยอดรวมคอลัมน์</strong>`}
           ${warnItems.length > 0 ? `<button type="button" id="btnToggleWarnDrawer" data-warn-count="${warnItems.length}" class="val-toggle-btn" onclick="toggleInspectorWarnDrawer()">${inspectorWarnDrawerOpen ? '▴ พับรายละเอียด' : `▾ ดูรายละเอียดทั้ง ${warnItems.length} จุด`}</button>` : ''}
+          ${excludedBadgeHtml}
         </div>
         <span style="font-family:var(--font-mono);font-weight:700;white-space:nowrap;">ยอดรวมใบนี้: ${slip.totalMoney.toLocaleString()} ฿</span>
       </div>
@@ -5243,6 +5249,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
       <div>
         <strong>✅ คนตรวจยืนยันความถูกต้องแล้ว (Human Approved โดย ${escapeHtml(slip.approvedBy || 'แอดมิน')}${slip.approvedAt ? ` เมื่อ ${formatThaiDateTime(slip.approvedAt)}` : ''}) — ผ่านกฎคณิตศาสตร์ครบทุกแถว (${slip.totalItems} รายการ):</strong>
         กฎ ×6 (เลขไม่ซ้ำ/หาร 6 ลงตัว) • กฎ ×3 (เลขเบิ้ล/หาร 3 ลงตัว) • กฎพหูคูณ 11 บาท ถูกต้อง 100%
+        ${excludedBadgeHtml ? `<div style="margin-top:4px;">${excludedBadgeHtml}</div>` : ''}
       </div>
       <span style="font-family:var(--font-mono);font-weight:700;white-space:nowrap;">ยอดรวมใบนี้: ${slip.totalMoney.toLocaleString()} ฿</span>
     `;
@@ -5252,6 +5259,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
       <div>
         <strong>🤖 AI อ่านและตรวจกฎคณิตศาสตร์ 4 ชั้นผ่านอัตโนมัติครบ ${slip.totalItems} รายการ:</strong>
         (ยังไม่ได้กดยืนยันโดยคน — กรุณาตรวจทานแล้วกดปุ่ม <strong>"✅ ยืนยันยอดบิลรอบนี้"</strong> ด้านบน)
+        ${excludedBadgeHtml ? `<div style="margin-top:4px;">${excludedBadgeHtml}</div>` : ''}
       </div>
       <span style="font-family:var(--font-mono);font-weight:700;white-space:nowrap;">ยอดรวมใบนี้: ${slip.totalMoney.toLocaleString()} ฿</span>
     `;
@@ -5328,6 +5336,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
                         : 'ห.ท.1';
       const rowsHtml = [];
       let colTotal = 0;
+      let colExcludedCount = 0;
 
       for (let rIdx = 1; rIdx <= maxRows; rIdx++) {
         const item = colItems.find(i => i.row === rIdx) || {
@@ -5339,34 +5348,46 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
           amtText: '',
           rowTotalMoney: 0,
           warnings: [],
-          needsReview: false
+          needsReview: false,
+          excluded: false
         };
-        colTotal += item.rowTotalMoney || 0;
+        const isExcluded = Boolean(item.excluded);
+        if (isExcluded) {
+          if (!item.isEmpty && (item.numText || item.amtText)) colExcludedCount += 1;
+        } else {
+          colTotal += item.rowTotalMoney || 0;
+        }
 
-        const hasIssue = Boolean(
+        const hasIssue = !isExcluded && Boolean(
           item.needsReview || (item.warnings && item.warnings.length > 0)
         );
 
         if (showWarningsOnlyInInspector && !hasIssue) continue;
 
         const isHighlighted = highlightCol === colNum && highlightRow === rIdx;
-        const rowClass = hasIssue || isHighlighted ? 'row-warn' : '';
+        const rowClass = `${isExcluded ? 'row-excluded' : ''} ${hasIssue || (isHighlighted && !isExcluded) ? 'row-warn' : ''}`.trim();
         const warnMessages =
-          item.warnings && item.warnings.length > 0
+          !isExcluded && item.warnings && item.warnings.length > 0
             ? item.warnings
-            : item.needsReview
+            : !isExcluded && item.needsReview
               ? [item.note || 'ตรวจพบรอยขีดฆ่า/เขียนทับตรงกลางช่องจำนวนเงิน กรุณาตรวจสอบกับรูปจริง']
               : [];
 
         const numValStr = String(item.numText || '');
         const amtValStr = String(item.amtText || '');
+        const hasContent = Boolean(numValStr || amtValStr);
         const numSizeCls = numValStr.length >= 7 ? 'cell-xlong' : numValStr.length >= 5 ? 'cell-long' : '';
         const amtSizeCls = amtValStr.length >= 10 ? 'cell-xlong' : amtValStr.length >= 7 ? 'cell-long' : '';
+        const excludeActionHtml =
+          hasContent || isExcluded
+            ? `<button type="button" class="row-exclude-btn ${isExcluded ? 'is-excluded' : ''}" title="${isExcluded ? 'ยกเลิกขีดฆ่า — นำเลขนี้กลับเข้า Pool' : 'ขีดฆ่า — ไม่นำเลขนี้เข้า Pool'}" onclick="toggleExcludeSlipRow(${colNum}, ${rIdx})">${isExcluded ? '↺' : '✕'}</button>`
+            : '<span class="row-exclude-spacer"></span>';
 
         rowsHtml.push(`
           <div class="paper-row-item ${rowClass}" id="cell-${colNum}-${rIdx}">
             <span class="row-idx">${rIdx}</span>
             <input type="text" class="cell-input ${numSizeCls}" data-col="${colNum}" data-row="${rIdx}" data-field="numText"
+              data-excluded="${isExcluded ? '1' : '0'}"
               data-col-header="${escapeHtml(item.colHeader || sampleColItem.colHeader || '')}"
               data-category-hint="${escapeHtml(item.categoryHint || sampleColItem.categoryHint || '3_top')}"
               value="${escapeHtml(numValStr)}" title="${escapeHtml(numValStr)}" placeholder="เลข"
@@ -5380,6 +5401,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
               onfocus="highlightActivePhotoCell(${colNum}, ${rIdx}, '${escapeJsArg(numValStr)}', '${escapeJsArg(amtValStr)}')"
               onkeydown="onPaperCellKeydown(event, ${colNum}, ${rIdx}, 'amtText')"
               onchange="onCellEdit(${colNum}, ${rIdx})" />
+            ${excludeActionHtml}
             ${
               warnMessages.length > 0
                 ? `<div class="row-warn-note">⚠️ ${escapeHtml(warnMessages.join(' | '))}</div>`
@@ -5431,7 +5453,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
           </div>
           <div class="paper-col-footer ${footerClass}">
             <div class="paper-col-footer-top">
-              <span>${paperMode ? 'รวม' : `รวมคอลัมน์ ${colNum}:`}</span>
+              <span>${paperMode ? 'รวม' : `รวมคอลัมน์ ${colNum}:`}${colExcludedCount > 0 ? ` <small style="color:#ef4444;font-weight:600;">(ขีดฆ่า ${colExcludedCount})</small>` : ''}</span>
               <span>${colTotal.toLocaleString()} ฿</span>
             </div>
             <button type="button" class="col-subtotal-sub ${subBtnClass}" onclick="promptColumnWrittenTotal('${escapeJsArg(slip.id)}', ${colNum}, ${subEntry ? subEntry.writtenTotal : 0})" title="กรอกยอดรวมท้ายคอลัมน์ที่เขียนในกระดาษเพื่อตรวจเทียบ">
@@ -5476,7 +5498,7 @@ function renderIssueMarkersWithMesh(slip, tableQuad, tableMids, colSplits) {
     return;
   }
   const { maxCol, sheetRows, hasCalibratedGeometry } = getSlipGridMetrics(slip);
-  const warnItems = (slip.items || []).filter(i => i.needsReview || (i.warnings && i.warnings.length > 0));
+  const warnItems = (slip.items || []).filter(i => !i.excluded && (i.needsReview || (i.warnings && i.warnings.length > 0)));
   markersEl.style.top = '';
   markersEl.style.left = '';
   markersEl.style.bottom = '';
@@ -5730,7 +5752,19 @@ async function promptColumnWrittenTotal(slipId, colNum, currentVal = 0) {
   }
 }
 
-async function saveAndVerifyCurrentSlip(markVerified = false, advanceToNext = false) {
+async function toggleExcludeSlipRow(col, row) {
+  const numEl = document.querySelector(`.cell-input[data-col="${col}"][data-row="${row}"][data-field="numText"]`);
+  if (!numEl) return;
+  const nextExcluded = numEl.getAttribute('data-excluded') !== '1';
+  numEl.setAttribute('data-excluded', nextExcluded ? '1' : '0');
+  const numLabel = numEl.value.trim() || `ค.${col} แถว ${row}`;
+  const toastMsg = nextExcluded
+    ? `🚫 ขีดฆ่า "${numLabel}" ไม่นำเข้า Pool แล้ว (กด ↺ เพื่อนำกลับเข้า Pool)`
+    : `♻️ ยกเลิกขีดฆ่า — นำ "${numLabel}" กลับเข้า Pool แล้ว`;
+  await saveAndVerifyCurrentSlip(false, false, toastMsg);
+}
+
+async function saveAndVerifyCurrentSlip(markVerified = false, advanceToNext = false, customToast = null) {
   const allInspectableSlips = [...(appState.slips || []), ...(appState.trainingSlips || [])];
   const slip = allInspectableSlips.find(s => s.id === currentInspectedSlipId);
   if (!slip) return;
@@ -5746,6 +5780,7 @@ async function saveAndVerifyCurrentSlip(markVerified = false, advanceToNext = fa
       categoryHint: it.categoryHint || '3_top',
       numText: it.numText,
       amtText: it.amtText,
+      excluded: Boolean(it.excluded),
       note: markVerified ? '' : it.note,
       clearedNote: markVerified
     });
@@ -5756,6 +5791,7 @@ async function saveAndVerifyCurrentSlip(markVerified = false, advanceToNext = fa
     const row = parseInt(numEl.getAttribute('data-row'), 10);
     const colHeader = numEl.getAttribute('data-col-header') || '';
     const categoryHint = numEl.getAttribute('data-category-hint') || '3_top';
+    const excluded = numEl.getAttribute('data-excluded') === '1';
     const amtEl = document.querySelector(`.cell-input[data-col="${col}"][data-row="${row}"][data-field="amtText"]`);
     const numText = numEl.value.trim();
     const amtText = amtEl ? amtEl.value.trim() : '';
@@ -5768,6 +5804,7 @@ async function saveAndVerifyCurrentSlip(markVerified = false, advanceToNext = fa
         categoryHint,
         numText,
         amtText,
+        excluded,
         clearedNote: true
       });
     } else {
@@ -5802,9 +5839,10 @@ async function saveAndVerifyCurrentSlip(markVerified = false, advanceToNext = fa
       return;
     }
     showToast(
-      markVerified
-        ? '✅ ยืนยันความถูกต้องและนำตัวเลขบิลนี้เข้า Pool เรียบร้อยแล้ว!'
-        : '💾 บันทึกการแก้ไขและคำนวณยอดบิลใหม่เรียบร้อย'
+      customToast ||
+        (markVerified
+          ? '✅ ยืนยันความถูกต้องและนำตัวเลขบิลนี้เข้า Pool เรียบร้อยแล้ว!'
+          : '💾 บันทึกการแก้ไขและคำนวณยอดบิลใหม่เรียบร้อย')
     );
   }
 }
@@ -9298,7 +9336,7 @@ function updateInspectorBatchCleanBtn() {
       !isPendingOcrSlip(s) &&
       (Number(s.reviewCount) || 0) === 0 &&
       Array.isArray(s.items) &&
-      s.items.some(it => !it.isEmpty && it.numText)
+      s.items.some(it => !it.isEmpty && !it.excluded && it.numText)
   );
   btn.classList.toggle('hidden', cleanSlips.length === 0);
   if (cleanSlips.length > 0) {
@@ -9314,7 +9352,7 @@ async function batchApproveCleanSlips() {
       !isPendingOcrSlip(s) &&
       (Number(s.reviewCount) || 0) === 0 &&
       Array.isArray(s.items) &&
-      s.items.some(it => !it.isEmpty && it.numText)
+      s.items.some(it => !it.isEmpty && !it.excluded && it.numText)
   );
   if (cleanSlips.length === 0) {
     showToast('ไม่มีบิลรอตรวจที่ 0 จุดเตือนในงวดนี้ครับ');

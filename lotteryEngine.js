@@ -738,7 +738,7 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
   for (const slip of slips) {
     if (slip.status === 'cancelled' || slip.isTrainingOnly) continue;
     for (const item of slip.items || []) {
-      if (item.isEmpty || !item.baseNumber) continue;
+      if (item.isEmpty || item.excluded || !item.baseNumber) continue;
       if (!item.permMult && item.straightAmt > 0) {
         directStraightByNum.set(
           item.baseNumber,
@@ -752,7 +752,7 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
     if (slip.status === 'cancelled' || slip.isTrainingOnly) continue;
 
     for (const item of slip.items || []) {
-      if (item.isEmpty || !item.baseNumber) continue;
+      if (item.isEmpty || item.excluded || !item.baseNumber) continue;
       const dCount = item.baseNumber.length;
 
       if (dCount === 3) {
@@ -1133,7 +1133,7 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
     if (!hasWinningResult) continue;
 
     for (const item of slip.items || []) {
-      if (item.isEmpty || !item.baseNumber) continue;
+      if (item.isEmpty || item.excluded || !item.baseNumber) continue;
 
       const dCount = item.baseNumber.length;
       const hitsInRow = [];
