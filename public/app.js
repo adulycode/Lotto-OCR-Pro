@@ -3084,8 +3084,9 @@ function renderLayoffHistoryOnly() {
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap;">
             <span class="text-muted" style="font-size:11px;">${formatThaiDateTime(l.createdAt)} • ${itemCount} รายการ</span>
-            <div style="display:flex;align-items:center;gap:4px;">
-              <button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:11px;" onclick="exportSavedLayoffRoundPdf('${escapeJsArg(l.id)}')">📑 โหลด PDF</button>
+            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:11px;" onclick="exportSavedLayoffRoundPdf('${escapeJsArg(l.id)}')">📑 PDF</button>
+              <button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:11px;" onclick="exportSavedLayoffRoundJpeg('${escapeJsArg(l.id)}')">🖼️ JPG</button>
               <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px;font-size:11px;" onclick="toggleLayoffRoundDetails('${escapeJsArg(l.id)}')">${isExpanded ? 'ซ่อน' : `ดู (${itemCount})`} ${isExpanded ? '▴' : '▾'}</button>
               <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px;font-size:11px;color:var(--danger);" onclick="undoLayoffRound('${escapeJsArg(l.id)}')">ยกเลิก</button>
             </div>
@@ -3232,7 +3233,12 @@ function renderLayoffBuilder() {
 }
 
 async function copyAndSaveLayoff(downloadFormat = 'pdf') {
-  const format = downloadFormat === 'text_only' ? 'text_only' : 'pdf';
+  const format =
+    downloadFormat === 'text_only'
+      ? 'text_only'
+      : downloadFormat === 'jpeg'
+        ? 'jpeg'
+        : 'pdf';
   const mode = document.getElementById('layoffModeSelect')?.value || 'send_all_new';
   const dealerName = document.getElementById('dealerNameInput')?.value?.trim() || 'เจ้ามือสายใหญ่ #1';
   const s = appState.summary || {};
@@ -3301,6 +3307,14 @@ async function copyAndSaveLayoff(downloadFormat = 'pdf') {
       createdAt: confirmedCreatedAt,
       rows: rowsForExport
     });
+  } else if (format === 'jpeg') {
+    await generateDealerLayoffJpegFiles({
+      roundNumber: confirmedRoundNumber,
+      dealerName,
+      drawTitle,
+      createdAt: confirmedCreatedAt,
+      rows: rowsForExport
+    });
   }
 
   selectedLayoffKeys.clear();
@@ -3309,6 +3323,8 @@ async function copyAndSaveLayoff(downloadFormat = 'pdf') {
 
   if (format === 'pdf') {
     showToast(`✅ ยืนยันตัดยอดรอบที่ ${confirmedRoundNumber} & ดาวน์โหลดไฟล์ PDF เรียบร้อย!`);
+  } else if (format === 'jpeg') {
+    showToast(`✅ ยืนยันตัดยอดรอบที่ ${confirmedRoundNumber} & เซฟรูป JPG เรียบร้อย!`);
   } else {
     showToast(`✅ ยืนยันตัดยอดรอบที่ ${confirmedRoundNumber} & คัดลอกข้อความเรียบร้อย!`);
   }
@@ -3402,15 +3418,13 @@ function exportSavedLayoffRoundExcel(layoffId) {
   });
 }
 
-async function exportSavedLayoffRoundPdf(layoffId) {
+function buildSavedLayoffExportPayload(layoffId) {
   const lf = (appState.layoffs || []).find(l => l.id === layoffId);
-  if (!lf) return;
-  const drawTitle = appState.currentDraw?.title || '';
-
-  await generateDealerLayoffPdfFile({
+  if (!lf) return null;
+  return {
     roundNumber: lf.roundNumber || 1,
     dealerName: lf.dealerName || 'เจ้ามือสายใหญ่',
-    drawTitle,
+    drawTitle: appState.currentDraw?.title || '',
     createdAt: lf.createdAt,
     rows: (lf.items || []).map(it => ({
       number: it.number,
@@ -3421,7 +3435,22 @@ async function exportSavedLayoffRoundPdf(layoffId) {
       sendTotal: Number(it.sendTotal) || 0,
       keepTotal: Number(it.keepTotal) || 0
     }))
-  });
+  };
+}
+
+async function exportSavedLayoffRoundPdf(layoffId) {
+  const payload = buildSavedLayoffExportPayload(layoffId);
+  if (!payload) return;
+  await generateDealerLayoffPdfFile(payload);
+}
+
+async function exportSavedLayoffRoundJpeg(layoffId) {
+  const payload = buildSavedLayoffExportPayload(layoffId);
+  if (!payload) return;
+  const pageCount = await generateDealerLayoffJpegFiles(payload);
+  if (pageCount > 0) {
+    showToast(`🖼️ ดาวน์โหลดรูป JPG รอบที่ ${payload.roundNumber}${pageCount > 1 ? ` (${pageCount} หน้า)` : ''} เรียบร้อย!`);
+  }
 }
 
 function base64ToUint8Array(base64) {
@@ -4230,6 +4259,53 @@ async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle,
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
   }, 400);
+}
+
+async function generateDealerLayoffJpegFiles({ roundNumber, dealerName, drawTitle, createdAt, rows }) {
+  const validRows = (rows || []).filter(r => Number(r.sendTotal) > 0);
+  if (validRows.length === 0) {
+    showToast('⚠️ ไม่มีรายการส่งเจ้ามือในรอบนี้สำหรับเซฟรูป JPG');
+    return 0;
+  }
+
+  if (document.fonts && document.fonts.ready) {
+    await Promise.race([
+      document.fonts.ready.catch(() => {}),
+      new Promise(resolve => setTimeout(resolve, 800))
+    ]);
+  }
+
+  const canvases = renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, createdAt, rows: validRows });
+  const safeDealer = String(dealerName || 'เจ้ามือ')
+    .replace(/[^\u0E00-\u0E7Fa-zA-Z0-9_-]/g, '_')
+    .slice(0, 40);
+
+  for (let idx = 0; idx < canvases.length; idx++) {
+    const canvas = canvases[idx];
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const b64 = dataUrl.split(',')[1] || '';
+    const bytes = base64ToUint8Array(b64);
+    const blob = new Blob([bytes], { type: 'image/jpeg' });
+    const url = URL.createObjectURL(blob);
+    const fileName =
+      canvases.length === 1
+        ? `ใบตัดยอดส่งเจ้ามือ_รอบที่${roundNumber}_${safeDealer}.jpg`
+        : `ใบตัดยอดส่งเจ้ามือ_รอบที่${roundNumber}_${safeDealer}_หน้า${idx + 1}.jpg`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 600);
+    if (canvases.length > 1 && idx < canvases.length - 1) {
+      await new Promise(resolve => setTimeout(resolve, 180));
+    }
+  }
+
+  return canvases.length;
 }
 
 function generateDealerLayoffExcelFile({ roundNumber, dealerName, drawTitle, createdAt, rows }) {

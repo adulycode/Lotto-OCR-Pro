@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261216_118" />
+  <link rel="stylesheet" href="/styles.css?v=20261216_119" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -636,10 +636,16 @@
               title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ และดาวน์โหลดไฟล์ PDF อัตโนมัติทันที">
               📑 ยืนยันตัดยอด &amp; ดาวน์โหลด PDF ทันที
             </button>
-            <button class="btn btn-outline" style="width:100%;font-size:12.5px;" onclick="copyAndSaveLayoff('text_only')"
-              title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ และคัดลอกข้อความลงคลิปบอร์ด">
-              📋 ยืนยันตัดยอด &amp; คัดลอกข้อความเท่านั้น
-            </button>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%;">
+              <button class="btn btn-outline" style="width:100%;font-size:12px;padding:8px 6px;" onclick="copyAndSaveLayoff('jpeg')"
+                title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ และเซฟไฟล์รูปภาพ JPG ทันที">
+                🖼️ ยืนยัน &amp; เซฟรูป JPG
+              </button>
+              <button class="btn btn-outline" style="width:100%;font-size:12px;padding:8px 6px;" onclick="copyAndSaveLayoff('text_only')"
+                title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ และคัดลอกข้อความลงคลิปบอร์ด">
+                📋 ยืนยัน &amp; คัดลอกข้อความ
+              </button>
+            </div>
           </div>
 
           <div style="margin-top:14px;border-top:1px solid var(--border);padding-top:10px;">
@@ -2065,6 +2071,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261216_118"></script>
+  <script src="/app.js?v=20261216_119"></script>
 </body>
 </html>
