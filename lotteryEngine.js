@@ -491,9 +491,16 @@ function parseFreeTextMessage(text, settings = {}) {
   return items;
 }
 
+function isRestrictionRuleExpired(rule, nowMs = Date.now()) {
+  if (!rule || !rule.expiresAt) return false;
+  const expTime = new Date(rule.expiresAt).getTime();
+  return Number.isFinite(expTime) && nowMs >= expTime;
+}
+
 /**
  * Checks if a number is restricted (เลขอั้น 50%) in the given draw,
- * and determines whether a slip created at `slipCreatedAt` gets 100% (before cutoff) or 50% (after cutoff).
+ * and determines whether a slip created at `slipCreatedAt` gets 100% (before cutoff or at/after expiry)
+ * or restricted payout (inside [announcedAt, expiresAt)).
  */
 function evaluateNumberRestriction(number, slipCreatedAt, restrictedList = []) {
   if (!Array.isArray(restrictedList) || restrictedList.length === 0) {
@@ -501,6 +508,8 @@ function evaluateNumberRestriction(number, slipCreatedAt, restrictedList = []) {
       isRestrictedNumber: false,
       payoutPercentForThisSlip: 100,
       isBeforeCutoff: true,
+      isAfterExpiry: false,
+      isWithinRestrictionWindow: false,
       restrictionInfo: null
     };
   }
@@ -511,18 +520,25 @@ function evaluateNumberRestriction(number, slipCreatedAt, restrictedList = []) {
       isRestrictedNumber: false,
       payoutPercentForThisSlip: 100,
       isBeforeCutoff: true,
+      isAfterExpiry: false,
+      isWithinRestrictionWindow: false,
       restrictionInfo: null
     };
   }
 
   const slipTime = new Date(slipCreatedAt || Date.now()).getTime();
   const cutoffTime = new Date(rule.announcedAt).getTime();
-  const isBeforeCutoff = slipTime < cutoffTime;
+  const expiryTime = rule.expiresAt ? new Date(rule.expiresAt).getTime() : NaN;
+  const isBeforeCutoff = Number.isFinite(cutoffTime) ? slipTime < cutoffTime : false;
+  const isAfterExpiry = Number.isFinite(expiryTime) ? slipTime >= expiryTime : false;
+  const isWithinRestrictionWindow = !isBeforeCutoff && !isAfterExpiry;
 
   return {
     isRestrictedNumber: true,
-    payoutPercentForThisSlip: isBeforeCutoff ? 100 : (rule.payoutPercent ?? 50),
+    payoutPercentForThisSlip: isWithinRestrictionWindow ? (rule.payoutPercent ?? 50) : 100,
     isBeforeCutoff,
+    isAfterExpiry,
+    isWithinRestrictionWindow,
     restrictionInfo: rule
   };
 }
@@ -643,11 +659,13 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
     const key = `${digitCount}_${number}`;
     if (!map.has(key)) {
       const rule = (restrictedList || []).find(r => r.number === number) || null;
+      const isRestrictionExpired = isRestrictionRuleExpired(rule);
       map.set(key, {
         key,
         number,
         digitCount,
-        isRestricted: Boolean(rule),
+        isRestricted: Boolean(rule) && !isRestrictionExpired,
+        isRestrictionExpired,
         restrictedRule: rule,
         threeStraightAmt: 0,
         threeStraightDirectAmt: 0,
@@ -1030,6 +1048,7 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
         remainingAmt: chRemaining,
         hasNewPending: chRemaining > 0,
         isRestricted: r.isRestricted,
+        isRestrictionExpired: r.isRestrictionExpired,
         restrictedRule: r.restrictedRule,
         fullPayout100Amt: roundMoney(cp.full100 || 0),
         halfPayout50Amt: roundMoney(cp.half50 || 0),
@@ -1597,6 +1616,7 @@ module.exports = {
   resolveThreeDigitScope,
   parseAndValidateRow,
   parseFreeTextMessage,
+  isRestrictionRuleExpired,
   evaluateNumberRestriction,
   aggregateSlips,
   checkDrawWinners,

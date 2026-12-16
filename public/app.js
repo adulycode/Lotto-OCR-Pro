@@ -958,12 +958,19 @@ function renderHeaderAndKpis() {
   document.getElementById('kpiFull100').textContent = `${(s.totalFull100Money || 0).toLocaleString()} ฿`;
   document.getElementById('kpiHalf50').textContent = `${(s.totalHalf50Money || 0).toLocaleString()} ฿`;
 
-  const restrictedNums = (draw.restrictedNumbers || []).map(r => r.number);
+  const allRestricted = draw.restrictedNumbers || [];
+  const activeRestricted = allRestricted.filter(r => !isRestrictionRuleExpired(r));
+  const expiredRestrictedCount = allRestricted.length - activeRestricted.length;
+  const activeNums = activeRestricted.map(r => r.number);
   document.getElementById('kpiRestrictedList').textContent =
-    restrictedNums.length > 0 ? `${restrictedNums.join(', ')} (${restrictedNums.length} ชุด)` : 'ยังไม่มีเลขอั้น';
+    activeNums.length > 0
+      ? `${activeNums.join(', ')} (${activeNums.length} ชุด${expiredRestrictedCount > 0 ? ` • หมดอั้น ${expiredRestrictedCount}` : ''})`
+      : expiredRestrictedCount > 0
+        ? `หมดอั้นแล้วทั้งหมด (${expiredRestrictedCount} ชุด)`
+        : 'ยังไม่มีเลขอั้น';
 
   const badgeRest = document.getElementById('badgeRestrictedCount');
-  if (badgeRest) badgeRest.textContent = restrictedNums.length;
+  if (badgeRest) badgeRest.textContent = activeRestricted.length;
 
   const badgeRev = document.getElementById('badgeReviewCount');
   if (badgeRev) {
@@ -1030,7 +1037,7 @@ function renderHeaderAndKpis() {
 
 function updateWorkflowStepIndicators() {
   if (!appState) return;
-  const restrictedCount = (appState.currentDraw?.restrictedNumbers || []).length;
+  const restrictedCount = (appState.currentDraw?.restrictedNumbers || []).filter(r => !isRestrictionRuleExpired(r)).length;
   const topbarRestBadge = document.getElementById('topbarRestrictedCount');
   if (topbarRestBadge) topbarRestBadge.textContent = restrictedCount;
 
@@ -2012,7 +2019,9 @@ function renderAggregatedTable() {
             ${
               item.isRestricted
                 ? `<span class="badge-50">🔒 เลขอั้น ${item.restrictedRule?.payoutPercent || 50}%</span>`
-                : `<span class="badge-100">🟢 ปกติ 100%</span>`
+                : item.isRestrictionExpired
+                  ? `<span class="badge-100">🟢 หมดอั้นแล้ว</span>`
+                  : `<span class="badge-100">🟢 ปกติ 100%</span>`
             }
           </td>
           <td class="num-col">${topAmt > 0 ? `${topAmt.toLocaleString()} ฿` : '-'}</td>
@@ -2112,8 +2121,10 @@ function renderSelectedNumberDetail() {
         <span class="number-pill" style="font-size:18px;margin-left:8px;">${escapeHtml(item.number)}</span>
         ${
           item.isRestricted
-            ? `<span class="badge-50" style="margin-left:8px;">🔒 เลขอั้นเจ้ามือ (ประกาศอั้นเมื่อ ${formatThaiDateTime(item.restrictedRule?.announcedAt)})</span>`
-            : ''
+            ? `<span class="badge-50" style="margin-left:8px;">🔒 เลขอั้นเจ้ามือ (เริ่ม ${formatThaiDateTime(item.restrictedRule?.announcedAt)}${item.restrictedRule?.expiresAt ? ` • หมดอั้น ${formatThaiDateTime(item.restrictedRule.expiresAt)}` : ''})</span>`
+            : item.isRestrictionExpired && item.restrictedRule
+              ? `<span class="badge-100" style="margin-left:8px;">🟢 หมดอั้นแล้ว (หมดเมื่อ ${formatThaiDateTime(item.restrictedRule.expiresAt)})</span>`
+              : ''
         }
       </div>
       <div style="display:flex;gap:16px;font-family:var(--font-mono);font-size:14px;">
@@ -2138,6 +2149,20 @@ function getCurrentLocalDateTimeInputValue() {
   const now = new Date();
   const pad = n => String(n).padStart(2, '0');
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+function toLocalDateTimeInputValue(isoStr) {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function isRestrictionRuleExpired(rule) {
+  if (!rule || !rule.expiresAt) return false;
+  const expMs = new Date(rule.expiresAt).getTime();
+  return Number.isFinite(expMs) && Date.now() >= expMs;
 }
 
 function clearRestrictedImageUpload() {
@@ -2376,6 +2401,9 @@ async function saveRestrictedOcrGroupedBatch(useNow = false) {
     const dtVal = document.getElementById('restrictAnnouncedAtInput')?.value;
     if (dtVal) announcedAt = new Date(dtVal).toISOString();
   }
+  const expInputEl = document.getElementById('restrictExpiresAtInput');
+  const expVal = expInputEl?.value?.trim() || '';
+  const expiresAt = expVal ? new Date(expVal).toISOString() : null;
 
   const res = await fetch('/api/draws/restrictions', {
     method: 'POST',
@@ -2385,6 +2413,7 @@ async function saveRestrictedOcrGroupedBatch(useNow = false) {
       drawId: appState.currentDrawId,
       items,
       announcedAt,
+      expiresAt,
       attachment: pendingRestrictUploadedUrl
         ? { imageUrl: pendingRestrictUploadedUrl, summary: lastRestrictOcrData.summary || '' }
         : null
@@ -2397,6 +2426,7 @@ async function saveRestrictedOcrGroupedBatch(useNow = false) {
 
   const numsInput = document.getElementById('restrictNumbersInput');
   if (numsInput) numsInput.value = '';
+  if (expInputEl) expInputEl.value = '';
   clearRestrictedImageUpload();
   await fetchAppState();
   showToast(`🔒 บันทึกเลขอั้นครบ ${items.length} ชุดพร้อมรูปใบประกาศเรียบร้อยแล้ว!`);
@@ -2425,9 +2455,11 @@ function renderRestrictedNumbersTab() {
     lastRestrictedFormDrawId = appState.currentDrawId;
     const numsInput = document.getElementById('restrictNumbersInput');
     const dtInput = document.getElementById('restrictAnnouncedAtInput');
+    const expInput = document.getElementById('restrictExpiresAtInput');
     const pctInput = document.getElementById('restrictPayoutPercentInput');
     if (numsInput) numsInput.value = '';
     if (dtInput) dtInput.value = getCurrentLocalDateTimeInputValue();
+    if (expInput) expInput.value = '';
     if (pctInput) pctInput.value = '50';
     clearRestrictedImageUpload();
   }
@@ -2476,12 +2508,38 @@ function renderRestrictedNumbersTab() {
       const half50 = agg ? agg.halfPayout50Amt : 0;
       const total = agg ? agg.totalAmt : 0;
       const pctVal = Number(r.payoutPercent ?? 50);
+      const isExpired = isRestrictionRuleExpired(r);
+      const expiryLocalVal = toLocalDateTimeInputValue(r.expiresAt);
+      const statusHtml = isExpired
+        ? `<span class="badge-100">🟢 หมดอั้นแล้ว</span>`
+        : r.expiresAt
+          ? `<span class="badge-50">${pctVal === 0 ? 'ปิดรับ 0%' : `จ่าย ${pctVal}%`}</span><div class="text-muted" style="font-size:10.5px;margin-top:2px;">⏳ อั้นถึง ${formatThaiDateTime(r.expiresAt)}</div>`
+          : `<span class="badge-50">${pctVal === 0 ? 'ปิดรับ 0%' : `จ่าย ${pctVal}%`}</span><div class="text-muted" style="font-size:10.5px;margin-top:2px;">🔒 อั้นตลอดงวด</div>`;
 
       return `
-        <tr>
+        <tr class="${isExpired ? 'restrict-row-expired' : ''}">
           <td><span class="number-pill">${escapeHtml(r.number)}</span></td>
-          <td><span class="badge-50">${pctVal === 0 ? 'ปิดรับ 0%' : `จ่าย ${pctVal}%`}</span></td>
-          <td>${formatThaiDateTime(r.announcedAt)}</td>
+          <td>${statusHtml}</td>
+          <td style="white-space:nowrap;">${formatThaiDateTime(r.announcedAt)}</td>
+          <td>
+            <div class="restrict-expiry-cell">
+              <input type="datetime-local" class="input restrict-expiry-input" value="${escapeHtml(expiryLocalVal)}"
+                title="ตั้งวัน-เวลาหมดอั้นเฉพาะเลข ${escapeHtml(r.number)} (เว้นว่าง = อั้นตลอดงวด)"
+                onchange="updateRestrictedNumberExpiry('${escapeJsArg(r.number)}', this.value)" />
+              <div class="restrict-expiry-actions">
+                ${
+                  !isExpired
+                    ? `<button type="button" class="btn btn-outline btn-xs" onclick="expireRestrictedNumberNow('${escapeJsArg(r.number)}')" title="ปลดอั้นเลขนี้ทันที (บิลที่เข้ามาตั้งแต่ตอนนี้เป็นต้นไปจะได้เต็ม 100%)">⏱️ ปลดอั้นตอนนี้</button>`
+                    : ''
+                }
+                ${
+                  r.expiresAt
+                    ? `<button type="button" class="btn btn-ghost btn-xs" onclick="updateRestrictedNumberExpiry('${escapeJsArg(r.number)}', '')" title="ล้างเวลาหมดอายุ (กลับไปอั้นตลอดงวด)">ล้างเวลา</button>`
+                    : ''
+                }
+              </div>
+            </div>
+          </td>
           <td class="num-col" style="color:var(--success);font-weight:700;">${full100.toLocaleString()} ฿</td>
           <td class="num-col" style="color:var(--primary);font-weight:700;">${half50.toLocaleString()} ฿</td>
           <td class="num-col" style="color:var(--text-main);font-weight:700;">${total.toLocaleString()} ฿</td>
@@ -2499,11 +2557,12 @@ function renderRestrictedNumbersTab() {
         <thead>
           <tr>
             <th>เลขอั้น</th>
-            <th>เรทหลังอั้น</th>
-            <th>เวลาที่เจ้ามือประกาศ</th>
-            <th class="num-col">แทงก่อนอั้น (ได้ 100%)</th>
-            <th class="num-col">แทงหลังอั้น (ได้ 50%)</th>
-            <th class="num-col">ยอดรวมเลขนี้</th>
+            <th>สถานะ / เรท</th>
+            <th>เริ่มอั้น</th>
+            <th>หมดอั้น (ตั้งรายเลข)</th>
+            <th class="num-col">ได้เต็ม (100%)</th>
+            <th class="num-col">ติดอั้น (50%)</th>
+            <th class="num-col">ยอดรวม</th>
             <th></th>
           </tr>
         </thead>
@@ -2527,6 +2586,9 @@ async function addRestrictedNumbersBatch(useNow = false) {
     const dtVal = document.getElementById('restrictAnnouncedAtInput').value;
     if (dtVal) announcedAt = new Date(dtVal).toISOString();
   }
+  const expInputEl = document.getElementById('restrictExpiresAtInput');
+  const expVal = expInputEl?.value?.trim() || '';
+  const expiresAt = expVal ? new Date(expVal).toISOString() : null;
 
   const res = await fetch('/api/draws/restrictions', {
     method: 'POST',
@@ -2537,6 +2599,7 @@ async function addRestrictedNumbersBatch(useNow = false) {
       numbersText,
       payoutPercent,
       announcedAt,
+      expiresAt,
       attachment: pendingRestrictUploadedUrl
         ? { imageUrl: pendingRestrictUploadedUrl, summary: lastRestrictOcrData?.summary || '' }
         : null
@@ -2549,9 +2612,56 @@ async function addRestrictedNumbersBatch(useNow = false) {
 
   const numsInput = document.getElementById('restrictNumbersInput');
   if (numsInput) numsInput.value = '';
+  if (expInputEl) expInputEl.value = '';
   clearRestrictedImageUpload();
   await fetchAppState();
   showToast('🔒 บันทึกชุดเลขอั้นและคำนวณแยกบิล 100% / 50% ตามเวลาที่ส่งเรียบร้อยแล้ว!');
+}
+
+async function updateRestrictedNumberExpiry(number, localDateTimeVal) {
+  const cleanVal = String(localDateTimeVal || '').trim();
+  const expiresAt = cleanVal ? new Date(cleanVal).toISOString() : null;
+  const res = await fetch('/api/draws/restrictions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'update_expiry',
+      drawId: appState.currentDrawId,
+      number,
+      expiresAt
+    })
+  });
+  if (!res.ok) {
+    showToast(`❌ ${await readApiError(res, 'ไม่สามารถปรับเวลาหมดอั้นได้')}`);
+    renderRestrictedNumbersTab();
+    return;
+  }
+  await fetchAppState();
+  showToast(
+    expiresAt
+      ? `⏳ ตั้งเวลาหมดอั้นเลข ${number} (${formatThaiDateTime(expiresAt)}) แล้ว`
+      : `🔒 ล้างเวลาหมดอั้นเลข ${number} (อั้นตลอดงวด) แล้ว`
+  );
+}
+
+async function expireRestrictedNumberNow(number) {
+  const nowIso = new Date().toISOString();
+  const res = await fetch('/api/draws/restrictions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'update_expiry',
+      drawId: appState.currentDrawId,
+      number,
+      expiresAt: nowIso
+    })
+  });
+  if (!res.ok) {
+    showToast(`❌ ${await readApiError(res, 'ไม่สามารถปลดอั้นได้')}`);
+    return;
+  }
+  await fetchAppState();
+  showToast(`🟢 ปลดอั้นเลข ${number} แล้ว (บิลที่ส่งตั้งแต่ตอนนี้เป็นต้นไปจะได้เต็ม 100%)`);
 }
 
 async function removeRestrictedNumber(number) {
@@ -3164,7 +3274,9 @@ function renderLayoffBuilder() {
 
           const rateCellHtml = row.isRestricted
             ? `<div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">${sideBadgeHtml}<span class="badge-50" style="font-size:10.5px;padding:1px 6px;">🔒 ${payoutPct}%</span></div>`
-            : sideBadgeHtml;
+            : row.isRestrictionExpired
+              ? `<div style="display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;">${sideBadgeHtml}<span class="badge-100" style="font-size:10.5px;padding:1px 6px;">🟢 หมดอั้น</span></div>`
+              : sideBadgeHtml;
 
           const inputHtml = row.hasNewPending
             ? `
@@ -9816,9 +9928,10 @@ function renderMobileQuickMode() {
         ${
           restricted.length > 0
             ? restricted
-                .map(
-                  r =>
-                    `<span class="badge-50">${escapeHtml(r.number)} (${r.payoutPercent}%)</span>`
+                .map(r =>
+                  isRestrictionRuleExpired(r)
+                    ? `<span class="badge-100">${escapeHtml(r.number)} (หมดอั้น)</span>`
+                    : `<span class="badge-50">${escapeHtml(r.number)} (${r.payoutPercent}%)</span>`
                 )
                 .join('')
             : '<span class="text-muted" style="font-size:12px;">ยังไม่มีเลขอั้นในงวดนี้</span>'

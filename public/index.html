@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261216_119" />
+  <link rel="stylesheet" href="/styles.css?v=20261216_120" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -428,6 +428,15 @@
                   <option value="0">ปิดรับ (0%)</option>
                 </select>
               </div>
+            </div>
+
+            <div class="form-group">
+              <label>4. วัน-เวลาหมดอายุ / ปลดอั้น (ไม่บังคับ):</label>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <input type="datetime-local" id="restrictExpiresAtInput" class="input" value="" style="flex:1;" />
+                <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('restrictExpiresAtInput').value=''" title="ล้างเวลาหมดอายุ (ให้ติดอั้นตลอดงวด)">ล้างเวลา</button>
+              </div>
+              <small class="text-muted">เว้นว่าง = อั้นตลอดงวด • บิลที่ส่งหลังเวลานี้จะกลับเป็นจ่ายเต็ม 100% (และปรับแก้แยกทีละเลขในตารางด้านขวาได้)</small>
             </div>
 
             <div class="btn-group-full">
@@ -2071,6 +2080,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261216_119"></script>
+  <script src="/app.js?v=20261216_120"></script>
 </body>
 </html>

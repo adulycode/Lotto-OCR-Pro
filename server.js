@@ -10,6 +10,7 @@ const { RAW_COLUMNS_16_11 } = require('./seedData');
 const {
   parseAndValidateRow,
   parseFreeTextMessage,
+  isRestrictionRuleExpired,
   evaluateNumberRestriction,
   aggregateSlips,
   checkDrawWinners,
@@ -2893,7 +2894,7 @@ const server = http.createServer(async (req, res) => {
           pendingNumbersCount: canSeeAgg ? pendingNumbersCount : 0,
           nextLayoffRound: canLayoff ? drawLayoffs.length + 1 : 1,
           totalUniqueNumbers: canSeeAgg ? aggregated.length : 0,
-          restrictedCount: canRestricted || canSeeAgg || canInspector ? (currentDraw.restrictedNumbers || []).length : 0,
+          restrictedCount: canRestricted || canSeeAgg || canInspector ? (currentDraw.restrictedNumbers || []).filter(r => !isRestrictionRuleExpired(r)).length : 0,
           learnedRulesCount: isAdminUser || canInspector ? (db.learnedRules || []).length : 0,
           overLimitCount: canSeeAgg ? aggregated.filter(a => a.isOverLimit).length : 0,
           pendingReviewSlips: canSeeSlips ? drawSlips.filter(s => (s.reviewCount || 0) > 0 && !s.humanApproved).length : 0,
@@ -4259,10 +4260,16 @@ const server = http.createServer(async (req, res) => {
         }
       };
 
+      const parseOptionalExpiresAt = raw => {
+        if (!raw || !String(raw).trim()) return null;
+        return safeIsoDate(raw);
+      };
+
       if (body.action === 'add_batch') {
         const announcedAt = body.announcedAt
           ? safeIsoDate(body.announcedAt)
           : new Date().toISOString();
+        const defaultExpiresAt = parseOptionalExpiresAt(body.expiresAt);
         const defaultPct = parsePct(body.payoutPercent);
 
         const entriesToAdd = [];
@@ -4272,16 +4279,23 @@ const server = http.createServer(async (req, res) => {
             if (num.length !== 2 && num.length !== 3) continue;
             const pct = parsePct(it?.payoutPercent ?? defaultPct);
             const itemNote = String(it?.note || `เจ้ามือแจ้งอั้นจ่าย ${pct}%`).trim();
-            entriesToAdd.push({ number: num, payoutPercent: pct, note: itemNote });
+            const itemExpiresAt = it?.expiresAt !== undefined ? parseOptionalExpiresAt(it.expiresAt) : defaultExpiresAt;
+            if (itemExpiresAt && new Date(itemExpiresAt).getTime() <= new Date(announcedAt).getTime()) {
+              return sendJson(res, 400, { ok: false, error: 'เวลาหมดอั้นต้องอยู่หลังเวลาเริ่มประกาศอั้นครับ' });
+            }
+            entriesToAdd.push({ number: num, payoutPercent: pct, note: itemNote, expiresAt: itemExpiresAt });
           }
         } else {
+          if (defaultExpiresAt && new Date(defaultExpiresAt).getTime() <= new Date(announcedAt).getTime()) {
+            return sendJson(res, 400, { ok: false, error: 'เวลาหมดอั้นต้องอยู่หลังเวลาเริ่มประกาศอั้นครับ' });
+          }
           const rawNums = String(body.numbersText || '')
             .split(/[\s,،\r\n]+/)
             .map(s => s.replace(/[^\d]/g, '').trim())
             .filter(s => s.length === 2 || s.length === 3);
           const defaultNote = String(body.note || `เจ้ามือแจ้งอั้นจ่าย ${defaultPct}%`).trim();
           for (const num of rawNums) {
-            entriesToAdd.push({ number: num, payoutPercent: defaultPct, note: defaultNote });
+            entriesToAdd.push({ number: num, payoutPercent: defaultPct, note: defaultNote, expiresAt: defaultExpiresAt });
           }
         }
 
@@ -4306,6 +4320,7 @@ const server = http.createServer(async (req, res) => {
             number: item.number,
             payoutPercent: item.payoutPercent,
             announcedAt,
+            expiresAt: item.expiresAt || null,
             note: item.note,
             ...(validAttachUrl ? { sourceImageUrl: validAttachUrl } : {})
           };
@@ -4336,11 +4351,31 @@ const server = http.createServer(async (req, res) => {
         }
 
         const pctSummary = Array.from(new Set(entriesToAdd.map(e => `${e.payoutPercent}%`))).join(', ') || `${defaultPct}%`;
+        const expirySuffix = defaultExpiresAt ? ` (หมดอั้น ${defaultExpiresAt})` : '';
         appendAuditLog(
           db,
           actor,
           'ตั้งค่าเลขอั้น',
-          `ประกาศเลขอั้น (${uniqueAddedNums.join(', ')}) จ่าย ${pctSummary} ใน ${draw.title}${validAttachUrl ? ' [แนบรูปใบประกาศ]' : ''}`
+          `ประกาศเลขอั้น (${uniqueAddedNums.join(', ')}) จ่าย ${pctSummary} ใน ${draw.title}${expirySuffix}${validAttachUrl ? ' [แนบรูปใบประกาศ]' : ''}`
+        );
+      } else if (body.action === 'update_expiry' && body.number) {
+        const cleanNum = String(body.number || '').trim();
+        const target = (draw.restrictedNumbers || []).find(r => r.number === cleanNum);
+        if (!target) {
+          return sendJson(res, 404, { ok: false, error: `ไม่พบเลขอั้น ${cleanNum} ในงวดนี้` });
+        }
+        const nextExpiresAt = parseOptionalExpiresAt(body.expiresAt);
+        if (nextExpiresAt && new Date(nextExpiresAt).getTime() < new Date(target.announcedAt).getTime()) {
+          return sendJson(res, 400, { ok: false, error: 'เวลาหมดอั้นต้องอยู่หลังเวลาเริ่มประกาศอั้นครับ' });
+        }
+        target.expiresAt = nextExpiresAt;
+        appendAuditLog(
+          db,
+          actor,
+          'ปรับเวลาหมดอั้น',
+          nextExpiresAt
+            ? `ตั้งเวลาหมดอั้นเลข ${target.number} เป็น ${nextExpiresAt} ใน ${draw.title}`
+            : `ล้างเวลาหมดอั้นเลข ${target.number} (อั้นตลอดงวด) ใน ${draw.title}`
         );
       } else if (body.action === 'remove' && body.number) {
         draw.restrictedNumbers = (draw.restrictedNumbers || []).filter(r => r.number !== body.number);
@@ -6074,7 +6109,7 @@ const server = http.createServer(async (req, res) => {
         const restrictedHits = [];
         for (const it of items) {
           const ev = evaluateNumberRestriction(it.baseNumber, submittedAt, currentDraw.restrictedNumbers);
-          if (ev.isRestrictedNumber && !ev.isBeforeCutoff) {
+          if (ev.isWithinRestrictionWindow) {
             restrictedHits.push(`${it.baseNumber} (จ่าย ${ev.payoutPercentForThisSlip}%)`);
           }
         }
@@ -6166,11 +6201,13 @@ const server = http.createServer(async (req, res) => {
         const linesSummary = items.map(it => {
           const ev = evaluateNumberRestriction(it.baseNumber, submittedAt, currentDraw.restrictedNumbers);
           const rateTag =
-            ev.isRestrictedNumber && !ev.isBeforeCutoff
+            ev.isWithinRestrictionWindow
               ? ` 🔒 [เลขอั้น จ่าย ${ev.payoutPercentForThisSlip}%]`
-              : ev.isRestrictedNumber && ev.isBeforeCutoff
-                ? ` 🟢 [ส่งก่อนอั้น ได้เต็ม 100%]`
-                : ` 🟢 [จ่ายเต็ม 100%]`;
+              : ev.isRestrictedNumber && ev.isAfterExpiry
+                ? ` 🟢 [หมดอั้นแล้ว ได้เต็ม 100%]`
+                : ev.isRestrictedNumber && ev.isBeforeCutoff
+                  ? ` 🟢 [ส่งก่อนอั้น ได้เต็ม 100%]`
+                  : ` 🟢 [จ่ายเต็ม 100%]`;
           return `• ${it.numText} (${it.patternLabel}) = ${it.rowTotalMoney.toLocaleString()} บาท${rateTag}`;
         });
 
@@ -6434,7 +6471,7 @@ const server = http.createServer(async (req, res) => {
               for (const it of items) {
                 if (it.isEmpty || !it.baseNumber) continue;
                 const rEval = evaluateNumberRestriction(it.baseNumber, nowIso, currentDraw.restrictedNumbers);
-                if (rEval.isRestrictedNumber && !rEval.isBeforeCutoff) {
+                if (rEval.isWithinRestrictionWindow) {
                   restrictedHits.push(`${it.baseNumber} (${rEval.payoutPercentForThisSlip}%)`);
                 }
               }

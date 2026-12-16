@@ -4297,6 +4297,37 @@ body.inspector-fs .inspector-3col-layout:not(.paper-view-mode) .paper-grid-4col 
   color: var(--text-main);
 }
 
+.restrict-expiry-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 170px;
+}
+
+.restrict-expiry-input {
+  padding: 4px 6px;
+  font-size: 11.5px;
+  min-height: 30px;
+  width: 100%;
+}
+
+.restrict-expiry-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.btn-xs {
+  padding: 2px 7px;
+  font-size: 11px;
+  border-radius: 6px;
+  line-height: 1.35;
+}
+
+.restrict-row-expired {
+  opacity: 0.78;
+}
+
 
 /* ============================================================================
    FlavorFit Cute Pastel Bento Theme v2 (Light + Soft Dark)
