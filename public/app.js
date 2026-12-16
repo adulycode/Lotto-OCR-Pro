@@ -3727,13 +3727,6 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
   const H = 1754;
   const M = 56;
   const CW = W - M * 2; // 1128
-  const gap = 16;
-  const leftCols = [56, 88, 340, 102, 102]; // sum = 688
-  const rightCols = [56, 78, 290]; // sum = 424 (688 + 16 + 424 = 1128)
-  const leftPanelW = leftCols.reduce((a, b) => a + b, 0);
-  const rightPanelW = rightCols.reduce((a, b) => a + b, 0);
-  const leftX = M;
-  const rightX = M + leftPanelW + gap;
   const rowH = 38;
   const bannerH = 36;
   const thH = 38;
@@ -3789,20 +3782,23 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
     return { canvas, ctx, y };
   }
 
-  function drawPanelHeader(ctx, baseX, panelW, cols, headers, bannerText, bannerBg, bannerFg) {
-    ctx.fillStyle = bannerBg;
-    ctx.fillRect(baseX, bannerYHolder.val, panelW, bannerH);
+  function drawBannerBox(ctx, baseX, bannerY, boxW, text, bg, fg) {
+    ctx.fillStyle = bg;
+    ctx.fillRect(baseX, bannerY, boxW, bannerH);
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(baseX, bannerYHolder.val, panelW, bannerH);
+    ctx.strokeRect(baseX, bannerY, boxW, bannerH);
 
-    ctx.fillStyle = bannerFg;
+    ctx.fillStyle = fg;
     ctx.font = `700 16px ${thaiFont}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(bannerText, baseX + 12, bannerYHolder.val + bannerH / 2);
+    ctx.fillText(text, baseX + 12, bannerY + bannerH / 2);
+    return bannerY + bannerH;
+  }
 
-    const thY = bannerYHolder.val + bannerH;
+  function drawTableHeaderRow(ctx, baseX, thY, cols, headers) {
+    const panelW = cols.reduce((a, b) => a + b, 0);
     ctx.fillStyle = '#e2e8f0';
     ctx.fillRect(baseX, thY, panelW, thH);
     ctx.strokeStyle = '#94a3b8';
@@ -3818,6 +3814,7 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
     }
 
     ctx.font = `700 16px ${thaiFont}`;
+    ctx.textBaseline = 'middle';
     for (let c = 0; c < headers.length; c++) {
       const h = headers[c];
       ctx.fillStyle = h.color || '#0f172a';
@@ -3829,20 +3826,65 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
     return thY + thH;
   }
 
-  function drawLeftRow(ctx, ry, rowNum, item, zebra) {
+  function drawPanelHeader(ctx, baseX, bannerY, cols, headers, bannerText, bannerBg, bannerFg) {
+    const panelW = cols.reduce((a, b) => a + b, 0);
+    const thY = drawBannerBox(ctx, baseX, bannerY, panelW, bannerText, bannerBg, bannerFg);
+    return drawTableHeaderRow(ctx, baseX, thY, cols, headers);
+  }
+
+  function drawRowShell(ctx, baseX, ry, cols, zebra) {
+    const panelW = cols.reduce((a, b) => a + b, 0);
     ctx.fillStyle = zebra ? '#f8fafc' : '#ffffff';
-    ctx.fillRect(leftX, ry, leftPanelW, rowH);
+    ctx.fillRect(baseX, ry, panelW, rowH);
     ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 1;
-    ctx.strokeRect(leftX, ry, leftPanelW, rowH);
+    ctx.strokeRect(baseX, ry, panelW, rowH);
 
-    const cx = getColOffsets(leftX, leftCols);
+    const cx = getColOffsets(baseX, cols);
     for (let c = 1; c < cx.length; c++) {
       ctx.beginPath();
       ctx.moveTo(cx[c], ry);
       ctx.lineTo(cx[c], ry + rowH);
       ctx.stroke();
     }
+    return cx;
+  }
+
+  function drawDescWithHalfTag(ctx, colX, colW, ry, item, badgeW, fontStart) {
+    const midY = ry + rowH / 2;
+    const isHalf = (item.payoutPercent || 100) < 100;
+    const tagReserve = isHalf ? badgeW + 6 : 10;
+    const maxDescW = colW - 18 - tagReserve;
+
+    if (isHalf) {
+      const tagX = colX + colW - badgeW - 8;
+      drawRoundedRectPath(ctx, tagX, ry + 7, badgeW, rowH - 14, 6);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fill();
+      ctx.fillStyle = '#92400e';
+      ctx.font = `700 12.5px ${thaiFont}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(`อั้น ${item.payoutPercent}%`, tagX + badgeW / 2, midY);
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(colX + 8, ry + 2, Math.max(20, maxDescW + 2), rowH - 4);
+    ctx.clip();
+    ctx.fillStyle = '#1e293b';
+    ctx.textAlign = 'left';
+    let fontSize = fontStart;
+    ctx.font = `600 ${fontSize}px ${thaiFont}`;
+    while (fontSize > 11.5 && ctx.measureText(item.desc).width > maxDescW) {
+      fontSize -= 1;
+      ctx.font = `600 ${fontSize}px ${thaiFont}`;
+    }
+    ctx.fillText(item.desc, colX + 10, midY);
+    ctx.restore();
+  }
+
+  function drawThreeCells(ctx, baseX, ry, cols, rowNum, item, zebra) {
+    const cx = drawRowShell(ctx, baseX, ry, cols, zebra);
     if (!item) return;
 
     const midY = ry + rowH / 2;
@@ -3851,46 +3893,20 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
     ctx.fillStyle = '#64748b';
     ctx.font = `500 15px ${thaiFont}`;
     ctx.textAlign = 'center';
-    ctx.fillText(String(rowNum), cx[0] + leftCols[0] / 2, midY);
+    ctx.fillText(String(rowNum), cx[0] + cols[0] / 2, midY);
 
+    const numPad = Math.min(12, Math.floor(cols[1] * 0.14));
     ctx.fillStyle = '#0f172a';
     ctx.font = `700 19px ${monoFont}`;
     ctx.textAlign = 'left';
-    ctx.fillText(String(item.number), cx[1] + 12, midY);
+    ctx.fillText(String(item.number), cx[1] + numPad, midY);
 
-    const isHalf = (item.payoutPercent || 100) < 100;
-    const tagReserve = isHalf ? 70 : 10;
-    const maxDescW = leftCols[2] - 18 - tagReserve;
-
-    if (isHalf) {
-      drawRoundedRectPath(ctx, cx[2] + leftCols[2] - 72, ry + 7, 64, rowH - 14, 6);
-      ctx.fillStyle = '#fef3c7';
-      ctx.fill();
-      ctx.fillStyle = '#92400e';
-      ctx.font = `700 12.5px ${thaiFont}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(`อั้น ${item.payoutPercent}%`, cx[2] + leftCols[2] - 40, midY);
-    }
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(cx[2] + 8, ry + 2, maxDescW + 2, rowH - 4);
-    ctx.clip();
-    ctx.fillStyle = '#1e293b';
-    ctx.textAlign = 'left';
-    let fontSize = 15.5;
-    ctx.font = `600 ${fontSize}px ${thaiFont}`;
-    while (fontSize > 12 && ctx.measureText(item.desc).width > maxDescW) {
-      fontSize -= 1;
-      ctx.font = `600 ${fontSize}px ${thaiFont}`;
-    }
-    ctx.fillText(item.desc, cx[2] + 10, midY);
-    ctx.restore();
+    drawDescWithHalfTag(ctx, cx[2], cols[2], ry, item, 64, 15.5);
 
     const drawSplitCell = (colIdx, text, activeColor) => {
       const val = String(text || '-');
       const hasVal = val !== '-';
-      const maxW = leftCols[colIdx] - 10;
+      const maxW = cols[colIdx] - 10;
       let fs = 15;
       ctx.font = `700 ${fs}px ${monoFont}`;
       while (fs > 11.5 && ctx.measureText(val).width > maxW) {
@@ -3899,27 +3915,15 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
       }
       ctx.fillStyle = hasVal ? activeColor : '#94a3b8';
       ctx.textAlign = 'center';
-      ctx.fillText(val, cx[colIdx] + leftCols[colIdx] / 2, midY);
+      ctx.fillText(val, cx[colIdx] + cols[colIdx] / 2, midY);
     };
 
     drawSplitCell(3, item.headText, '#b45309');
     drawSplitCell(4, item.tailText, '#0369a1');
   }
 
-  function drawRightRow(ctx, ry, rowNum, item, zebra) {
-    ctx.fillStyle = zebra ? '#f8fafc' : '#ffffff';
-    ctx.fillRect(rightX, ry, rightPanelW, rowH);
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(rightX, ry, rightPanelW, rowH);
-
-    const cx = getColOffsets(rightX, rightCols);
-    for (let c = 1; c < cx.length; c++) {
-      ctx.beginPath();
-      ctx.moveTo(cx[c], ry);
-      ctx.lineTo(cx[c], ry + rowH);
-      ctx.stroke();
-    }
+  function drawTwoCells(ctx, baseX, ry, cols, rowNum, item, zebra) {
+    const cx = drawRowShell(ctx, baseX, ry, cols, zebra);
     if (!item) return;
 
     const midY = ry + rowH / 2;
@@ -3928,41 +3932,34 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
     ctx.fillStyle = '#64748b';
     ctx.font = `500 15px ${thaiFont}`;
     ctx.textAlign = 'center';
-    ctx.fillText(String(rowNum), cx[0] + rightCols[0] / 2, midY);
+    ctx.fillText(String(rowNum), cx[0] + cols[0] / 2, midY);
 
+    const numPad = Math.min(12, Math.floor(cols[1] * 0.14));
     ctx.fillStyle = '#0f172a';
     ctx.font = `700 19px ${monoFont}`;
     ctx.textAlign = 'left';
-    ctx.fillText(String(item.number), cx[1] + 12, midY);
+    ctx.fillText(String(item.number), cx[1] + numPad, midY);
 
-    const isHalf = (item.payoutPercent || 100) < 100;
-    const tagReserve = isHalf ? 68 : 10;
-    const maxDescW = rightCols[2] - 18 - tagReserve;
+    drawDescWithHalfTag(ctx, cx[2], cols[2], ry, item, 62, 15.5);
+  }
 
-    if (isHalf) {
-      drawRoundedRectPath(ctx, cx[2] + rightCols[2] - 70, ry + 7, 62, rowH - 14, 6);
-      ctx.fillStyle = '#fef3c7';
-      ctx.fill();
-      ctx.fillStyle = '#92400e';
-      ctx.font = `700 12.5px ${thaiFont}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(`อั้น ${item.payoutPercent}%`, cx[2] + rightCols[2] - 39, midY);
-    }
+  function drawGrandTotalBar(ctx, grandY) {
+    drawRoundedRectPath(ctx, M, grandY, CW, grandH, 8);
+    ctx.fillStyle = '#fff7ed';
+    ctx.fill();
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(cx[2] + 8, ry + 2, maxDescW + 2, rowH - 4);
-    ctx.clip();
-    ctx.fillStyle = '#1e293b';
-    ctx.textAlign = 'left';
-    let fontSize = 15.5;
-    ctx.font = `600 ${fontSize}px ${thaiFont}`;
-    while (fontSize > 12 && ctx.measureText(item.desc).width > maxDescW) {
-      fontSize -= 1;
-      ctx.font = `600 ${fontSize}px ${thaiFont}`;
-    }
-    ctx.fillText(item.desc, cx[2] + 10, midY);
-    ctx.restore();
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#9a3412';
+    ctx.font = `700 19px ${thaiFont}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `รวมยอดส่งเจ้ามือรอบที่ ${roundNumber} ทั้งสิ้น: ${formatDealerPdfAmount(totalSend)} บาท`,
+      M + CW / 2,
+      grandY + grandH / 2
+    );
   }
 
   const leftHeaders = [
@@ -3978,111 +3975,272 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
     { label: 'ประเภท', align: 'left' }
   ];
 
-  const bannerYHolder = { val: 0 };
+  const isTwoOnly = threeGroups.length === 0 && twoGroups.length > 0;
+  const isThreeOnly = twoGroups.length === 0 && threeGroups.length > 0;
   const pages = [];
-  const maxRows = Math.max(1, threeGroups.length, twoGroups.length);
-  let cursor = 0;
 
-  while (cursor < maxRows) {
-    const pageState = startNewPage(pages, pages.length > 0);
-    const isLastCandidate = cursor === 0;
-    const availForRows = safeBottom - pageState.y - bannerH - thH - footH - grandH - 14;
-    const rowsCap = Math.max(1, Math.floor(availForRows / rowH));
-    const sliceEnd = Math.min(maxRows, cursor + rowsCap);
-    const sliceLen = sliceEnd - cursor;
-    const isLastPage = sliceEnd === maxRows;
+  if (isTwoOnly) {
+    const numCols = twoGroups.length >= 15 ? 3 : twoGroups.length >= 7 ? 2 : 1;
+    const colGap = numCols === 3 ? 12 : numCols === 2 ? 16 : 0;
+    const cols = numCols === 3 ? [48, 68, 252] : numCols === 2 ? [56, 84, 416] : [70, 120, 938];
+    const panelW = cols.reduce((a, b) => a + b, 0);
+    const subGap = numCols > 1 ? 6 : 0;
+    let cursor = 0;
 
-    bannerYHolder.val = pageState.y;
-    const leftBodyY = drawPanelHeader(
-      pageState.ctx,
-      leftX,
-      leftPanelW,
-      leftCols,
-      leftHeaders,
-      `ชุดเลข 3 ตัว แยกหัว-ท้าย (${threeGroups.length} แถว • รวม ${formatDealerPdfAmount(threeTotal)} บาท)`,
-      '#ecfdf5',
-      '#065f46'
-    );
-    const rightBodyY = drawPanelHeader(
-      pageState.ctx,
-      rightX,
-      rightPanelW,
-      rightCols,
-      rightHeaders,
-      `ชุดเลข 2 ตัว ล่าง-บน (${twoGroups.length} แถว • รวม ${formatDealerPdfAmount(twoTotal)} บาท)`,
-      '#eff6ff',
-      '#1e40af'
-    );
-    pageState.y = Math.max(leftBodyY, rightBodyY);
-
-    for (let offset = 0; offset < sliceLen; offset++) {
-      const idx = cursor + offset;
-      const ry = pageState.y + offset * rowH;
-      const zebra = offset % 2 === 1;
-      drawLeftRow(pageState.ctx, ry, idx + 1, threeGroups[idx] || null, zebra);
-      drawRightRow(pageState.ctx, ry, idx + 1, twoGroups[idx] || null, zebra);
-    }
-    pageState.y += sliceLen * rowH;
-
-    if (isLastPage) {
+    while (cursor < twoGroups.length) {
+      const pageState = startNewPage(pages, pages.length > 0);
       const ctx = pageState.ctx;
-      const leftCx = getColOffsets(leftX, leftCols);
+      const availForRows = safeBottom - pageState.y - bannerH - subGap - thH - footH - grandH - 14;
+      const rowsCap = Math.max(1, Math.floor(availForRows / rowH));
+      const remaining = twoGroups.length - cursor;
+      const pageCapacity = rowsCap * numCols;
+      const takeCount = Math.min(remaining, pageCapacity);
+      const rowsThisPage = Math.min(rowsCap, Math.ceil(takeCount / numCols));
+      const isLastPage = cursor + takeCount >= twoGroups.length;
 
-      ctx.fillStyle = '#f1f5f9';
-      ctx.fillRect(leftX, pageState.y, leftPanelW, footH);
-      ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(leftX, pageState.y, leftPanelW, footH);
-
-      [3, 4].forEach(cIdx => {
-        ctx.beginPath();
-        ctx.moveTo(leftCx[cIdx], pageState.y);
-        ctx.lineTo(leftCx[cIdx], pageState.y + footH);
-        ctx.stroke();
-      });
-
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#065f46';
-      ctx.font = `700 16px ${thaiFont}`;
-      ctx.textAlign = 'right';
-      ctx.fillText(`รวม 3 ตัว: ${formatDealerPdfAmount(threeTotal)} บ.`, leftCx[3] - 12, pageState.y + footH / 2);
-
-      ctx.fillStyle = '#b45309';
-      ctx.font = `700 16px ${monoFont}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(formatDealerPdfAmount(threeHeadTotal), leftCx[3] + leftCols[3] / 2, pageState.y + footH / 2);
-
-      ctx.fillStyle = '#0369a1';
-      ctx.fillText(formatDealerPdfAmount(threeTailTotal), leftCx[4] + leftCols[4] / 2, pageState.y + footH / 2);
-
-      ctx.fillStyle = '#f1f5f9';
-      ctx.fillRect(rightX, pageState.y, rightPanelW, footH);
-      ctx.strokeStyle = '#94a3b8';
-      ctx.strokeRect(rightX, pageState.y, rightPanelW, footH);
-      ctx.fillStyle = '#1e40af';
-      ctx.font = `700 16px ${thaiFont}`;
-      ctx.textAlign = 'right';
-      ctx.fillText(`รวม 2 ตัว: ${formatDealerPdfAmount(twoTotal)} บาท`, rightX + rightPanelW - 14, pageState.y + footH / 2);
-
-      const grandY = pageState.y + footH + 12;
-      drawRoundedRectPath(ctx, M, grandY, CW, grandH, 8);
-      ctx.fillStyle = '#fff7ed';
-      ctx.fill();
-      ctx.strokeStyle = '#fb923c';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      ctx.fillStyle = '#9a3412';
-      ctx.font = `700 19px ${thaiFont}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(
-        `รวมยอดส่งเจ้ามือรอบที่ ${roundNumber} ทั้งสิ้น: ${formatDealerPdfAmount(totalSend)} บาท`,
-        M + CW / 2,
-        grandY + grandH / 2
+      const afterBannerY = drawBannerBox(
+        ctx,
+        M,
+        pageState.y,
+        CW,
+        `ชุดเลข 2 ตัว ล่าง-บน (${twoGroups.length} แถว • รวม ${formatDealerPdfAmount(twoTotal)} บาท)`,
+        '#eff6ff',
+        '#1e40af'
       );
-    }
+      const thY = afterBannerY + subGap;
+      let bodyY = thY + thH;
 
-    cursor = sliceEnd;
+      for (let c = 0; c < numCols; c++) {
+        const colX = M + c * (panelW + colGap);
+        bodyY = drawTableHeaderRow(ctx, colX, thY, cols, rightHeaders);
+        for (let r = 0; r < rowsThisPage; r++) {
+          const itemIdx = cursor + c * rowsThisPage + r;
+          const ry = bodyY + r * rowH;
+          const item = itemIdx < twoGroups.length ? twoGroups[itemIdx] : null;
+          drawTwoCells(ctx, colX, ry, cols, itemIdx + 1, item, r % 2 === 1);
+        }
+      }
+
+      pageState.y = bodyY + rowsThisPage * rowH;
+
+      if (isLastPage) {
+        const footY = pageState.y + (numCols > 1 ? 6 : 0);
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(M, footY, CW, footH);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(M, footY, CW, footH);
+
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#1e40af';
+        ctx.font = `700 16px ${thaiFont}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(
+          `รวมชุด 2 ตัว (${twoGroups.length} แถว): ${formatDealerPdfAmount(twoTotal)} บาท`,
+          M + CW - 16,
+          footY + footH / 2
+        );
+
+        drawGrandTotalBar(ctx, footY + footH + 12);
+      }
+
+      cursor += takeCount;
+    }
+  } else if (isThreeOnly) {
+    const numCols = threeGroups.length > 20 ? 2 : 1;
+    const colGap = numCols === 2 ? 16 : 0;
+    const cols = numCols === 2 ? [44, 68, 260, 92, 92] : [66, 110, 628, 162, 162];
+    const panelW = cols.reduce((a, b) => a + b, 0);
+    const subGap = numCols > 1 ? 6 : 0;
+    let cursor = 0;
+
+    while (cursor < threeGroups.length) {
+      const pageState = startNewPage(pages, pages.length > 0);
+      const ctx = pageState.ctx;
+      const availForRows = safeBottom - pageState.y - bannerH - subGap - thH - footH - grandH - 14;
+      const rowsCap = Math.max(1, Math.floor(availForRows / rowH));
+      const remaining = threeGroups.length - cursor;
+      const pageCapacity = rowsCap * numCols;
+      const takeCount = Math.min(remaining, pageCapacity);
+      const rowsThisPage = Math.min(rowsCap, Math.ceil(takeCount / numCols));
+      const isLastPage = cursor + takeCount >= threeGroups.length;
+
+      const afterBannerY = drawBannerBox(
+        ctx,
+        M,
+        pageState.y,
+        CW,
+        `ชุดเลข 3 ตัว แยกหัว-ท้าย (${threeGroups.length} แถว • รวม ${formatDealerPdfAmount(threeTotal)} บาท)`,
+        '#ecfdf5',
+        '#065f46'
+      );
+      const thY = afterBannerY + subGap;
+      let bodyY = thY + thH;
+
+      for (let c = 0; c < numCols; c++) {
+        const colX = M + c * (panelW + colGap);
+        bodyY = drawTableHeaderRow(ctx, colX, thY, cols, leftHeaders);
+        for (let r = 0; r < rowsThisPage; r++) {
+          const itemIdx = cursor + c * rowsThisPage + r;
+          const ry = bodyY + r * rowH;
+          const item = itemIdx < threeGroups.length ? threeGroups[itemIdx] : null;
+          drawThreeCells(ctx, colX, ry, cols, itemIdx + 1, item, r % 2 === 1);
+        }
+      }
+
+      pageState.y = bodyY + rowsThisPage * rowH;
+
+      if (isLastPage) {
+        const footY = pageState.y + (numCols > 1 ? 6 : 0);
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(M, footY, CW, footH);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(M, footY, CW, footH);
+        ctx.textBaseline = 'middle';
+
+        if (numCols === 1) {
+          const cx = getColOffsets(M, cols);
+          [3, 4].forEach(cIdx => {
+            ctx.beginPath();
+            ctx.moveTo(cx[cIdx], footY);
+            ctx.lineTo(cx[cIdx], footY + footH);
+            ctx.stroke();
+          });
+
+          ctx.fillStyle = '#065f46';
+          ctx.font = `700 16px ${thaiFont}`;
+          ctx.textAlign = 'right';
+          ctx.fillText(`รวม 3 ตัว: ${formatDealerPdfAmount(threeTotal)} บ.`, cx[3] - 12, footY + footH / 2);
+
+          ctx.fillStyle = '#b45309';
+          ctx.font = `700 16px ${monoFont}`;
+          ctx.textAlign = 'center';
+          ctx.fillText(formatDealerPdfAmount(threeHeadTotal), cx[3] + cols[3] / 2, footY + footH / 2);
+
+          ctx.fillStyle = '#0369a1';
+          ctx.fillText(formatDealerPdfAmount(threeTailTotal), cx[4] + cols[4] / 2, footY + footH / 2);
+        } else {
+          ctx.fillStyle = '#065f46';
+          ctx.font = `700 16px ${thaiFont}`;
+          ctx.textAlign = 'left';
+          ctx.fillText(
+            `รวมชุด 3 ตัว (${threeGroups.length} แถว): ${formatDealerPdfAmount(threeTotal)} บาท`,
+            M + 16,
+            footY + footH / 2
+          );
+
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#0369a1';
+          ctx.fillText(`รวมท้าย: ${formatDealerPdfAmount(threeTailTotal)} บ.`, M + CW - 16, footY + footH / 2);
+          const tailW = ctx.measureText(`รวมท้าย: ${formatDealerPdfAmount(threeTailTotal)} บ.`).width;
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillText('  |  ', M + CW - 16 - tailW, footY + footH / 2);
+          const sepW = ctx.measureText('  |  ').width;
+          ctx.fillStyle = '#b45309';
+          ctx.fillText(`รวมหัว: ${formatDealerPdfAmount(threeHeadTotal)} บ.`, M + CW - 16 - tailW - sepW, footY + footH / 2);
+        }
+
+        drawGrandTotalBar(ctx, footY + footH + 12);
+      }
+
+      cursor += takeCount;
+    }
+  } else {
+    const gap = 16;
+    const leftCols = [56, 88, 340, 102, 102]; // sum = 688
+    const rightCols = [56, 78, 290]; // sum = 424 (688 + 16 + 424 = 1128)
+    const leftPanelW = leftCols.reduce((a, b) => a + b, 0);
+    const rightPanelW = rightCols.reduce((a, b) => a + b, 0);
+    const leftX = M;
+    const rightX = M + leftPanelW + gap;
+    const maxRows = Math.max(1, threeGroups.length, twoGroups.length);
+    let cursor = 0;
+
+    while (cursor < maxRows) {
+      const pageState = startNewPage(pages, pages.length > 0);
+      const availForRows = safeBottom - pageState.y - bannerH - thH - footH - grandH - 14;
+      const rowsCap = Math.max(1, Math.floor(availForRows / rowH));
+      const sliceEnd = Math.min(maxRows, cursor + rowsCap);
+      const sliceLen = sliceEnd - cursor;
+      const isLastPage = sliceEnd === maxRows;
+
+      const leftBodyY = drawPanelHeader(
+        pageState.ctx,
+        leftX,
+        pageState.y,
+        leftCols,
+        leftHeaders,
+        `ชุดเลข 3 ตัว แยกหัว-ท้าย (${threeGroups.length} แถว • รวม ${formatDealerPdfAmount(threeTotal)} บาท)`,
+        '#ecfdf5',
+        '#065f46'
+      );
+      const rightBodyY = drawPanelHeader(
+        pageState.ctx,
+        rightX,
+        pageState.y,
+        rightCols,
+        rightHeaders,
+        `ชุดเลข 2 ตัว ล่าง-บน (${twoGroups.length} แถว • รวม ${formatDealerPdfAmount(twoTotal)} บาท)`,
+        '#eff6ff',
+        '#1e40af'
+      );
+      pageState.y = Math.max(leftBodyY, rightBodyY);
+
+      for (let offset = 0; offset < sliceLen; offset++) {
+        const idx = cursor + offset;
+        const ry = pageState.y + offset * rowH;
+        const zebra = offset % 2 === 1;
+        drawThreeCells(pageState.ctx, leftX, ry, leftCols, idx + 1, threeGroups[idx] || null, zebra);
+        drawTwoCells(pageState.ctx, rightX, ry, rightCols, idx + 1, twoGroups[idx] || null, zebra);
+      }
+      pageState.y += sliceLen * rowH;
+
+      if (isLastPage) {
+        const ctx = pageState.ctx;
+        const leftCx = getColOffsets(leftX, leftCols);
+
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(leftX, pageState.y, leftPanelW, footH);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(leftX, pageState.y, leftPanelW, footH);
+
+        [3, 4].forEach(cIdx => {
+          ctx.beginPath();
+          ctx.moveTo(leftCx[cIdx], pageState.y);
+          ctx.lineTo(leftCx[cIdx], pageState.y + footH);
+          ctx.stroke();
+        });
+
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#065f46';
+        ctx.font = `700 16px ${thaiFont}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(`รวม 3 ตัว: ${formatDealerPdfAmount(threeTotal)} บ.`, leftCx[3] - 12, pageState.y + footH / 2);
+
+        ctx.fillStyle = '#b45309';
+        ctx.font = `700 16px ${monoFont}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(formatDealerPdfAmount(threeHeadTotal), leftCx[3] + leftCols[3] / 2, pageState.y + footH / 2);
+
+        ctx.fillStyle = '#0369a1';
+        ctx.fillText(formatDealerPdfAmount(threeTailTotal), leftCx[4] + leftCols[4] / 2, pageState.y + footH / 2);
+
+        ctx.fillStyle = '#f1f5f9';
+        ctx.fillRect(rightX, pageState.y, rightPanelW, footH);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.strokeRect(rightX, pageState.y, rightPanelW, footH);
+        ctx.fillStyle = '#1e40af';
+        ctx.font = `700 16px ${thaiFont}`;
+        ctx.textAlign = 'right';
+        ctx.fillText(`รวม 2 ตัว: ${formatDealerPdfAmount(twoTotal)} บาท`, rightX + rightPanelW - 14, pageState.y + footH / 2);
+
+        drawGrandTotalBar(ctx, pageState.y + footH + 12);
+      }
+
+      cursor = sliceEnd;
+    }
   }
 
   for (let pIdx = 0; pIdx < pages.length; pIdx++) {
