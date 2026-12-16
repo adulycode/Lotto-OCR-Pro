@@ -345,7 +345,7 @@ function parseFreeTextMessage(text, settings = {}) {
       .trim();
     if (!compact) return null;
     // Only treat as a standalone section header if there is no number=amount bet pair on the line
-    if (/[=:]/.test(rawLine) || /\d{2,3}\s+\d+/.test(compact)) return null;
+    if (/[=:]/.test(rawLine) || /\d{2,3}\s*[-–—]\s*\d+/.test(rawLine) || /\d{2,3}\s+\d+/.test(compact)) return null;
 
     if (/โต๊ด/.test(compact) && /หัว/.test(compact) && !/ท้าย|ห\.?\s*ท|หัว[\-\s]?ท้าย/.test(compact)) {
       return { categoryHint: '3_toad_head', colHeader: 'โต๊ดหัว' };
@@ -395,9 +395,19 @@ function parseFreeTextMessage(text, settings = {}) {
     if (/^\s*(?:\d{4,}|\d{1,3},\d{3})\b/.test(s)) {
       return true;
     }
-    // Pure date lines ("16/11/69", "1/12/2569", "01-12-2026", "16 พ.ย. 69", "1 ธ.ค. 69")
-    if (/^\s*\d{1,2}[\/\-\.]\d{1,2}(?:[\/\-\.]\d{2,4})?\s*$/.test(s)) {
-      return true;
+    // Pure 3-part date lines ("16/11/69", "1/12/2569", "01-12-2026"), never hyphenated bets like "59-50-50"
+    const fullDateMatch = /^\s*(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})\s*$/.exec(s);
+    if (fullDateMatch) {
+      const d = Number(fullDateMatch[1]);
+      const m = Number(fullDateMatch[2]);
+      if (d >= 1 && d <= 31 && m >= 1 && m <= 12) return true;
+    }
+    // Pure 2-part slash/dot date lines ("16/12", "16.12"), never hyphenated bets like "59-50" or "12-20"
+    const shortDateMatch = /^\s*(\d{1,2})[\/\.](\d{1,2})\s*$/.exec(s);
+    if (shortDateMatch) {
+      const d = Number(shortDateMatch[1]);
+      const m = Number(shortDateMatch[2]);
+      if (d >= 1 && d <= 31 && m >= 1 && m <= 12) return true;
     }
     if (/\d{1,2}\s*(?:ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม)/.test(s)) {
       return true;
@@ -464,13 +474,16 @@ function parseFreeTextMessage(text, settings = {}) {
     const cleaned = line
       .replace(/ตรงโต๊ด|โต๊ดหัว(?:\s*ที่\s*\d+)?|โต๊ดท้าย(?:\s*ที่\s*\d+)?|โต๊ด|หัว[\-\s]?ท้าย(?:\s*ที่\s*\d+)?|ห\.ท\.\d*|ห\.ท|หท\d*|หัว(?:\s*ที่\s*\d+)?|ท้าย(?:\s*ที่\s*\d+)?|ล่าง[\-\s]?บน|ล\.บ\.|ล\.บ|ลบ|บน[\-\s]?ล่าง|บ\.ล\.|บ\.ล|บล|บาท|บ\.|บน|ล่าง/g, ' ')
       .replace(/(\d+)\s*([xX×\*+])\s*(\d+)/g, '$1×$3')
-      .replace(/[=:·,;]/g, ' ')
+      .replace(/[=:·,;–—\-]/g, ' ')
       .trim();
 
     const parts = cleaned.split(/\s+/).filter(Boolean);
     if (parts.length >= 2) {
       const numText = parts[0];
-      const amtText = parts[1];
+      let amtText = parts[1];
+      if (parts.length === 3 && /^\d+(?:\.\d+)?$/.test(parts[1]) && /^\d+(?:\.\d+)?$/.test(parts[2])) {
+        amtText = `${parts[1]}×${parts[2]}`;
+      }
       if (/^\d{2,3}(?:[xX×\*][236])?$/.test(numText) && /^\d+(?:\.\d+)?(?:[xX×\*+]\d+(?:\.\d+)?)?$/.test(amtText)) {
         items.push(
           parseAndValidateRow(
