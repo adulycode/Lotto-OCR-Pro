@@ -465,6 +465,94 @@ function isValidLineTargetId(id) {
   return LINE_TARGET_ID_RE.test(String(id || '').trim());
 }
 
+function splitLineTextMessages(text, maxLen = 4500, maxBubbles = 5) {
+  const raw = String(text || '').trim();
+  if (!raw) return [];
+  if (raw.length <= maxLen) return [{ type: 'text', text: raw }];
+
+  const lines = raw.split(/\r?\n/);
+  const chunks = [];
+  let buf = '';
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const sep = buf ? '\n' : '';
+    if (buf.length + sep.length + line.length <= maxLen) {
+      buf += sep + line;
+      continue;
+    }
+
+    if (buf) chunks.push(buf);
+    if (chunks.length >= maxBubbles - 1) {
+      const restText = lines.slice(i).join('\n');
+      const suffix = '\n... (ข้อความยาวเกินกำหนด กรุณาขอดูรายละเอียดเพิ่ม)';
+      const trimmed =
+        restText.length <= maxLen
+          ? restText
+          : restText.slice(0, Math.max(0, maxLen - suffix.length)) + suffix;
+      if (trimmed) chunks.push(trimmed);
+      return chunks.slice(0, maxBubbles).map(t => ({ type: 'text', text: t }));
+    }
+
+    buf = line.length <= maxLen ? line : line.slice(0, maxLen);
+  }
+
+  if (buf && chunks.length < maxBubbles) chunks.push(buf);
+  return chunks.slice(0, maxBubbles).map(t => ({ type: 'text', text: t }));
+}
+
+function formatEchoCategoryTag(item) {
+  const hint = String(item?.categoryHint || '').trim();
+  if (hint === '2_bottom_top' || hint === '2_top_bottom' || hint === '2_bottom_top_split' || hint === '2_top_bottom_split') return 'ล.บ.';
+  if (hint === '2_top') return '2บน';
+  if (hint === '2_bottom') return '2ล่าง';
+  if (hint === '3_head') return 'หัว1';
+  if (hint === '3_tail') return 'ท้าย1';
+  if (hint === '3_toad_head') return 'โต๊ดหัว';
+  if (hint === '3_toad_tail') return 'โต๊ดท้าย';
+  if (hint === '3_toad') return 'โต๊ด';
+  return 'ห.ท.';
+}
+
+function buildSlipEchoReplyText({ roundNumber, drawTitle, items, totalMoney, cumTotal, submittedAt, restrictedNumbers }) {
+  const activeItems = (items || []).filter(it => !it.isEmpty && !it.excluded && it.baseNumber);
+  const restrictedHits = [];
+  const itemLines = activeItems.map((it, idx) => {
+    const tag = formatEchoCategoryTag(it);
+    const numDisp = String(it.numText || it.baseNumber || '').trim();
+    const cleanAmt = String(it.amtText || '').trim();
+    const moneyNum = Number(it.rowTotalMoney) || 0;
+    const pricePart = cleanAmt && cleanAmt !== String(moneyNum)
+      ? `${cleanAmt} = ${moneyNum.toLocaleString()} ฿`
+      : `= ${moneyNum.toLocaleString()} ฿`;
+
+    const ev = evaluateNumberRestriction(it.baseNumber, submittedAt, restrictedNumbers || []);
+    let restTag = '';
+    if (ev.isWithinRestrictionWindow) {
+      restTag = ` 🔒อั้น ${ev.payoutPercentForThisSlip}%`;
+      restrictedHits.push(`${it.baseNumber} (${ev.payoutPercentForThisSlip}%)`);
+    }
+    return `${idx + 1}. ${numDisp} [${tag}] ${pricePart}${restTag}`;
+  });
+
+  const uniqueHits = Array.from(new Set(restrictedHits));
+  const roundAmt = Number(totalMoney) || 0;
+  const cumAmt = Number(cumTotal) || 0;
+
+  return [
+    `✅ บันทึกรอบที่ ${roundNumber} (${drawTitle || '-'})`,
+    `📋 ทวนเลขและราคา (${activeItems.length} รายการ):`,
+    ...itemLines,
+    '-------------------',
+    `💰 รวมรอบนี้: ${roundAmt.toLocaleString()} บาท`,
+    uniqueHits.length > 0
+      ? `🔒 เลขอั้นในรอบนี้: ${uniqueHits.join(', ')}`
+      : `🟢 เรทจ่าย: จ่ายเต็ม 100%`,
+    `📊 ยอดสะสมรวม ${roundNumber} รอบ = ${cumAmt.toLocaleString()} บาท`,
+    '(ตรวจสอบเลขและยอด หากไม่ครบแจ้งทักกลับได้เลยครับ)'
+  ].join('\n');
+}
+
 function resolveLineTargetIdForCustomer(db, customerName) {
   const name = String(customerName || '').trim();
   if (!name || !db) return '';
@@ -5925,8 +6013,8 @@ const server = http.createServer(async (req, res) => {
       if (!text) {
         return sendJson(res, 400, { ok: false, error: 'กรุณาพิมพ์ข้อความก่อนกดส่งครับ' });
       }
-      if (text.length > 4500) {
-        return sendJson(res, 400, { ok: false, error: 'ข้อความยาวเกิน 4,500 ตัวอักษร' });
+      if (text.length > 20000) {
+        return sendJson(res, 400, { ok: false, error: 'ข้อความยาวเกิน 20,000 ตัวอักษร' });
       }
 
       const token = (db.settings.lineChannelAccessToken || process.env.LINE_CHANNEL_ACCESS_TOKEN || '').trim();
@@ -5956,7 +6044,7 @@ const server = http.createServer(async (req, res) => {
           },
           body: JSON.stringify({
             to: targetId,
-            messages: [{ type: 'text', text }]
+            messages: splitLineTextMessages(text)
           }),
           signal: AbortSignal.timeout(10000)
         });
@@ -6198,24 +6286,16 @@ const server = http.createServer(async (req, res) => {
           .filter(s => s.drawId === currentDraw.id && s.customerName === customerName)
           .reduce((sum, s) => sum + (s.totalMoney || 0), 0);
 
-        const linesSummary = items.map(it => {
-          const ev = evaluateNumberRestriction(it.baseNumber, submittedAt, currentDraw.restrictedNumbers);
-          const rateTag =
-            ev.isWithinRestrictionWindow
-              ? ` 🔒 [เลขอั้น จ่าย ${ev.payoutPercentForThisSlip}%]`
-              : ev.isRestrictedNumber && ev.isAfterExpiry
-                ? ` 🟢 [หมดอั้นแล้ว ได้เต็ม 100%]`
-                : ev.isRestrictedNumber && ev.isBeforeCutoff
-                  ? ` 🟢 [ส่งก่อนอั้น ได้เต็ม 100%]`
-                  : ` 🟢 [จ่ายเต็ม 100%]`;
-          return `• ${it.numText} (${it.patternLabel}) = ${it.rowTotalMoney.toLocaleString()} บาท${rateTag}`;
+        const botReply = buildSlipEchoReplyText({
+          customerName,
+          roundNumber: nextRound,
+          drawTitle: currentDraw.title,
+          items,
+          totalMoney,
+          cumTotal: customerTotalCumulative,
+          submittedAt,
+          restrictedNumbers: currentDraw.restrictedNumbers
         });
-
-        const botReply =
-          `✅ รับโพย ${customerName} — รอบที่ ${nextRound} (${currentDraw.title})\n` +
-          linesSummary.join('\n') +
-          `\n💰 ยอดรอบนี้: ${totalMoney.toLocaleString()} บาท\n` +
-          `📊 ยอดสะสมรวมของ ${customerName} (รวม ${nextRound} รอบ): ${customerTotalCumulative.toLocaleString()} บาท`;
 
         db.lineChats.push({
           id: `MSG-${Date.now()}-2`,
@@ -6467,25 +6547,19 @@ const server = http.createServer(async (req, res) => {
                 `รับโพยข้อความของ "${customerName}" (รอบที่ ${nextRound}) จำนวน ${items.length} รายการ ยอด ${totalMoney.toLocaleString()} บาท`
               );
 
-              const restrictedHits = [];
-              for (const it of items) {
-                if (it.isEmpty || !it.baseNumber) continue;
-                const rEval = evaluateNumberRestriction(it.baseNumber, nowIso, currentDraw.restrictedNumbers);
-                if (rEval.isWithinRestrictionWindow) {
-                  restrictedHits.push(`${it.baseNumber} (${rEval.payoutPercentForThisSlip}%)`);
-                }
-              }
-              const uniqueHits = Array.from(new Set(restrictedHits));
               const cumTotal = db.slips
                 .filter(s => s.drawId === currentDraw.id && s.customerName === customerName)
                 .reduce((sum, s) => sum + (s.totalMoney || 0), 0);
-              replyText =
-                `✅ บันทึกรอบที่ ${nextRound} (${currentDraw.title})\n` +
-                `📋 ${items.length} รายการ = ${totalMoney.toLocaleString()} บาท\n` +
-                (uniqueHits.length > 0
-                  ? `🔒 เลขอั้นในรอบนี้: ${uniqueHits.join(', ')}\n`
-                  : `🟢 เรทจ่าย: จ่ายเต็ม 100%\n`) +
-                `📊 ยอดสะสมรวม ${nextRound} รอบ = ${cumTotal.toLocaleString()} บาท`;
+              replyText = buildSlipEchoReplyText({
+                customerName,
+                roundNumber: nextRound,
+                drawTitle: currentDraw.title,
+                items,
+                totalMoney,
+                cumTotal,
+                submittedAt: nowIso,
+                restrictedNumbers: currentDraw.restrictedNumbers
+              });
             }
           }
 
@@ -6511,7 +6585,7 @@ const server = http.createServer(async (req, res) => {
                 },
                 body: JSON.stringify({
                   replyToken,
-                  messages: [{ type: 'text', text: replyText }]
+                  messages: splitLineTextMessages(replyText)
                 }),
                 signal: AbortSignal.timeout(5000)
               });

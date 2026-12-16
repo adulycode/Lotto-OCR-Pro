@@ -5184,6 +5184,131 @@ async function reparseInspectorRawText() {
   }
 }
 
+function formatEchoCategoryTagClient(item) {
+  const hint = String(item?.categoryHint || '').trim();
+  if (hint === '2_bottom_top' || hint === '2_top_bottom' || hint === '2_bottom_top_split' || hint === '2_top_bottom_split') return 'ล.บ.';
+  if (hint === '2_top') return '2บน';
+  if (hint === '2_bottom') return '2ล่าง';
+  if (hint === '3_head') return 'หัว1';
+  if (hint === '3_tail') return 'ท้าย1';
+  if (hint === '3_toad_head') return 'โต๊ดหัว';
+  if (hint === '3_toad_tail') return 'โต๊ดท้าย';
+  if (hint === '3_toad') return 'โต๊ด';
+  return 'ห.ท.';
+}
+
+function buildSlipEchoMessageClient(slip) {
+  if (!slip) return '';
+  const drawTitle = appState.currentDraw?.title || '-';
+  const rules = appState.currentDraw?.restrictedNumbers || [];
+  const slipMs = new Date(slip.createdAt || Date.now()).getTime();
+  const activeItems = (slip.items || []).filter(i => !i.isEmpty && !i.excluded && i.baseNumber);
+  const excludedCount = (slip.items || []).filter(i => !i.isEmpty && i.excluded).length;
+  const restrictedHits = [];
+
+  const lines = activeItems.map((it, idx) => {
+    const tag = formatEchoCategoryTagClient(it);
+    const numDisp = String(it.numText || it.baseNumber || '').trim();
+    const cleanAmt = String(it.amtText || '').trim();
+    const moneyNum = Number(it.rowTotalMoney) || 0;
+    const pricePart = cleanAmt && cleanAmt !== String(moneyNum)
+      ? `${cleanAmt} = ${moneyNum.toLocaleString()} ฿`
+      : `= ${moneyNum.toLocaleString()} ฿`;
+
+    const rule = rules.find(r => r.number === it.baseNumber);
+    let restTag = '';
+    if (rule) {
+      const startMs = new Date(rule.announcedAt).getTime();
+      const expMs = rule.expiresAt ? new Date(rule.expiresAt).getTime() : NaN;
+      const inWindow =
+        (!Number.isFinite(startMs) || slipMs >= startMs) &&
+        (!Number.isFinite(expMs) || slipMs < expMs);
+      if (inWindow) {
+        const pct = rule.payoutPercent ?? 50;
+        restTag = ` 🔒อั้น ${pct}%`;
+        restrictedHits.push(`${it.baseNumber} (${pct}%)`);
+      }
+    }
+    return `${idx + 1}. ${numDisp} [${tag}] ${pricePart}${restTag}`;
+  });
+
+  const uniqueHits = Array.from(new Set(restrictedHits));
+  const cumTotal = (appState.slips || [])
+    .filter(s => s.customerName === slip.customerName && !s.isTrainingOnly && s.status !== 'cancelled')
+    .reduce((sum, s) => sum + (Number(s.totalMoney) || 0), 0);
+
+  return [
+    `✅ ทวนบิลรอบที่ ${slip.roundNumber || 1} (${drawTitle})`,
+    `📋 ทวนเลขและราคา (${activeItems.length} รายการ${excludedCount > 0 ? ` • ตัดออก ${excludedCount}` : ''}):`,
+    ...lines,
+    '-------------------',
+    `💰 รวมรอบนี้: ${(Number(slip.totalMoney) || 0).toLocaleString()} บาท`,
+    uniqueHits.length > 0
+      ? `🔒 เลขอั้นในรอบนี้: ${uniqueHits.join(', ')}`
+      : `🟢 เรทจ่าย: จ่ายเต็ม 100%`,
+    `📊 ยอดสะสมรวม = ${cumTotal.toLocaleString()} บาท`,
+    '(ตรวจสอบเลขและยอด หากไม่ครบแจ้งทักกลับได้เลยครับ)'
+  ].join('\n');
+}
+
+async function sendCurrentSlipEchoToCustomer() {
+  const slip = (appState.slips || []).find(s => s.id === currentInspectedSlipId);
+  if (!slip) return;
+  const text = buildSlipEchoMessageClient(slip);
+  if (!text) {
+    showToast('⚠️ ไม่มีรายการตัวเลขที่ใช้งานอยู่ในบิลนี้');
+    return;
+  }
+
+  const canPushLine = Boolean(appState.lineReplyTargets?.[slip.customerName]) && canAccessTab('tab-line');
+  if (canPushLine) {
+    const ok = confirm(
+      `ส่งข้อความทวนเลขและราคา (${slip.totalItems || 0} รายการ • ${(Number(slip.totalMoney) || 0).toLocaleString()} บาท) ให้ "${slip.customerName}" ทาง LINE ตอนนี้เลยไหม?`
+    );
+    if (!ok) return;
+
+    const btn = document.getElementById('btnSendSlipEchoToLine');
+    const prevLabel = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ กำลังส่ง...';
+    }
+    try {
+      const res = await fetch('/api/line/reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          drawId: appState.currentDrawId,
+          customerName: slip.customerName,
+          text
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showToast(`❌ ${data.error || 'ส่งข้อความไป LINE ไม่สำเร็จ'}`);
+        return;
+      }
+      await fetchAppState();
+      showToast(`📤 ส่งทวนเลขและราคาให้ "${slip.customerName}" ทาง LINE เรียบร้อย!`);
+    } catch (err) {
+      showToast(`❌ เกิดข้อผิดพลาดในการเชื่อมต่อ: ${err?.message || err}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = prevLabel || '📤 ส่งทวนเลขให้ลูกค้า';
+      }
+    }
+    return;
+  }
+
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`📋 คัดลอกข้อความทวนเลข (${slip.totalItems || 0} รายการ) แล้ว — นำไปวางส่งในแชทได้เลย!`);
+  } catch {
+    window.prompt('คัดลอกข้อความทวนเลขด้านล่าง:', text);
+  }
+}
+
 let inspectorWarnDrawerOpen = false;
 
 function toggleInspectorWarnDrawer() {
@@ -5351,6 +5476,11 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
   }
   if (btnVerifyNext) {
     btnVerifyNext.disabled = isPendingOcrSlip(slip);
+  }
+  const btnEcho = document.getElementById('btnSendSlipEchoToLine');
+  if (btnEcho) {
+    const activeCount = (slip.items || []).filter(i => !i.isEmpty && !i.excluded && i.baseNumber).length;
+    btnEcho.disabled = isPendingOcrSlip(slip) || activeCount === 0;
   }
   if (btnUnverify) {
     btnUnverify.classList.toggle('hidden', !slip.humanApproved);

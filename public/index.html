@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261216_120" />
+  <link rel="stylesheet" href="/styles.css?v=20261217_121" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -782,6 +782,9 @@
               </button>
               <button class="btn btn-outline btn-sm" onclick="filterInspectorWarningsOnly()" id="btnFilterWarnings">
                 ⚠️ เฉพาะจุดแจ้งเตือน
+              </button>
+              <button type="button" class="btn btn-outline btn-sm" id="btnSendSlipEchoToLine" onclick="sendCurrentSlipEchoToCustomer()" title="ส่งข้อความทวนรายการตัวเลขและราคาของบิลนี้กลับให้ลูกค้าทาง LINE (หรือคัดลอกข้อความถ้าไม่มี LINE ID)">
+                📤 ส่งทวนเลขให้ลูกค้า
               </button>
               <button class="btn btn-success btn-sm" id="btnVerifySlip" onclick="saveAndVerifyCurrentSlip(true, false)">
                 ✅ ยืนยัน &amp; นำเข้า Pool
@@ -2080,6 +2083,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261216_120"></script>
+  <script src="/app.js?v=20261217_121"></script>
 </body>
 </html>
