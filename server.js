@@ -299,6 +299,7 @@ function sanitizeSettings(s = {}) {
 
   return {
     ocrPriorityMode: s.ocrPriorityMode || 'api_primary',
+    ocrPipelineMode: s.ocrPipelineMode === 'pro_only' ? 'pro_only' : 'fast_two_stage',
     geminiModel:
       s.geminiModel === 'gemini-2.5-pro'
         ? 'gemini-3.1-pro-preview'
@@ -1396,6 +1397,7 @@ const DEFAULT_LEARNED_RULES = [
 function buildInitialDb() {
   const defaultSettings = {
     ocrPriorityMode: 'api_primary', // 'api_primary' | 'auto_hybrid' | 'antigravity_only' | 'api_only'
+    ocrPipelineMode: 'fast_two_stage', // 'fast_two_stage' | 'pro_only'
     geminiModel: 'gemini-3.1-pro-preview',
     geminiApiKey: '',
     permutationMode: 'keep_raw',
@@ -1898,6 +1900,10 @@ function loadDb() {
     db.settings.ocrPriorityMode = 'api_primary';
     needsSave = true;
   }
+  if (!db.settings.ocrPipelineMode) {
+    db.settings.ocrPipelineMode = 'fast_two_stage';
+    needsSave = true;
+  }
   if (!db.settings.geminiModel || db.settings.geminiModel === 'gemini-2.5-pro') {
     db.settings.geminiModel = 'gemini-3.1-pro-preview';
     needsSave = true;
@@ -2090,7 +2096,7 @@ const MIME_TYPES = {
   '.webm': 'video/webm'
 };
 
-const GEMINI_OCR_CONCURRENCY = 2;
+const GEMINI_OCR_CONCURRENCY = 6;
 const geminiOcrQueue = [];
 const geminiOcrActive = new Map();
 let geminiOcrRunning = 0;
@@ -2143,6 +2149,7 @@ function buildAiQueueSnapshot(db) {
       modelUsed: s.modelUsed || '',
       queueState,
       startedAt: activeInfo ? activeInfo.startedAt : null,
+      stageLabel: activeInfo ? (activeInfo.stageLabel || '') : '',
       queueOrder: queuedOrderMap.has(s.id) ? queuedOrderMap.get(s.id) : 999999
     };
   });
@@ -2184,7 +2191,15 @@ async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
       learnedRules: db.learnedRules || [],
       customerName: slip.customerName,
       runnerLayout: db.runnerLayouts?.[slip.customerName] || null,
-      allowDemoFallback: false
+      allowDemoFallback: false,
+      onStageChange: ({ stage, label }) => {
+        const active = geminiOcrActive.get(slipId);
+        if (active) {
+          active.stage = stage;
+          active.stageLabel = label;
+          broadcastSseEvent('state_updated', { source: 'ocr_stage', slipId, stage });
+        }
+      }
     });
 
     const latestDb = loadDb();
@@ -3005,6 +3020,7 @@ const server = http.createServer(async (req, res) => {
           online: isAntigravityOnline(),
           lastSeenAt: antigravityLastSeenAt ? new Date(antigravityLastSeenAt).toISOString() : null,
           priorityMode: db.settings.ocrPriorityMode || 'api_primary',
+          pipelineMode: db.settings.ocrPipelineMode === 'pro_only' ? 'pro_only' : 'fast_two_stage',
           activeEngine: resolveActiveAiEngine(db),
           geminiApiExhausted: isGeminiApiQuotaCoolingDown(),
           geminiExhaustedUntil: isGeminiApiQuotaCoolingDown() ? new Date(geminiApiExhaustedUntil).toISOString() : null,
@@ -4814,6 +4830,9 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.ocrPriorityMode === 'string' && ['api_primary', 'auto_hybrid', 'antigravity_only', 'api_only'].includes(body.ocrPriorityMode)) {
         s.ocrPriorityMode = body.ocrPriorityMode;
       }
+      if (typeof body.ocrPipelineMode === 'string' && ['fast_two_stage', 'pro_only'].includes(body.ocrPipelineMode)) {
+        s.ocrPipelineMode = body.ocrPipelineMode;
+      }
       if (typeof body.geminiModel === 'string' && /^[a-zA-Z0-9._-]{2,80}$/.test(body.geminiModel.trim())) {
         s.geminiModel = body.geminiModel.trim();
       }
@@ -5793,6 +5812,9 @@ const server = http.createServer(async (req, res) => {
       }
       if (typeof body.ocrPriorityMode === 'string' && ['api_primary', 'auto_hybrid', 'antigravity_only', 'api_only'].includes(body.ocrPriorityMode)) {
         db.settings.ocrPriorityMode = body.ocrPriorityMode;
+      }
+      if (typeof body.ocrPipelineMode === 'string' && ['fast_two_stage', 'pro_only'].includes(body.ocrPipelineMode)) {
+        db.settings.ocrPipelineMode = body.ocrPipelineMode;
       }
       if (typeof body.geminiModel === 'string' && /^[a-zA-Z0-9._-]{2,80}$/.test(body.geminiModel.trim())) {
         db.settings.geminiModel = body.geminiModel.trim();

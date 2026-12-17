@@ -1526,7 +1526,8 @@ function renderAiQueueModalContent() {
           : ag.online
             ? 'Antigravity Agent'
             : 'ไม่มี AI ออนไลน์';
-    subEl.textContent = `โหมดปัจจุบัน: ${engineLabel} • รับอ่านพร้อมกันสูงสุด ${ag.concurrency || 2} ใบ • เหลือทั้งหมด ${totalRemain} คิว`;
+    const pipelineLabel = ag.pipelineMode === 'pro_only' ? 'โหมด Pro ล้วน' : 'โหมดเร็ว 2 ด่าน';
+    subEl.textContent = `โหมดปัจจุบัน: ${engineLabel} (${pipelineLabel}) • รับอ่านพร้อมกันสูงสุด ${ag.concurrency || 6} ใบ • เหลือทั้งหมด ${totalRemain} คิว`;
   }
 
   const summaryEl = document.getElementById('aiQueueSummaryBar');
@@ -1603,7 +1604,9 @@ function renderAiQueueModalContent() {
 
   listEl.innerHTML = items
     .map(item => {
-      const badge = badgeMap[item.queueState] || badgeMap.stalled;
+      const badge = item.queueState === 'running' && item.stageLabel
+        ? { cls: 'running', text: item.stageLabel }
+        : (badgeMap[item.queueState] || badgeMap.stalled);
       const thumbHtml = item.imageUrl
         ? `<img src="${escapeHtml(item.imageUrl)}" alt="โพย" class="ai-queue-thumb" loading="lazy" />`
         : `<div class="ai-queue-thumb ai-queue-thumb-empty">🖼️</div>`;
@@ -9612,6 +9615,9 @@ function populateSettingsForm() {
   if (document.getElementById('settingOcrPriorityMode')) {
     document.getElementById('settingOcrPriorityMode').value = s.ocrPriorityMode || 'api_primary';
   }
+  if (document.getElementById('settingOcrPipelineMode')) {
+    document.getElementById('settingOcrPipelineMode').value = s.ocrPipelineMode === 'pro_only' ? 'pro_only' : 'fast_two_stage';
+  }
   const rawModel = s.geminiModel || 'gemini-3.1-pro-preview';
   document.getElementById('settingGeminiModel').value =
     rawModel === 'gemini-2.5-pro'
@@ -9695,6 +9701,7 @@ function isSubmittedRealSecret(val) {
 async function saveSettingsFromForm() {
   const payload = {
     ocrPriorityMode: document.getElementById('settingOcrPriorityMode')?.value || 'api_primary',
+    ocrPipelineMode: document.getElementById('settingOcrPipelineMode')?.value || 'fast_two_stage',
     geminiModel: document.getElementById('settingGeminiModel').value,
     permutationMode: document.getElementById('settingPermMode').value,
     checkMultiplesOf11: document.getElementById('settingCheck11').checked,

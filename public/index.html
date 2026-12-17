@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261217_125" />
+  <link rel="stylesheet" href="/styles.css?v=20261217_126" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -1337,6 +1337,15 @@
               </div>
 
               <div class="form-group">
+                <label>โหมดความเร็วและการแบ่งงานอ่านโพย (AI Pipeline):</label>
+                <select id="settingOcrPipelineMode" class="input">
+                  <option value="fast_two_stage">⚡ โหมดเร็ว 2 ด่าน — Flash อ่านก่อน 6 คิวพร้อมกัน → Pro ตรวจซ้ำเฉพาะใบติดเตือน (แนะนำ)</option>
+                  <option value="pro_only">🎯 โหมด Pro ล้วนทุกใบ (ใช้โมเดลหลักทุกใบ)</option>
+                </select>
+                <small class="text-muted">โหมดเร็ว 2 ด่านช่วยระบายคิวช่วงพีคไวขึ้นมาก โดยใบที่อ่านไม่ชัดหรือยอดท้ายคอลัมน์ไม่ตรงจะถูกส่งให้ Pro สแกนซ้ำอัตโนมัติ</small>
+              </div>
+
+              <div class="form-group">
                 <label>โมเดล AI สำหรับอ่านลายมือ (Google Gemini API):</label>
                 <select id="settingGeminiModel" class="input">
                   <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview (ความแม่นยำสูงสุดสำหรับงานเงินทอง — แนะนำ)</option>
@@ -2157,6 +2166,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261217_125"></script>
+  <script src="/app.js?v=20261217_126"></script>
 </body>
 </html>

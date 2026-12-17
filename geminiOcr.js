@@ -387,59 +387,97 @@ function inferCategoryHint(item = {}) {
   return rawHint || '3_top';
 }
 
-async function callGeminiVisionAPI({ base64Image, mimeType = 'image/jpeg', apiKey, model = 'gemini-3.1-pro-preview', customPrompt = '', learnedMemoryPrompt = '' }) {
+async function callGeminiVisionAPI({
+  base64Image,
+  mimeType = 'image/jpeg',
+  apiKey,
+  model = 'gemini-3.1-pro-preview',
+  customPrompt = '',
+  learnedMemoryPrompt = '',
+  thinkingLevel = 'low',
+  timeoutMs = 45000
+}) {
   const resolvedModel = resolveGeminiModel(model);
   const safeMime = sanitizeImageMimeType(mimeType);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(resolvedModel)}:generateContent`;
 
   const cleanBase64 = String(base64Image || '').replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
 
-  const body = {
-    systemInstruction: {
-      parts: [{ text: LOTTERY_OCR_SYSTEM_PROMPT + learnedMemoryPrompt }]
-    },
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          {
-            inlineData: {
-              mimeType: safeMime,
-              data: cleanBase64
-            }
-          },
-          {
-            text:
-              customPrompt ||
-              'อ่านข้อมูลโพยหวยในภาพนี้ทุกคอลัมน์ (ไม่ว่าจะเป็นโพย 2, 4, 5 หรือ 8 คอลัมน์ หรือภาพถ่ายตะแคง 90 องศา) และทุกแถวอย่างละเอียด ห้ามข้ามแม้แต่แถวเดียว พร้อมอ่านหัวตาราง (colHeader เช่น ห.ท.1, โต๊ด ห.ท.1, ล.บ, 2 ล่าง) กระจายยอดเงินที่มีปีกกา } หรือเส้นลากยาว | ให้ครบทุกแถวในกลุ่ม แปลงเลข 4 ที่เขียนคล้ายตัว A หรือ Δ ให้ถูกต้อง และตรวจสอบตามกฎ ×6 และ ×3'
-          }
-        ]
-      }
-    ],
-    generationConfig: {
+  const makeBody = includeThinking => {
+    const generationConfig = {
       temperature: 0.1,
       responseMimeType: 'application/json',
       responseSchema: RESPONSE_SCHEMA
+    };
+    if (includeThinking && thinkingLevel === 'low') {
+      if (/^gemini-3/i.test(resolvedModel)) {
+        generationConfig.thinkingConfig = { thinkingLevel: 'LOW' };
+      } else if (/^gemini-2\.5-flash/i.test(resolvedModel)) {
+        generationConfig.thinkingConfig = { thinkingBudget: 512 };
+      }
     }
+    return {
+      systemInstruction: {
+        parts: [{ text: LOTTERY_OCR_SYSTEM_PROMPT + learnedMemoryPrompt }]
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              inlineData: {
+                mimeType: safeMime,
+                data: cleanBase64
+              }
+            },
+            {
+              text:
+                customPrompt ||
+                'อ่านข้อมูลโพยหวยในภาพนี้ทุกคอลัมน์ (ไม่ว่าจะเป็นโพย 2, 4, 5 หรือ 8 คอลัมน์ หรือภาพถ่ายตะแคง 90 องศา) และทุกแถวอย่างละเอียด ห้ามข้ามแม้แต่แถวเดียว พร้อมอ่านหัวตาราง (colHeader เช่น ห.ท.1, โต๊ด ห.ท.1, ล.บ, 2 ล่าง) กระจายยอดเงินที่มีปีกกา } หรือเส้นลากยาว | ให้ครบทุกแถวในกลุ่ม แปลงเลข 4 ที่เขียนคล้ายตัว A หรือ Δ ให้ถูกต้อง และตรวจสอบตามกฎ ×6 และ ×3'
+            }
+          ]
+        }
+      ],
+      generationConfig
+    };
   };
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(55000)
-  });
+  const runFetch = async includeThinking => {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify(makeBody(includeThinking)),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
 
-  if (!response.ok) {
-    const errJson = await response.json().catch(() => null);
-    const rawMsg = errJson?.error?.message || (await response.text().catch(() => '')) || `HTTP ${response.status}`;
-    throw new Error(`Gemini API Error (${response.status}): ${sanitizeGeminiErrorText(rawMsg)}`);
+    if (!response.ok) {
+      const errJson = await response.json().catch(() => null);
+      const rawMsg = errJson?.error?.message || (await response.text().catch(() => '')) || `HTTP ${response.status}`;
+      const err = new Error(`Gemini API Error (${response.status}): ${sanitizeGeminiErrorText(rawMsg)}`);
+      err.statusCode = response.status;
+      err.rawMessage = rawMsg;
+      throw err;
+    }
+    return response.json();
+  };
+
+  let data;
+  try {
+    data = await runFetch(true);
+  } catch (err) {
+    if (
+      err?.statusCode === 400 &&
+      /thinkingConfig|thinkingLevel|thinkingBudget/i.test(String(err.rawMessage || err.message || ''))
+    ) {
+      data = await runFetch(false);
+    } else {
+      throw err;
+    }
   }
 
-  const data = await response.json();
   const textOutput = data?.candidates?.[0]?.content?.parts?.find(p => p.text)?.text;
   if (!textOutput) {
     throw new Error('Gemini API ไม่ได้ส่งผลลัพธ์ JSON กลับมา');
@@ -447,32 +485,208 @@ async function callGeminiVisionAPI({ base64Image, mimeType = 'image/jpeg', apiKe
 
   const parsed = JSON.parse(textOutput);
   const usage = data?.usageMetadata || {};
-  return { parsed, usage };
+  return { parsed, usage, modelUsed: resolvedModel };
 }
 
-async function analyzeSlipImage({ base64Image, columnSlices, useFullImage = true, mimeType = 'image/jpeg', settings = {}, learnedRules = [], customerName = '', runnerLayout = null, allowDemoFallback = false }) {
+function isRetryableGeminiError(err) {
+  if (!err) return false;
+  if (err.name === 'TimeoutError' || err.name === 'AbortError') return true;
+  const code = Number(err.statusCode) || 0;
+  if ([429, 500, 502, 503, 504].includes(code)) return true;
+  const msg = String(err.message || '');
+  return /429|500|502|503|504|timeout|timed out|aborted|overloaded|unavailable|RESOURCE_EXHAUSTED|quota|rate.?limit/i.test(msg);
+}
+
+async function callGeminiVisionWithFallback({ candidates, ...opts }) {
+  const uniqueModels = [];
+  for (const m of candidates || []) {
+    const rm = resolveGeminiModel(m);
+    if (rm && !uniqueModels.includes(rm)) uniqueModels.push(rm);
+  }
+  if (uniqueModels.length === 0) uniqueModels.push('gemini-3-flash-preview');
+
+  let lastErr = null;
+  for (let i = 0; i < uniqueModels.length; i++) {
+    try {
+      return await callGeminiVisionAPI({ ...opts, model: uniqueModels[i] });
+    } catch (err) {
+      lastErr = err;
+      const hasNext = i < uniqueModels.length - 1;
+      if (!hasNext || !isRetryableGeminiError(err)) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr || new Error('Gemini API call failed');
+}
+
+function buildValidatedOcrPayload({ parsed, usage = {}, modelUsed, settings, learnedRules, customerName, runnerLayout }) {
+  let sheetDate = parsed.sheetDate || '16/11';
+  const sheetPage = parsed.sheetPage || '1';
+  const isLotterySlip = parsed.isLotterySlip !== false;
+  const imageCategory = parsed.imageCategory || (isLotterySlip ? 'lottery_slip' : 'other_non_lottery');
+  const nonLotteryReason = parsed.nonLotteryReason || '';
+  const parsedTransferSlip = parsed.transferSlip && typeof parsed.transferSlip === 'object' ? parsed.transferSlip : null;
+
+  let rotationNeededDeg = 0;
+  const rawRot = Number(parsed.rotationNeededDeg);
+  if ([0, 90, 180, 270].includes(rawRot)) {
+    rotationNeededDeg = rawRot;
+  }
+
+  let parsedTableBox = Array.isArray(parsed.tableBox) && parsed.tableBox.length === 4 ? parsed.tableBox : [141, 142, 914, 975];
+  let parsedTableQuad = Array.isArray(runnerLayout?.tableQuad) ? runnerLayout.tableQuad : null;
+  let parsedTableMids = Array.isArray(runnerLayout?.tableMids) ? runnerLayout.tableMids : null;
+  let parsedColSplits = Array.isArray(runnerLayout?.colSplits) ? runnerLayout.colSplits : null;
+  const clamp1000 = n => Math.max(0, Math.min(1000, Math.round(Number(n) || 0)));
+
+  if (Array.isArray(parsed.tableQuad) && parsed.tableQuad.length === 4 && parsed.tableQuad.every(p => Array.isArray(p) && p.length === 2)) {
+    parsedTableQuad = parsed.tableQuad.map(p => [clamp1000(p[0]), clamp1000(p[1])]);
+    const xs = parsedTableQuad.map(p => p[0]);
+    const ys = parsedTableQuad.map(p => p[1]);
+    parsedTableBox = [Math.min(...ys), Math.min(...xs), Math.max(...ys), Math.max(...xs)];
+  }
+  if (Array.isArray(parsed.tableMids) && parsed.tableMids.length === 4 && parsed.tableMids.every(p => Array.isArray(p) && p.length === 2)) {
+    parsedTableMids = parsed.tableMids.map(p => [clamp1000(p[0]), clamp1000(p[1])]);
+  }
+  if (Array.isArray(parsed.colSplits) && parsed.colSplits.length >= 2) {
+    const nums = parsed.colSplits.map(v => Math.max(0, Math.min(1, Number(v) || 0)));
+    nums[0] = 0;
+    nums[nums.length - 1] = 1;
+    if (nums.every((v, idx) => idx === 0 || v > nums[idx - 1] + 0.01)) {
+      parsedColSplits = nums.map(v => Number(v.toFixed(4)));
+    }
+  }
+
+  let parsedColumnSubtotals = [];
+  if (Array.isArray(parsed.columnSubtotals)) {
+    parsedColumnSubtotals = parsed.columnSubtotals
+      .map(cs => ({ col: Math.max(1, Number(cs.col) || 1), writtenTotal: Number(cs.writtenTotal) || 0 }))
+      .filter(cs => cs.writtenTotal > 0);
+  }
+
+  const rawItems = parsed.items || [];
+  let lowConfidenceCount = 0;
+  const validatedItems = rawItems.map(rawIt => {
+    if (Number(rawIt.confidence ?? 1) < 0.88) lowConfidenceCount += 1;
+    const item = applyLearnedCorrectionsToRow(rawIt, learnedRules, customerName);
+    const categoryHint = inferCategoryHint(item);
+    const parsedRow = parseAndValidateRow(
+      {
+        col: item.col || 1,
+        row: item.row || 1,
+        colHeader: item.colHeader || '',
+        categoryHint,
+        numText: item.numText || '',
+        amtText: item.amtText || '',
+        confidence: item.confidence ?? 0.96,
+        needsReview: Boolean(item.needsReview),
+        note: item.note || ''
+      },
+      settings
+    );
+    return {
+      ...parsedRow,
+      colHeader: item.colHeader || parsedRow.colHeader || '',
+      categoryHint,
+      box2d: Array.isArray(rawIt.box2d) && rawIt.box2d.length === 4 ? rawIt.box2d : null,
+      ocrOriginalNumText: parsedRow.numText,
+      ocrOriginalAmtText: parsedRow.amtText
+    };
+  });
+
+  const colSumMap = new Map();
+  for (const it of validatedItems) {
+    const colKey = Number(it.col) || 1;
+    colSumMap.set(colKey, (colSumMap.get(colKey) || 0) + (Number(it.rowTotalMoney) || 0));
+  }
+  const subtotalMismatchCount = parsedColumnSubtotals.filter(
+    cs => Math.abs((colSumMap.get(cs.col) || 0) - cs.writtenTotal) >= 1
+  ).length;
+  const reviewCount = validatedItems.filter(it => it.needsReview).length;
+
+  const totalInputTokens = usage.promptTokenCount || 0;
+  const totalOutputTokens = usage.candidatesTokenCount || 0;
+  const isFlash = /flash/i.test(String(modelUsed || ''));
+  const inputCostUSD = (totalInputTokens / 1_000_000) * (isFlash ? 0.3 : 1.25);
+  const outputCostUSD = (totalOutputTokens / 1_000_000) * (isFlash ? 2.5 : 10.0);
+  const estimatedCostTHB = +((inputCostUSD + outputCostUSD) * 34.5).toFixed(4);
+
+  if (!isLotterySlip || (imageCategory && imageCategory !== 'lottery_slip')) {
+    return {
+      mode: 'live_gemini',
+      modelUsed,
+      rawModelUsed: modelUsed,
+      isLotterySlip: false,
+      imageCategory: imageCategory || 'other_non_lottery',
+      nonLotteryReason: nonLotteryReason || 'ภาพนี้ไม่ใช่โพยหวย',
+      transferSlip: parsedTransferSlip,
+      learnedRulesApplied: learnedRules.length,
+      sheetDate,
+      sheetPage,
+      rotationNeededDeg,
+      items: [],
+      reviewCount: 0,
+      lowConfidenceCount: 0,
+      subtotalMismatchCount: 0,
+      usage: {
+        inputTokens: totalInputTokens,
+        outputTokens: totalOutputTokens,
+        estimatedCostTHB
+      }
+    };
+  }
+
+  return {
+    mode: 'live_gemini',
+    modelUsed,
+    rawModelUsed: modelUsed,
+    isLotterySlip: true,
+    imageCategory: 'lottery_slip',
+    nonLotteryReason: '',
+    learnedRulesApplied: learnedRules.length,
+    sheetDate,
+    sheetPage,
+    rotationNeededDeg,
+    tableBox: parsedTableBox,
+    tableQuad: parsedTableQuad,
+    tableMids: parsedTableMids,
+    colSplits: parsedColSplits,
+    columnSubtotals: parsedColumnSubtotals,
+    items: validatedItems,
+    reviewCount,
+    lowConfidenceCount,
+    subtotalMismatchCount,
+    usage: {
+      inputTokens: totalInputTokens,
+      outputTokens: totalOutputTokens,
+      estimatedCostTHB
+    }
+  };
+}
+
+async function analyzeSlipImage({
+  base64Image,
+  columnSlices,
+  useFullImage = true,
+  mimeType = 'image/jpeg',
+  settings = {},
+  learnedRules = [],
+  customerName = '',
+  runnerLayout = null,
+  allowDemoFallback = false,
+  onStageChange = null
+}) {
   const apiKey = (settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
   const model = resolveGeminiModel(settings.geminiModel);
+  const pipelineMode = settings.ocrPipelineMode === 'pro_only' ? 'pro_only' : 'fast_two_stage';
   const learnedMemoryPrompt = buildLearnedMemoryPrompt(learnedRules, customerName) + buildRunnerLayoutPrompt(runnerLayout, customerName);
 
   if (apiKey) {
-    let rawItems = [];
-    let sheetDate = '16/11';
-    let sheetPage = '1';
-    let rotationNeededDeg = 0;
-    let isLotterySlip = true;
-    let imageCategory = 'lottery_slip';
-    let nonLotteryReason = '';
-    let parsedTransferSlip = null;
-    let parsedTableBox = [141, 142, 914, 975];
-    let parsedTableQuad = Array.isArray(runnerLayout?.tableQuad) ? runnerLayout.tableQuad : null;
-    let parsedTableMids = Array.isArray(runnerLayout?.tableMids) ? runnerLayout.tableMids : null;
-    let parsedColSplits = Array.isArray(runnerLayout?.colSplits) ? runnerLayout.colSplits : null;
-    let parsedColumnSubtotals = [];
-    let totalInputTokens = 0;
-    let totalOutputTokens = 0;
-
     if (!useFullImage && Array.isArray(columnSlices) && columnSlices.length === 4) {
+      let rawItems = [];
+      let totalInputTokens = 0;
+      let totalOutputTokens = 0;
       const colPromises = columnSlices.map((colBase64, idx) => {
         const colNum = idx + 1;
         return callGeminiVisionAPI({
@@ -495,129 +709,120 @@ async function analyzeSlipImage({ base64Image, columnSlices, useFullImage = true
           rawItems.push({ ...it, col: colNum });
         }
       }
-    } else {
-      const { parsed, usage } = await callGeminiVisionAPI({
+      return buildValidatedOcrPayload({
+        parsed: { items: rawItems, isLotterySlip: true, imageCategory: 'lottery_slip' },
+        usage: { promptTokenCount: totalInputTokens, candidatesTokenCount: totalOutputTokens },
+        modelUsed: model,
+        settings,
+        learnedRules,
+        customerName,
+        runnerLayout
+      });
+    }
+
+    if (pipelineMode === 'fast_two_stage') {
+      if (typeof onStageChange === 'function') {
+        onStageChange({ stage: 'fast_reader', label: '⚡ ด่าน 1: Fast Reader (Flash)' });
+      }
+      const fastRes = await callGeminiVisionWithFallback({
+        candidates: ['gemini-3-flash-preview', 'gemini-2.5-flash'],
         base64Image,
         mimeType,
         apiKey,
-        model,
-        learnedMemoryPrompt
+        learnedMemoryPrompt,
+        thinkingLevel: 'low',
+        timeoutMs: 32000
       });
-      sheetDate = parsed.sheetDate || sheetDate;
-      sheetPage = parsed.sheetPage || sheetPage;
-      isLotterySlip = parsed.isLotterySlip !== false;
-      imageCategory = parsed.imageCategory || (isLotterySlip ? 'lottery_slip' : 'other_non_lottery');
-      nonLotteryReason = parsed.nonLotteryReason || '';
-      parsedTransferSlip = parsed.transferSlip && typeof parsed.transferSlip === 'object' ? parsed.transferSlip : null;
-      const rawRot = Number(parsed.rotationNeededDeg);
-      if ([0, 90, 180, 270].includes(rawRot)) {
-        rotationNeededDeg = rawRot;
+      const stage1 = buildValidatedOcrPayload({
+        parsed: fastRes.parsed,
+        usage: fastRes.usage,
+        modelUsed: fastRes.modelUsed,
+        settings,
+        learnedRules,
+        customerName,
+        runnerLayout
+      });
+
+      if (!stage1.isLotterySlip || (stage1.imageCategory && stage1.imageCategory !== 'lottery_slip')) {
+        return { ...stage1, modelUsed: `${stage1.rawModelUsed} ⚡ (ด่าน 1)` };
       }
-      if (Array.isArray(parsed.tableBox) && parsed.tableBox.length === 4) {
-        parsedTableBox = parsed.tableBox;
+
+      const needsEscalation =
+        stage1.reviewCount > 0 ||
+        stage1.subtotalMismatchCount > 0 ||
+        stage1.lowConfidenceCount > 0 ||
+        stage1.items.length === 0;
+
+      if (!needsEscalation) {
+        return { ...stage1, modelUsed: `${stage1.rawModelUsed} ⚡ (ด่าน 1 ผ่าน)` };
       }
-      const clamp1000 = n => Math.max(0, Math.min(1000, Math.round(Number(n) || 0)));
-      if (Array.isArray(parsed.tableQuad) && parsed.tableQuad.length === 4 && parsed.tableQuad.every(p => Array.isArray(p) && p.length === 2)) {
-        parsedTableQuad = parsed.tableQuad.map(p => [clamp1000(p[0]), clamp1000(p[1])]);
-        const xs = parsedTableQuad.map(p => p[0]);
-        const ys = parsedTableQuad.map(p => p[1]);
-        parsedTableBox = [Math.min(...ys), Math.min(...xs), Math.max(...ys), Math.max(...xs)];
+
+      if (typeof onStageChange === 'function') {
+        onStageChange({ stage: 'deep_reviewer', label: '🎯 ด่าน 2: Deep Reviewer (Pro ตรวจซ้ำ)' });
       }
-      if (Array.isArray(parsed.tableMids) && parsed.tableMids.length === 4 && parsed.tableMids.every(p => Array.isArray(p) && p.length === 2)) {
-        parsedTableMids = parsed.tableMids.map(p => [clamp1000(p[0]), clamp1000(p[1])]);
-      }
-      if (Array.isArray(parsed.colSplits) && parsed.colSplits.length >= 2) {
-        const nums = parsed.colSplits.map(v => Math.max(0, Math.min(1, Number(v) || 0)));
-        nums[0] = 0;
-        nums[nums.length - 1] = 1;
-        if (nums.every((v, idx) => idx === 0 || v > nums[idx - 1] + 0.01)) {
-          parsedColSplits = nums.map(v => Number(v.toFixed(4)));
+      const preferredPro = /flash/i.test(model) ? 'gemini-3.1-pro-preview' : model;
+      try {
+        const proRes = await callGeminiVisionWithFallback({
+          candidates: [preferredPro, 'gemini-2.5-pro'],
+          base64Image,
+          mimeType,
+          apiKey,
+          learnedMemoryPrompt,
+          thinkingLevel: 'low',
+          timeoutMs: 52000
+        });
+        const stage2 = buildValidatedOcrPayload({
+          parsed: proRes.parsed,
+          usage: proRes.usage,
+          modelUsed: proRes.modelUsed,
+          settings,
+          learnedRules,
+          customerName,
+          runnerLayout
+        });
+        const mergedUsage = {
+          inputTokens: (stage1.usage?.inputTokens || 0) + (stage2.usage?.inputTokens || 0),
+          outputTokens: (stage1.usage?.outputTokens || 0) + (stage2.usage?.outputTokens || 0),
+          estimatedCostTHB: +((stage1.usage?.estimatedCostTHB || 0) + (stage2.usage?.estimatedCostTHB || 0)).toFixed(4)
+        };
+        if ((stage2.isLotterySlip && stage2.items.length > 0) || (!stage2.isLotterySlip && stage1.items.length === 0)) {
+          return {
+            ...stage2,
+            modelUsed: `${stage2.rawModelUsed} 🎯 (ด่าน 2 Pro)`,
+            usage: mergedUsage
+          };
         }
+        return {
+          ...stage1,
+          modelUsed: `${stage1.rawModelUsed} ⚡ (ด่าน 1)`,
+          usage: mergedUsage
+        };
+      } catch {
+        return { ...stage1, modelUsed: `${stage1.rawModelUsed} ⚡ (ด่าน 1 — Pro ช้า/ข้าม)` };
       }
-      if (Array.isArray(parsed.columnSubtotals)) {
-        parsedColumnSubtotals = parsed.columnSubtotals
-          .map(cs => ({ col: Math.max(1, Number(cs.col) || 1), writtenTotal: Number(cs.writtenTotal) || 0 }))
-          .filter(cs => cs.writtenTotal > 0);
-      }
-      rawItems = parsed.items || [];
-      totalInputTokens = usage.promptTokenCount || 0;
-      totalOutputTokens = usage.candidatesTokenCount || 0;
     }
 
-    const validatedItems = rawItems.map(rawIt => {
-      const item = applyLearnedCorrectionsToRow(rawIt, learnedRules, customerName);
-      const categoryHint = inferCategoryHint(item);
-      const parsedRow = parseAndValidateRow(
-        {
-          col: item.col || 1,
-          row: item.row || 1,
-          colHeader: item.colHeader || '',
-          categoryHint,
-          numText: item.numText || '',
-          amtText: item.amtText || '',
-          confidence: item.confidence ?? 0.96,
-          needsReview: Boolean(item.needsReview),
-          note: item.note || ''
-        },
-        settings
-      );
-      return {
-        ...parsedRow,
-        colHeader: item.colHeader || parsedRow.colHeader || '',
-        categoryHint,
-        box2d: Array.isArray(rawIt.box2d) && rawIt.box2d.length === 4 ? rawIt.box2d : null,
-        ocrOriginalNumText: parsedRow.numText,
-        ocrOriginalAmtText: parsedRow.amtText
-      };
+    if (typeof onStageChange === 'function') {
+      onStageChange({ stage: 'pro_only', label: '🎯 โหมด Pro ล้วน' });
+    }
+    const proOnlyRes = await callGeminiVisionWithFallback({
+      candidates: [model, 'gemini-2.5-pro', 'gemini-3-flash-preview'],
+      base64Image,
+      mimeType,
+      apiKey,
+      learnedMemoryPrompt,
+      thinkingLevel: 'low',
+      timeoutMs: 52000
     });
-
-    const inputCostUSD = (totalInputTokens / 1_000_000) * 1.25;
-    const outputCostUSD = (totalOutputTokens / 1_000_000) * 10.0;
-    const estimatedCostTHB = +((inputCostUSD + outputCostUSD) * 34.5).toFixed(4);
-
-    if (!isLotterySlip || (imageCategory && imageCategory !== 'lottery_slip')) {
-      return {
-        mode: 'live_gemini',
-        modelUsed: model,
-        isLotterySlip: false,
-        imageCategory: imageCategory || 'other_non_lottery',
-        nonLotteryReason: nonLotteryReason || 'ภาพนี้ไม่ใช่โพยหวย',
-        transferSlip: parsedTransferSlip,
-        learnedRulesApplied: learnedRules.length,
-        sheetDate,
-        sheetPage,
-        rotationNeededDeg,
-        items: [],
-        usage: {
-          inputTokens: totalInputTokens,
-          outputTokens: totalOutputTokens,
-          estimatedCostTHB
-        }
-      };
-    }
-
-    return {
-      mode: 'live_gemini',
-      modelUsed: model,
-      isLotterySlip: true,
-      imageCategory: 'lottery_slip',
-      nonLotteryReason: '',
-      learnedRulesApplied: learnedRules.length,
-      sheetDate,
-      sheetPage,
-      rotationNeededDeg,
-      tableBox: parsedTableBox,
-      tableQuad: parsedTableQuad,
-      tableMids: parsedTableMids,
-      colSplits: parsedColSplits,
-      columnSubtotals: parsedColumnSubtotals,
-      items: validatedItems,
-      usage: {
-        inputTokens: totalInputTokens,
-        outputTokens: totalOutputTokens,
-        estimatedCostTHB
-      }
-    };
+    return buildValidatedOcrPayload({
+      parsed: proOnlyRes.parsed,
+      usage: proOnlyRes.usage,
+      modelUsed: proOnlyRes.modelUsed,
+      settings,
+      learnedRules,
+      customerName,
+      runnerLayout
+    });
   }
 
   if (!allowDemoFallback) {
