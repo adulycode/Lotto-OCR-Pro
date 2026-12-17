@@ -1021,7 +1021,7 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
         rawChannelDefs.push({
           betChannel: 'three_four_times',
           channelLabel: '4 ครั้ง',
-          channelFullLabel: '3 ตัว 4 ครั้ง (หน้า-หลัง)',
+          channelFullLabel: '3 ตัว 4 ครั้ง',
           receivedAmt: r.threeFourTimesAmt
         });
       }

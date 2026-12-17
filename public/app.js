@@ -6338,7 +6338,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
         { val: '3_top', hdr: 'ห.ท.1', label: 'ห.ท. (หัว-ท้าย)' },
         { val: '3_head', hdr: 'หัวที่ 1', label: 'หัวที่ 1 (ล้วน)' },
         { val: '3_tail', hdr: 'ท้ายที่ 1', label: 'ท้ายที่ 1 (ล้วน)' },
-        { val: '3_four_times', hdr: '4 ครั้ง', label: '4 ครั้ง (หน้า-หลัง)' },
+        { val: '3_four_times', hdr: '4 ครั้ง', label: '4 ครั้ง' },
         { val: '3_toad', hdr: 'โต๊ด ห.ท.1', label: 'โต๊ด ห.ท.' },
         { val: '3_toad_head', hdr: 'โต๊ดหัว', label: 'โต๊ดหัวล้วน' },
         { val: '3_toad_tail', hdr: 'โต๊ดท้าย', label: 'โต๊ดท้ายล้วน' },
