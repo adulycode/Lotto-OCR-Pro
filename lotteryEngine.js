@@ -54,10 +54,12 @@ function getUniquePermutations2(numStr) {
 
 function resolveThreeDigitScope(categoryHint = '', colHeader = '') {
   const hint = String(categoryHint || '').trim();
+  if (hint === '3_four_times') return 'four_times';
   if (hint === '3_head' || hint === '3_toad_head') return 'head';
   if (hint === '3_tail' || hint === '3_toad_tail') return 'tail';
   const h = String(colHeader || '').trim();
   if (!h) return 'both';
+  if (/4\s*ครั้ง|สี่\s*ครั้ง|4\s*ค\.?$/.test(h)) return 'four_times';
   if (/ห\.?\s*ท|หัว[\-\s]?ท้าย/.test(h)) return 'both';
   if (/หัว/.test(h) && !/ท้าย/.test(h)) return 'head';
   if (/ท้าย/.test(h) && !/หัว/.test(h)) return 'tail';
@@ -154,14 +156,25 @@ function parseAndValidateRow({ col = 1, row = 1, colHeader = '', numText = '', a
 
   if (isThreeDigit) {
     const perms = getUniquePermutations3(baseNumber);
+    const isFourTimes = threeScope === 'four_times';
     const isToadMode =
-      categoryHint === '3_toad' ||
-      categoryHint === '3_toad_head' ||
-      categoryHint === '3_toad_tail' ||
-      /โต๊ด/.test(colHeader);
+      !isFourTimes &&
+      (categoryHint === '3_toad' ||
+        categoryHint === '3_toad_head' ||
+        categoryHint === '3_toad_tail' ||
+        /โต๊ด/.test(colHeader));
     const scopeSuffix = threeScope === 'head' ? 'หัวล้วน' : threeScope === 'tail' ? 'ท้ายล้วน' : 'หท';
 
-    if (permMult !== null) {
+    if (isFourTimes) {
+      patternType = '3_four_times';
+      patternLabel = '3 ตัว 4 ครั้ง (ตรง)';
+      straightAmt = amt2 !== null ? roundMoney(amt1 + amt2) : amt1;
+      rowTotalMoney = straightAmt;
+      if (permMult !== null) {
+        warnings.push('หมวด 4 ครั้ง เป็นการแทงตรงไม่มีกลับ กรุณาตรวจสอบตัวคูณชุดกลับ');
+        permMult = null;
+      }
+    } else if (permMult !== null) {
       patternType = `3_perm_${permMult}`;
       patternLabel = threeScope === 'both'
         ? `3 ตัวชุดกลับ (×${permMult})`
@@ -584,7 +597,8 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
     'three_head_perm',
     'three_tail',
     'three_toad_tail',
-    'three_tail_perm'
+    'three_tail_perm',
+    'three_four_times'
   ]);
 
   function inferLegacyBetChannel(num, explicitChannel, typeDesc) {
@@ -600,6 +614,7 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
       if (hasBottom && !hasTop && !hasPerm) return 'two_bottom';
       if (hasPerm && !hasTop && !hasBottom) return 'two_perm';
     } else if (String(num || '').length === 3) {
+      if (/4\s*ครั้ง|สี่\s*ครั้ง/.test(desc)) return 'three_four_times';
       const hasHeadOnly = desc.includes('หัว') && !desc.includes('ท้าย') && !desc.includes('หท');
       const hasTailOnly = desc.includes('ท้าย') && !desc.includes('หัว') && !desc.includes('หท');
       const hasStraight = desc.includes('เต็ง') || desc.includes('ตรง');
@@ -691,6 +706,7 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
         threeToadTailAmt: 0,
         threeHeadPermAmt: 0,
         threeTailPermAmt: 0,
+        threeFourTimesAmt: 0,
         headPermMult: 0,
         tailPermMult: 0,
         twoTopAmt: 0,
@@ -715,6 +731,7 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
     if (fieldKey === 'threeToadTailAmt') return 'three_toad_tail';
     if (fieldKey === 'threeHeadPermAmt') return 'three_head_perm';
     if (fieldKey === 'threeTailPermAmt') return 'three_tail_perm';
+    if (fieldKey === 'threeFourTimesAmt') return 'three_four_times';
     if (fieldKey === 'twoTopAmt') return 'two_top';
     if (fieldKey === 'twoBottomAmt') return 'two_bottom';
     return '';
@@ -843,7 +860,11 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
           }
         } else {
           if (item.straightAmt > 0) {
-            if (scope === 'head') {
+            if (scope === 'four_times') {
+              entry.threeFourTimesAmt = roundMoney(entry.threeFourTimesAmt + item.straightAmt);
+              entry.totalAmt = roundMoney(entry.totalAmt + item.straightAmt);
+              addContribution(entry, slip, item, item.straightAmt, '3 ตัว 4 ครั้ง', '3 ตัว 4 ครั้ง', 'threeFourTimesAmt');
+            } else if (scope === 'head') {
               entry.threeHeadAmt = roundMoney(entry.threeHeadAmt + item.straightAmt);
               entry.totalAmt = roundMoney(entry.totalAmt + item.straightAmt);
               addContribution(entry, slip, item, item.straightAmt, '3 ตัวหัวที่ 1 (ตรง)', '3 ตัวหัวที่ 1', 'threeHeadAmt');
@@ -996,6 +1017,14 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
           receivedAmt: r.threeTailPermAmt
         });
       }
+      if ((r.threeFourTimesAmt || 0) > 0) {
+        rawChannelDefs.push({
+          betChannel: 'three_four_times',
+          channelLabel: '4 ครั้ง',
+          channelFullLabel: '3 ตัว 4 ครั้ง (หน้า-หลัง)',
+          receivedAmt: r.threeFourTimesAmt
+        });
+      }
     }
 
     let overflowFromChannel = 0;
@@ -1146,12 +1175,19 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
   const twoBottom = isFutureDraw ? '' : cleanDigits(rawWin?.twoBottom, 2);
   const hasWinningResult = Boolean(
     !isFutureDraw &&
-    (firstPrize.length === 6 || threeHead.length === 3 || threeTop.length === 3 || twoTop.length === 2 || twoBottom.length === 2)
+    (firstPrize.length === 6 ||
+      threeHead.length === 3 ||
+      threeTop.length === 3 ||
+      threeFront.length > 0 ||
+      threeBack.length > 0 ||
+      twoTop.length === 2 ||
+      twoBottom.length === 2)
   );
 
   const rates = {
     threeStraight: 550, // 3 ตัวตรง (หท) บาทละ 550
     threeToad: 110,     // 3 ตัวโต๊ด บาทละ 110
+    threeFourTimes: 125, // 3 ตัว 4 ครั้ง (หน้า-หลัง ตรงล้วน) บาทละ 125 (ปรับเองได้ในตั้งค่า)
     twoTop: 65,         // 2 ตัวบน บาทละ 65
     twoBottom: 65,      // 2 ตัวล่าง บาทละ 65
     ...(settings.payoutRates || {})
@@ -1159,6 +1195,10 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
 
   const threeHeadPerms = threeHead.length === 3 ? getUniquePermutations3(threeHead) : [];
   const threeTopPerms = threeTop.length === 3 ? getUniquePermutations3(threeTop) : [];
+  const fourTimesPrizes = [
+    ...threeFront.map((num, idx) => ({ num, label: `3 ตัวหน้า #${idx + 1}` })),
+    ...threeBack.map((num, idx) => ({ num, label: `3 ตัวหลัง #${idx + 1}` }))
+  ];
   const restrictedList = currentDraw.restrictedNumbers || [];
 
   const winningTickets = [];
@@ -1179,12 +1219,27 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
       const dCount = item.baseNumber.length;
       const hitsInRow = [];
 
-      if (dCount === 3 && (threeHead.length === 3 || threeTop.length === 3)) {
+      if (dCount === 3) {
+        const scope = item.threeScope || resolveThreeDigitScope(item.categoryHint, item.colHeader);
+        if (scope === 'four_times') {
+          if (item.straightAmt > 0 && fourTimesPrizes.length > 0) {
+            for (const p of fourTimesPrizes) {
+              if (p.num === item.baseNumber) {
+                hitsInRow.push({
+                  winType: `3 ตัว 4 ครั้ง (${p.label})`,
+                  winNumber: p.num,
+                  checkNums: [p.num],
+                  betAmount: roundMoney(item.straightAmt),
+                  baseRate: rates.threeFourTimes
+                });
+              }
+            }
+          }
+        } else if (threeHead.length === 3 || threeTop.length === 3) {
         const isExactHead = threeHead.length === 3 && item.baseNumber === threeHead;
         const isPermHead = threeHead.length === 3 && threeHeadPerms.includes(item.baseNumber);
         const isExactTail = threeTop.length === 3 && item.baseNumber === threeTop;
         const isPermTail = threeTop.length === 3 && threeTopPerms.includes(item.baseNumber);
-        const scope = item.threeScope || resolveThreeDigitScope(item.categoryHint, item.colHeader);
         const checkHead = scope === 'both' || scope === 'head';
         const checkTail = scope === 'both' || scope === 'tail';
         const divisor = scope === 'both' ? 2 : 1;
@@ -1254,6 +1309,7 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
               });
             }
           }
+        }
         }
       } else if (dCount === 2) {
         if (item.permMult === 2 && item.permTotalAmt > 0) {
@@ -1442,6 +1498,14 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
         const perDoorAmt = roundMoney(sendAmt / doorCount);
         if (num.length === 3 && threeTop.length === 3 && threeTopPerms.includes(num)) {
           claimHits.push({ sentAmount: perDoorAmt, claimRate: rates.threeStraight, matchType: '3 ตัวท้าย (ชุดกลับล้วน)', checkNums: [threeTop, num] });
+        }
+      } else if (ch === 'three_four_times') {
+        if (num.length === 3 && fourTimesPrizes.length > 0) {
+          for (const p of fourTimesPrizes) {
+            if (p.num === num) {
+              claimHits.push({ sentAmount: sendAmt, claimRate: rates.threeFourTimes, matchType: `3 ตัว 4 ครั้ง (${p.label})`, checkNums: [p.num] });
+            }
+          }
         }
       } else if (ch === 'two_top') {
         if (num.length === 2 && twoTop.length === 2 && num === twoTop) {

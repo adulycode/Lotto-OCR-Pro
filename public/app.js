@@ -2966,6 +2966,10 @@ function buildLayoffTypeSummary(item) {
       parts.push(`ท้ายกลับ ${item.threeTailPermAmt.toLocaleString()}฿`);
       badges.push(`<span class="badge-50" style="font-size:11px;padding:2px 6px;">ท้ายกลับ ${item.threeTailPermAmt.toLocaleString()}฿</span>`);
     }
+    if ((item.threeFourTimesAmt || 0) > 0) {
+      parts.push(`4 ครั้ง ${item.threeFourTimesAmt.toLocaleString()}฿`);
+      badges.push(`<span class="layoff-ch-badge ch-three-four-times" style="font-size:11px;padding:2px 6px;">4 ครั้ง ${item.threeFourTimesAmt.toLocaleString()}฿</span>`);
+    }
     if (parts.length === 0) {
       parts.push('3 ตัวเต็ง');
       badges.push(`<span class="badge-100" style="font-size:11px;padding:2px 6px;">3 ตัวเต็ง</span>`);
@@ -2988,9 +2992,10 @@ const LAYOFF_CHANNEL_ORDER = {
   three_tail: 7,
   three_toad_tail: 8,
   three_tail_perm: 9,
-  two_top: 10,
-  two_bottom: 11,
-  two_perm: 12
+  three_four_times: 10,
+  two_top: 11,
+  two_bottom: 12,
+  two_perm: 13
 };
 
 function getLayoffChannelBadgeClass(betChannel) {
@@ -3000,6 +3005,7 @@ function getLayoffChannelBadgeClass(betChannel) {
   if (betChannel === 'three_toad') return 'ch-three-toad';
   if (betChannel === 'three_head' || betChannel === 'three_toad_head') return 'ch-three-head';
   if (betChannel === 'three_tail' || betChannel === 'three_toad_tail') return 'ch-three-tail';
+  if (betChannel === 'three_four_times') return 'ch-three-four-times';
   return 'ch-perm';
 }
 
@@ -3114,6 +3120,7 @@ function setLayoffChannelFilter(chMode) {
   document.getElementById('btnLayoffChThreeStraight')?.classList.toggle('active', layoffChannelFilter === 'three_straight');
   document.getElementById('btnLayoffChThreeHead')?.classList.toggle('active', layoffChannelFilter === 'three_head');
   document.getElementById('btnLayoffChThreeTail')?.classList.toggle('active', layoffChannelFilter === 'three_tail');
+  document.getElementById('btnLayoffChThreeFourTimes')?.classList.toggle('active', layoffChannelFilter === 'three_four_times');
   document.getElementById('btnLayoffChThreeToad')?.classList.toggle('active', layoffChannelFilter === 'three_toad');
   document.getElementById('btnLayoffChPerm')?.classList.toggle('active', layoffChannelFilter === 'perm');
   renderLayoffBuilder();
@@ -3467,6 +3474,8 @@ function renderLayoffBuilder() {
             sideBadgeHtml = `<span class="layoff-ch-badge ch-three-head">หัว</span>`;
           } else if (row.betChannel === 'three_tail' || row.betChannel === 'three_toad_tail' || row.betChannel === 'three_tail_perm') {
             sideBadgeHtml = `<span class="layoff-ch-badge ch-three-tail">ท้าย</span>`;
+          } else if (row.betChannel === 'three_four_times') {
+            sideBadgeHtml = `<span class="layoff-ch-badge ch-three-four-times">4 ครั้ง</span>`;
           } else if (row.betChannel === 'two_top') {
             sideBadgeHtml = `<span class="layoff-ch-badge ch-two-top">บน</span>`;
           } else if (row.betChannel === 'two_bottom') {
@@ -3955,6 +3964,7 @@ function getDealerPdfChannelLabel(row) {
   if (ch === 'three_tail') return 'เต็งท้าย';
   if (ch === 'three_toad_tail') return 'โต๊ดท้าย';
   if (ch === 'three_tail_perm') return row.channelLabel || 'ท้ายกลับ';
+  if (ch === 'three_four_times') return '4 ครั้ง';
   return normalizeDealerPdfText(row.channelLabel || '');
 }
 
@@ -3971,6 +3981,9 @@ function resolveDealerRowHeadTail(r) {
   }
   const ch = String(r.betChannel || '').trim();
   const descNorm = `${ch} ${r.channelLabel || ''} ${r.typeDesc || ''}`;
+  if (ch === 'three_four_times' || /4\s*ครั้ง|สี่\s*ครั้ง/.test(descNorm)) {
+    return { scope: 'four_times', headAmt: 0, tailAmt: 0 };
+  }
   let scope = 'both';
   if (
     ch === 'three_head' ||
@@ -5749,6 +5762,7 @@ function formatEchoCategoryTagClient(item) {
   if (hint === '2_bottom') return '2ล่าง';
   if (hint === '3_head') return 'หัว1';
   if (hint === '3_tail') return 'ท้าย1';
+  if (hint === '3_four_times') return '4ครั้ง';
   if (hint === '3_toad_head') return 'โต๊ดหัว';
   if (hint === '3_toad_tail') return 'โต๊ดท้าย';
   if (hint === '3_toad') return 'โต๊ด';
@@ -6213,7 +6227,9 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
           ? 'หัวที่ 1'
           : colHint === '3_tail'
             ? 'ท้ายที่ 1'
-            : colHint === '3_toad_head'
+            : colHint === '3_four_times'
+              ? '4 ครั้ง'
+              : colHint === '3_toad_head'
               ? 'โต๊ดหัว'
               : colHint === '3_toad_tail'
                 ? 'โต๊ดท้าย'
@@ -6322,6 +6338,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
         { val: '3_top', hdr: 'ห.ท.1', label: 'ห.ท. (หัว-ท้าย)' },
         { val: '3_head', hdr: 'หัวที่ 1', label: 'หัวที่ 1 (ล้วน)' },
         { val: '3_tail', hdr: 'ท้ายที่ 1', label: 'ท้ายที่ 1 (ล้วน)' },
+        { val: '3_four_times', hdr: '4 ครั้ง', label: '4 ครั้ง (หน้า-หลัง)' },
         { val: '3_toad', hdr: 'โต๊ด ห.ท.1', label: 'โต๊ด ห.ท.' },
         { val: '3_toad_head', hdr: 'โต๊ดหัว', label: 'โต๊ดหัวล้วน' },
         { val: '3_toad_tail', hdr: 'โต๊ดท้าย', label: 'โต๊ดท้ายล้วน' },
@@ -6726,6 +6743,7 @@ async function onChangeColumnCategory(colNum, newHint) {
     '3_top': 'ห.ท.1',
     '3_head': 'หัวที่ 1',
     '3_tail': 'ท้ายที่ 1',
+    '3_four_times': '4 ครั้ง',
     '3_toad': 'โต๊ด ห.ท.1',
     '3_toad_head': 'โต๊ดหัว',
     '3_toad_tail': 'โต๊ดท้าย',
@@ -8886,7 +8904,7 @@ function renderWinnersTab() {
 
   const kpiCnt = document.getElementById('winKpiTicketCount');
   if (kpiCnt) {
-    const rates = wc.payoutRates || appState.settings?.payoutRates || { threeStraight: 550, threeToad: 110, twoTop: 65, twoBottom: 65 };
+    const rates = wc.payoutRates || appState.settings?.payoutRates || { threeStraight: 550, threeToad: 110, threeFourTimes: 125, twoTop: 65, twoBottom: 65 };
     kpiCnt.textContent = `${tickets.length} รายการ`;
     document.getElementById('winKpiRunnerCount').textContent = `จากเด็กโพย ${runners.length} คน`;
     document.getElementById('winKpiTotalPayout').textContent = `${(fin.totalCustomerPayout || 0).toLocaleString()} ฿`;
@@ -8898,7 +8916,7 @@ function renderWinnersTab() {
     document.getElementById('winKpiNetOutPocket').textContent = `${(fin.netOutOfPocketPayout || 0).toLocaleString()} ฿`;
     const ratesEl = document.getElementById('winKpiTierRates');
     if (ratesEl) {
-      ratesEl.textContent = `เรทจ่าย: 3 ตัวตรง×${rates.threeStraight ?? 550} (หท 50/50) | โต๊ด×${rates.threeToad ?? 110} | 2 ตัวบน×${rates.twoTop ?? 65} ล่าง×${rates.twoBottom ?? 65}`;
+      ratesEl.textContent = `เรทจ่าย: 3 ตัวตรง×${rates.threeStraight ?? 550} (หท 50/50) | โต๊ด×${rates.threeToad ?? 110} | 4 ครั้ง×${rates.threeFourTimes ?? 125} | 2 ตัวบน×${rates.twoTop ?? 65} ล่าง×${rates.twoBottom ?? 65}`;
     }
   }
 
@@ -9669,6 +9687,9 @@ function populateSettingsForm() {
   if (document.getElementById('settingRate3Straight')) {
     document.getElementById('settingRate3Straight').value = rates.threeStraight ?? 550;
     document.getElementById('settingRate3Toad').value = rates.threeToad ?? 110;
+    if (document.getElementById('settingRate3FourTimes')) {
+      document.getElementById('settingRate3FourTimes').value = rates.threeFourTimes ?? 125;
+    }
     document.getElementById('settingRate2Top').value = rates.twoTop ?? 65;
     document.getElementById('settingRate2Bottom').value = rates.twoBottom ?? 65;
   }
@@ -9746,6 +9767,7 @@ async function saveSettingsFromForm() {
     payoutRates: {
       threeStraight: Math.max(1, Number(document.getElementById('settingRate3Straight')?.value) || 550),
       threeToad: Math.max(1, Number(document.getElementById('settingRate3Toad')?.value) || 110),
+      threeFourTimes: Math.max(1, Number(document.getElementById('settingRate3FourTimes')?.value) || 125),
       twoTop: Math.max(1, Number(document.getElementById('settingRate2Top')?.value) || 65),
       twoBottom: Math.max(1, Number(document.getElementById('settingRate2Bottom')?.value) || 65)
     },

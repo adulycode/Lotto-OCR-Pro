@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261217_129" />
+  <link rel="stylesheet" href="/styles.css?v=20261217_130" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -552,6 +552,7 @@
                 <button class="chip" id="btnLayoffChThreeStraight" onclick="setLayoffChannelFilter('three_straight')">3 ตัวเต็ง (หท)</button>
                 <button class="chip" id="btnLayoffChThreeHead" onclick="setLayoffChannelFilter('three_head')">3 ตัวหัวที่ 1</button>
                 <button class="chip" id="btnLayoffChThreeTail" onclick="setLayoffChannelFilter('three_tail')">3 ตัวท้ายที่ 1</button>
+                <button class="chip" id="btnLayoffChThreeFourTimes" onclick="setLayoffChannelFilter('three_four_times')">3 ตัว 4 ครั้ง</button>
                 <button class="chip" id="btnLayoffChThreeToad" onclick="setLayoffChannelFilter('three_toad')">3 ตัวโต๊ด</button>
                 <button class="chip" id="btnLayoffChPerm" onclick="setLayoffChannelFilter('perm')">ชุดกลับ</button>
               </div>
@@ -1263,6 +1264,10 @@
                 <div class="form-group">
                   <label>3 ตัวโต๊ด (บาทละ):</label>
                   <input type="number" id="settingRate3Toad" class="input" min="1" step="1" value="110" />
+                </div>
+                <div class="form-group">
+                  <label>3 ตัว 4 ครั้ง (หน้า-หลัง บาทละ):</label>
+                  <input type="number" id="settingRate3FourTimes" class="input" min="1" step="1" value="125" />
                 </div>
                 <div class="form-group">
                   <label>2 ตัวบน (บาทละ):</label>
@@ -2174,6 +2179,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261217_129"></script>
+  <script src="/app.js?v=20261217_130"></script>
 </body>
 </html>

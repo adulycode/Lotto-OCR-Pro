@@ -27,6 +27,7 @@ const LOTTERY_OCR_SYSTEM_PROMPT = `คุณคือระบบ AI OCR ผู�
    - "หท" / "หท1" / "ห.ท." / "ห.ท.1" / "หัว-ท้าย" / "หัวท้าย" / "หัวท้ายที่ 1" / "บน" = เลข 3 ตัว **หัว-ท้าย (50/50)** (ตรง / ตรง×โต๊ด / ชุดกลับ ×6, ×3; ระบบแบ่ง 50/50 ระหว่าง 3 ตัวหัวและ 3 ตัวท้ายของรางวัลที่ 1) -> ตั้งค่า categoryHint = "3_top"
    - "หัวที่ 1" / "หัวที่1" / "หัว" / "3 ตัวหัว" (ที่ไม่ได้เขียนว่า ท้าย หรือ หท) = เลข 3 ตัว **หัวรางวัลที่ 1 ล้วน (100% ฝั่งหัวเท่านั้น)** -> ตั้งค่า categoryHint = "3_head"
    - "ท้ายที่ 1" / "ท้ายที่1" / "ท้าย" / "3 ตัวท้าย" (ที่ไม่ได้เขียนว่า หัว หรือ หท) = เลข 3 ตัว **ท้ายรางวัลที่ 1 ล้วน (100% ฝั่งท้ายเท่านั้น)** -> ตั้งค่า categoryHint = "3_tail"
+   - "4 ครั้ง" / "4ครั้ง" / "สี่ครั้ง" / "4 ค." = เลข 3 ตัว **4 ครั้ง (แทงตรงไม่มีกลับ เทียบ 3 ตัวหน้า 2 รางวัล + 3 ตัวหลัง 2 รางวัล)** -> ตั้งค่า categoryHint = "3_four_times"
    - "โต๊ด ห.ท.ที่ 1" / "โต๊ด หท1" / "โต๊ด หท" / "โต๊ด" = เลข 3 ตัวโต๊ด (หัว-ท้าย 50/50) -> ตั้งค่า categoryHint = "3_toad" (สำคัญมาก: หากเขียนเลข 3 ตัวในคอลัมน์ที่หัวตารางเขียนว่า "โต๊ด" และมียอดเงินตัวเดียว เช่น "213 = 132" หรือ "958 = 80" ยอดนั้นคือ 3 ตัวโต๊ด ไม่ใช่ 3 ตัวตรง!)
    - "โต๊ดหัว" / "โต๊ดหัวที่ 1" = เลข 3 ตัวโต๊ด **ฝั่งหัวล้วน (100%)** -> ตั้งค่า categoryHint = "3_toad_head"
    - "โต๊ดท้าย" / "โต๊ดท้ายที่ 1" = เลข 3 ตัวโต๊ด **ฝั่งท้ายล้วน (100%)** -> ตั้งค่า categoryHint = "3_toad_tail"
@@ -130,10 +131,10 @@ const RESPONSE_SCHEMA = {
         type: 'OBJECT',
         properties: {
           col: { type: 'INTEGER', description: 'หมายเลขคอลัมน์ 1..10' },
-          colHeader: { type: 'STRING', description: 'ข้อความหัวคอลัมน์ เช่น ห.ท.1, หัวที่ 1, ท้ายที่ 1, โต๊ด ห.ท.1, ล.บ, 2 ล่าง' },
+          colHeader: { type: 'STRING', description: 'ข้อความหัวคอลัมน์ เช่น ห.ท.1, หัวที่ 1, ท้ายที่ 1, 4 ครั้ง, โต๊ด ห.ท.1, ล.บ, 2 ล่าง' },
           categoryHint: {
             type: 'STRING',
-            description: '3_top | 3_head | 3_tail | 3_toad | 3_toad_head | 3_toad_tail | 2_top | 2_bottom | 2_bottom_top'
+            description: '3_top | 3_head | 3_tail | 3_four_times | 3_toad | 3_toad_head | 3_toad_tail | 2_top | 2_bottom | 2_bottom_top'
           }
         },
         required: ['col', 'categoryHint']
@@ -389,6 +390,7 @@ function applyLearnedCorrectionsToRow(item, learnedRules = [], customerName = ''
 function inferCategoryHint(item = {}) {
   const rawHint = String(item.categoryHint || '').trim();
   const header = String(item.colHeader || '').trim();
+  if (rawHint === '3_four_times' || /4\s*ครั้ง|สี่\s*ครั้ง|4\s*ค\.?$/.test(header)) return '3_four_times';
   if (rawHint === '3_toad' || /โต๊ด/.test(header)) return '3_toad';
   if (rawHint === '2_top_bottom' || rawHint === '2_top_bottom_split' || /บ[\.\-\s]?ล|บน[\.\-\s]?ล่าง/.test(header)) return '2_top_bottom';
   if (rawHint === '2_bottom_top' || rawHint === '2_bottom_top_split' || /ล[\.\-\s]?บ|ล่าง[\.\-\s]?บน|ลบ/.test(header)) return '2_bottom_top';

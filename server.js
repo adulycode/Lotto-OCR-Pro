@@ -348,7 +348,7 @@ function sanitizeSettings(s = {}) {
       ? Math.max(0, Math.min(7, Math.round(Number(s.autoOpenDrawDaysAfter))))
       : 2,
     expectedBankReceiverName: String(s.expectedBankReceiverName || '').trim(),
-    payoutRates: s.payoutRates || { threeStraight: 550, threeToad: 110, twoTop: 65, twoBottom: 65 },
+    payoutRates: s.payoutRates || { threeStraight: 550, threeToad: 110, threeFourTimes: 125, twoTop: 65, twoBottom: 65 },
     riskLimits: s.riskLimits || { threeStraight: 100, threeToad: 100, threePerm: 132, twoTop: 30, twoBottom: 100 },
     hasGeminiApiKey: Boolean(effectiveGeminiKey),
     geminiApiKeyMasked: effectiveGeminiKey
@@ -540,6 +540,7 @@ function formatEchoCategoryTag(item) {
   if (hint === '2_bottom') return '2ล่าง';
   if (hint === '3_head') return 'หัว1';
   if (hint === '3_tail') return 'ท้าย1';
+  if (hint === '3_four_times') return '4ครั้ง';
   if (hint === '3_toad_head') return 'โต๊ดหัว';
   if (hint === '3_toad_tail') return 'โต๊ดท้าย';
   if (hint === '3_toad') return 'โต๊ด';
@@ -1443,6 +1444,7 @@ function buildInitialDb() {
     payoutRates: {
       threeStraight: 550,
       threeToad: 110,
+      threeFourTimes: 125,
       twoTop: 65,
       twoBottom: 65
     },
@@ -4419,7 +4421,7 @@ const server = http.createServer(async (req, res) => {
         };
 
         if (body.payoutRates && typeof body.payoutRates === 'object') {
-          const safeRates = sanitizeNumericMap(body.payoutRates, ['threeStraight', 'threeToad', 'twoTop', 'twoBottom'], { min: 1, max: 100000 });
+          const safeRates = sanitizeNumericMap(body.payoutRates, ['threeStraight', 'threeToad', 'threeFourTimes', 'twoTop', 'twoBottom'], { min: 1, max: 100000 });
           if (Object.keys(safeRates).length > 0) {
             db.settings.payoutRates = {
               ...(db.settings.payoutRates || {}),
@@ -4933,7 +4935,7 @@ const server = http.createServer(async (req, res) => {
         s.expectedBankReceiverName = body.expectedBankReceiverName.trim().slice(0, 120);
       }
       if (body.payoutRates && typeof body.payoutRates === 'object') {
-        const safeRates = sanitizeNumericMap(body.payoutRates, ['threeStraight', 'threeToad', 'twoTop', 'twoBottom'], { min: 1, max: 100000 });
+        const safeRates = sanitizeNumericMap(body.payoutRates, ['threeStraight', 'threeToad', 'threeFourTimes', 'twoTop', 'twoBottom'], { min: 1, max: 100000 });
         if (Object.keys(safeRates).length > 0) {
           s.payoutRates = { ...(s.payoutRates || {}), ...safeRates };
         }
@@ -5909,7 +5911,7 @@ const server = http.createServer(async (req, res) => {
         db.settings.geminiModel = body.geminiModel.trim();
       }
       if (body.payoutRates && typeof body.payoutRates === 'object') {
-        const safeRates = sanitizeNumericMap(body.payoutRates, ['threeStraight', 'threeToad', 'twoTop', 'twoBottom'], { min: 1, max: 100000 });
+        const safeRates = sanitizeNumericMap(body.payoutRates, ['threeStraight', 'threeToad', 'threeFourTimes', 'twoTop', 'twoBottom'], { min: 1, max: 100000 });
         if (Object.keys(safeRates).length > 0) {
           db.settings.payoutRates = {
             ...(db.settings.payoutRates || {}),
