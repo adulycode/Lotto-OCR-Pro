@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261217_128" />
+  <link rel="stylesheet" href="/styles.css?v=20261217_129" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -981,42 +981,33 @@
 
         <div id="winDrawStatusBanner" class="validation-banner warn hidden" style="margin-bottom:12px;"></div>
 
-        <div class="glo-result-board">
-          <div class="glo-first-section">
-            <label class="glo-label" for="winFirstPrizeInput">รางวัลที่ 1</label>
-            <input type="text" id="winFirstPrizeInput" class="glo-digit-input glo-first-input" inputmode="numeric" autocomplete="off" size="6" maxlength="6" placeholder="------" oninput="onFirstPrizeInput(this)" onkeydown="if(event.key==='Enter')saveManualWinningResult()" />
+        <div class="glo-row-bar">
+          <div class="glo-row-field">
+            <label class="small-label" for="winFirstPrizeInput">รางวัลที่ 1 (6 หลัก):</label>
+            <input type="text" id="winFirstPrizeInput" class="input glo-row-input" style="color:var(--gold);" inputmode="numeric" autocomplete="off" size="6" maxlength="6" placeholder="------" oninput="onFirstPrizeInput(this)" onkeydown="if(event.key==='Enter')saveManualWinningResult()" />
           </div>
-
-          <div class="glo-lower-grid">
-            <div class="glo-three-col">
-              <div class="glo-group">
-                <div class="glo-label">3 ตัวหน้า</div>
-                <div class="glo-pair-box">
-                  <input type="text" id="winThreeFront1Input" class="glo-pair-input" aria-label="3 ตัวหน้า รางวัลที่ 1" inputmode="numeric" autocomplete="off" size="3" maxlength="3" placeholder="---" oninput="onWinningDigitInput(this, 3)" onkeydown="if(event.key==='Enter')saveManualWinningResult()" />
-                  <span class="glo-pair-divider" aria-hidden="true"></span>
-                  <input type="text" id="winThreeFront2Input" class="glo-pair-input" aria-label="3 ตัวหน้า รางวัลที่ 2" inputmode="numeric" autocomplete="off" size="3" maxlength="3" placeholder="---" oninput="onWinningDigitInput(this, 3)" onkeydown="if(event.key==='Enter')saveManualWinningResult()" />
-                </div>
-              </div>
-
-              <div class="glo-group">
-                <div class="glo-label">3 ตัวหลัง</div>
-                <div class="glo-pair-box">
-                  <input type="text" id="winThreeBack1Input" class="glo-pair-input" aria-label="3 ตัวหลัง รางวัลที่ 1" inputmode="numeric" autocomplete="off" size="3" maxlength="3" placeholder="---" oninput="onWinningDigitInput(this, 3)" onkeydown="if(event.key==='Enter')saveManualWinningResult()" />
-                  <span class="glo-pair-divider" aria-hidden="true"></span>
-                  <input type="text" id="winThreeBack2Input" class="glo-pair-input" aria-label="3 ตัวหลัง รางวัลที่ 2" inputmode="numeric" autocomplete="off" size="3" maxlength="3" placeholder="---" oninput="onWinningDigitInput(this, 3)" onkeydown="if(event.key==='Enter')saveManualWinningResult()" />
-                </div>
-              </div>
-            </div>
-
-            <div class="glo-last2-col">
-              <label class="glo-label" for="winTwoBottomInput">เลขท้าย 2 ตัว</label>
-              <input type="text" id="winTwoBottomInput" class="glo-digit-input glo-last2-input" inputmode="numeric" autocomplete="off" size="2" maxlength="2" placeholder="--" oninput="onWinningDigitInput(this, 2)" onkeydown="if(event.key==='Enter')saveManualWinningResult()" />
+          <div class="glo-row-field">
+            <label class="small-label" for="winThreeFront1Input">3 ตัวหน้า (2 รางวัล):</label>
+            <div class="glo-row-pair">
+              <input type="text" id="winThreeFront1Input" class="glo-row-pair-input" style="color:var(--info);" aria-label="3 ตัวหน้า รางวัลที่ 1" inputmode="numeric" autocomplete="off" size="3" maxlength="3" placeholder="---" oninput="onWinningDigitInput(this, 3)" onkeydown="if(event.key==='Enter')saveManualWinningResult()" />
+              <span class="glo-row-pair-sep" aria-hidden="true"></span>
+              <input type="text" id="winThreeFront2Input" class="glo-row-pair-input" style="color:var(--info);" aria-label="3 ตัวหน้า รางวัลที่ 2" inputmode="numeric" autocomplete="off" size="3" maxlength="3" placeholder="---" oninput="onWinningDigitInput(this, 3)" onkeydown="if(event.key==='Enter')saveManualWinningResult()" />
             </div>
           </div>
-
-          <div class="glo-board-footer">
-            <span class="glo-board-hint">ระบบคำนวณ 3 ตัวหัว / 3 ตัวท้าย / 2 ตัวบน จากรางวัลที่ 1 ให้อัตโนมัติ</span>
-            <button type="button" id="btnSaveManualWin" class="btn btn-success" onclick="saveManualWinningResult()">
+          <div class="glo-row-field">
+            <label class="small-label" for="winThreeBack1Input">3 ตัวหลัง (2 รางวัล):</label>
+            <div class="glo-row-pair">
+              <input type="text" id="winThreeBack1Input" class="glo-row-pair-input" style="color:var(--success);" aria-label="3 ตัวหลัง รางวัลที่ 1" inputmode="numeric" autocomplete="off" size="3" maxlength="3" placeholder="---" oninput="onWinningDigitInput(this, 3)" onkeydown="if(event.key==='Enter')saveManualWinningResult()" />
+              <span class="glo-row-pair-sep" aria-hidden="true"></span>
+              <input type="text" id="winThreeBack2Input" class="glo-row-pair-input" style="color:var(--success);" aria-label="3 ตัวหลัง รางวัลที่ 2" inputmode="numeric" autocomplete="off" size="3" maxlength="3" placeholder="---" oninput="onWinningDigitInput(this, 3)" onkeydown="if(event.key==='Enter')saveManualWinningResult()" />
+            </div>
+          </div>
+          <div class="glo-row-field">
+            <label class="small-label" for="winTwoBottomInput">เลขท้าย 2 ตัว:</label>
+            <input type="text" id="winTwoBottomInput" class="input glo-row-input" style="color:var(--primary);" inputmode="numeric" autocomplete="off" size="2" maxlength="2" placeholder="--" oninput="onWinningDigitInput(this, 2)" onkeydown="if(event.key==='Enter')saveManualWinningResult()" />
+          </div>
+          <div class="glo-row-field glo-row-action">
+            <button type="button" id="btnSaveManualWin" class="btn btn-success" style="width:100%;height:40px;" onclick="saveManualWinningResult()">
               🔍 คำนวณตรวจคนถูกทันที
             </button>
           </div>
@@ -2183,6 +2174,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261217_128"></script>
+  <script src="/app.js?v=20261217_129"></script>
 </body>
 </html>
