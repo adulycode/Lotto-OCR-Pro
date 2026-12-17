@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261217_131" />
+  <link rel="stylesheet" href="/styles.css?v=20261217_132" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -1716,6 +1716,24 @@
         <button class="btn btn-ghost btn-sm" onclick="closeNewDrawModal()">✕ ปิด</button>
       </div>
 
+      <div id="rescheduleCurrentDrawBox" style="padding:12px 14px;margin-bottom:14px;border-radius:12px;background:var(--warning-soft);border:1px solid var(--border);display:flex;flex-direction:column;gap:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:13.5px;color:var(--text-main);">📅 เลื่อนวันหวยออกของงวดที่กำลังดูอยู่: <span id="rescheduleCurrentDrawLabel" style="color:var(--warning);">-</span></strong>
+          <span class="text-muted" style="font-size:11.5px;">โพย ตัดยอด เลขอั้น และสลิปโอนทั้งหมดจะยังอยู่ครบ</span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;">
+          <div style="width:155px;">
+            <label class="small-label" for="rescheduleDrawDateInput">วันที่ออกรางวัลใหม่:</label>
+            <input type="date" id="rescheduleDrawDateInput" class="input" oninput="onRescheduleDrawDateChange(this.value)" />
+          </div>
+          <div style="flex:1;min-width:180px;">
+            <label class="small-label" for="rescheduleDrawTitleInput">ชื่องวดใหม่ (ปรับอัตโนมัติตามวัน):</label>
+            <input type="text" id="rescheduleDrawTitleInput" class="input" placeholder="เช่น งวดวันที่ 17 ธ.ค. 2569" />
+          </div>
+          <button type="button" id="btnRescheduleCurrentDraw" class="btn btn-primary" onclick="rescheduleCurrentDraw()">📅 เลื่อนวันหวยออก</button>
+        </div>
+      </div>
+
       <div id="upcomingGloDrawsList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;max-height:420px;overflow-y:auto;padding-right:4px;"></div>
 
       <div style="padding-top:12px;border-top:1px solid var(--border);display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;">
@@ -2179,6 +2197,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261217_131"></script>
+  <script src="/app.js?v=20261217_132"></script>
 </body>
 </html>

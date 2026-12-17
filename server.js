@@ -3937,6 +3937,45 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, currentDrawId: targetDraw.id });
       }
 
+      if (body.action === 'reschedule') {
+        const targetId = String(body.drawId || db.currentDrawId || '').trim();
+        const targetDraw = (db.draws || []).find(d => d.id === targetId);
+        if (!targetDraw) {
+          return sendJson(res, 404, { ok: false, error: 'ไม่พบงวดหวยที่ต้องการเลื่อนวัน' });
+        }
+        const newDrawDate = String(body.drawDate || '').trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(newDrawDate)) {
+          return sendJson(res, 400, { ok: false, error: 'กรุณาระบุวันที่ออกรางวัลใหม่ให้ถูกต้อง (YYYY-MM-DD)' });
+        }
+        const conflictDraw = (db.draws || []).find(d => d.id !== targetDraw.id && d.drawDate === newDrawDate);
+        if (conflictDraw) {
+          return sendJson(res, 400, { ok: false, error: `มีงวด "${conflictDraw.title}" (${newDrawDate}) อยู่ในระบบแล้ว` });
+        }
+
+        const thaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+        const [yy, mm, dd] = newDrawDate.split('-').map(Number);
+        const autoTitle = `งวดวันที่ ${dd} ${thaiMonths[(mm - 1) % 12]} ${yy + 543}`;
+        const newTitle = String(body.title || '').trim().slice(0, 120) || autoTitle;
+
+        const oldTitle = targetDraw.title;
+        const oldDate = targetDraw.drawDate;
+        targetDraw.drawDate = newDrawDate;
+        targetDraw.title = newTitle;
+        if (targetDraw.winningResult && targetDraw.winningResult.drawDate === oldDate) {
+          targetDraw.winningResult.drawDate = newDrawDate;
+        }
+        normalizeDrawsList(db.draws);
+        appendAuditLog(
+          db,
+          getActorFromReq(req, body),
+          'เลื่อนวันหวยออก',
+          `เลื่อนงวด "${oldTitle}" (${oldDate}) ➔ "${newTitle}" (${newDrawDate})`
+        );
+        saveDb(db);
+        broadcastSseEvent('state_updated', { source: 'draw_reschedule', drawId: targetDraw.id });
+        return sendJson(res, 200, { ok: true, draw: targetDraw });
+      }
+
       const title = String(body.title || 'งวดใหม่').trim().slice(0, 120) || 'งวดใหม่';
       const rawDrawDate = String(body.drawDate || '').trim();
       const drawDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDrawDate)

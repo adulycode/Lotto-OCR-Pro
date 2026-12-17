@@ -896,7 +896,69 @@ function openNewDrawModal() {
     })
     .join('');
 
+  const curDraw = appState.currentDraw;
+  const resBox = document.getElementById('rescheduleCurrentDrawBox');
+  if (resBox && curDraw) {
+    resBox.classList.remove('hidden');
+    const lblEl = document.getElementById('rescheduleCurrentDrawLabel');
+    const dateEl = document.getElementById('rescheduleDrawDateInput');
+    const titleEl = document.getElementById('rescheduleDrawTitleInput');
+    if (lblEl) lblEl.textContent = `${curDraw.title || ''} (${curDraw.drawDate || '-'})`;
+    if (dateEl) dateEl.value = curDraw.drawDate || '';
+    if (titleEl) titleEl.value = curDraw.title || '';
+  } else if (resBox) {
+    resBox.classList.add('hidden');
+  }
+
   modal.classList.remove('hidden');
+}
+
+function formatThaiDrawTitleFromYmd(ymd) {
+  const m = String(ymd || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  const thaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+  return `งวดวันที่ ${Number(m[3])} ${thaiMonths[(Number(m[2]) - 1) % 12]} ${Number(m[1]) + 543}`;
+}
+
+function onRescheduleDrawDateChange(val) {
+  const titleEl = document.getElementById('rescheduleDrawTitleInput');
+  const autoTitle = formatThaiDrawTitleFromYmd(val);
+  if (titleEl && autoTitle) titleEl.value = autoTitle;
+}
+
+async function rescheduleCurrentDraw() {
+  const curDraw = appState.currentDraw;
+  if (!curDraw) return;
+  const drawDate = (document.getElementById('rescheduleDrawDateInput')?.value || '').trim();
+  const title = (document.getElementById('rescheduleDrawTitleInput')?.value || '').trim();
+  if (!drawDate) {
+    showToast('⚠️ กรุณาเลือกวันที่ออกรางวัลใหม่');
+    return;
+  }
+  const btn = document.getElementById('btnRescheduleCurrentDraw');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/draws', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'reschedule',
+        drawId: curDraw.id,
+        drawDate,
+        title
+      })
+    });
+    if (!res.ok) {
+      showToast(`❌ ${await readApiError(res, 'ไม่สามารถเลื่อนวันหวยออกได้')}`);
+      return;
+    }
+    const data = await res.json();
+    closeNewDrawModal();
+    await fetchAppState(curDraw.id);
+    showToast(`✅ เลื่อนวันหวยออกเป็น "${data.draw?.title || title}" เรียบร้อยแล้ว (ข้อมูลบิลทั้งหมดยังอยู่ครบ)`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function closeNewDrawModal() {
@@ -8951,8 +9013,8 @@ function renderWinnersTab() {
               <td>
                 ${
                   is100
-                    ? `<span class="badge-100">🟢 ส่งก่อนอั้น (100%)</span>`
-                    : `<span class="badge-50">🔒 ส่งหลังอั้น (${t.payoutPercent}%)</span>`
+                    ? `<span class="badge-100" title="ส่งก่อนอั้น จ่ายเต็ม 100%">100%</span>`
+                    : `<span class="badge-50" title="ส่งหลังอั้น จ่าย ${t.payoutPercent}%">${t.payoutPercent}%</span>`
                 }
               </td>
               <td class="num-col">×${t.effectiveRate.toLocaleString()}</td>
