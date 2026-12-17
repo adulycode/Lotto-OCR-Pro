@@ -1469,6 +1469,201 @@ function renderAntigravityStatusUi() {
       `;
     }
   }
+
+  const aiQueueOverlay = document.getElementById('aiQueueModalOverlay');
+  if (aiQueueOverlay && !aiQueueOverlay.classList.contains('hidden')) {
+    renderAiQueueModalContent();
+  }
+}
+
+function openAiQueueModal() {
+  const overlay = document.getElementById('aiQueueModalOverlay');
+  if (!overlay) return;
+  overlay.classList.remove('hidden');
+  renderAiQueueModalContent();
+  if (typeof fetchAppState === 'function') {
+    fetchAppState(appState?.currentDrawId || '').catch(() => {});
+  }
+}
+
+function closeAiQueueModal() {
+  const overlay = document.getElementById('aiQueueModalOverlay');
+  if (overlay) overlay.classList.add('hidden');
+}
+
+function formatAiQueueWaitTime(isoStr) {
+  if (!isoStr) return '-';
+  const ts = new Date(isoStr).getTime();
+  if (!Number.isFinite(ts)) return '-';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return `${diffSec} วิ`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} นาที`;
+  const hrs = Math.floor(diffMin / 60);
+  const mins = diffMin % 60;
+  return `${hrs} ชม. ${mins} น.`;
+}
+
+function renderAiQueueModalContent() {
+  const ag = appState?.antigravityStatus || {};
+  const items = Array.isArray(ag.pendingQueueItems) ? ag.pendingQueueItems : [];
+  const totalRemain = items.length || Number(ag.pendingQueueCount) || 0;
+  const runningCnt = items.length > 0 ? items.filter(i => i.queueState === 'running').length : (Number(ag.runningCount) || 0);
+  const queuedCnt = items.length > 0 ? items.filter(i => i.queueState === 'queued').length : (Number(ag.queuedGeminiCount) || 0);
+  const standbyCnt = items.length > 0
+    ? items.filter(i => i.queueState === 'backup_waiting' || i.queueState === 'stalled').length
+    : ((Number(ag.backupWaitingCount) || 0) + (Number(ag.stalledCount) || 0));
+
+  const subEl = document.getElementById('aiQueueModalSubtitle');
+  if (subEl) {
+    const engineLabel =
+      ag.activeEngine === 'gemini_api'
+        ? 'Gemini API หลัก'
+        : ag.activeEngine === 'antigravity_backup'
+          ? 'Antigravity Backup (สำรอง)'
+          : ag.online
+            ? 'Antigravity Agent'
+            : 'ไม่มี AI ออนไลน์';
+    subEl.textContent = `โหมดปัจจุบัน: ${engineLabel} • รับอ่านพร้อมกันสูงสุด ${ag.concurrency || 2} ใบ • เหลือทั้งหมด ${totalRemain} คิว`;
+  }
+
+  const summaryEl = document.getElementById('aiQueueSummaryBar');
+  if (summaryEl) {
+    summaryEl.innerHTML = `
+      <div class="ai-queue-stat is-running">
+        <span class="ai-queue-stat-num">${runningCnt}</span>
+        <span class="ai-queue-stat-lbl">กำลังอ่านตอนนี้</span>
+      </div>
+      <div class="ai-queue-stat is-queued">
+        <span class="ai-queue-stat-num">${queuedCnt}</span>
+        <span class="ai-queue-stat-lbl">รอคิว Gemini</span>
+      </div>
+      <div class="ai-queue-stat is-standby">
+        <span class="ai-queue-stat-num">${standbyCnt}</span>
+        <span class="ai-queue-stat-lbl">รอสำรอง / ค้าง</span>
+      </div>
+      <div class="ai-queue-stat is-total">
+        <span class="ai-queue-stat-num">${totalRemain}</span>
+        <span class="ai-queue-stat-lbl">เหลือทั้งหมด</span>
+      </div>
+    `;
+  }
+
+  const alertEl = document.getElementById('aiQueueAlertBox');
+  if (alertEl) {
+    const showAlert = Boolean(ag.lastGeminiError || ag.geminiApiExhausted || (standbyCnt > 0 && ag.hasApiKey));
+    if (!showAlert) {
+      alertEl.classList.add('hidden');
+      alertEl.innerHTML = '';
+    } else {
+      alertEl.classList.remove('hidden');
+      const errNote = ag.lastGeminiError
+        ? `<div class="ai-queue-alert-err">สาเหตุล่าสุด: ${escapeHtml(ag.lastGeminiError)}</div>`
+        : '';
+      const exhaustedNote = ag.geminiApiExhausted
+        ? `<div class="ai-queue-alert-err">โควต้า Gemini API ติดคูลดาวน์ชั่วคราว${ag.geminiExhaustedUntil ? ` (ถึง ${escapeHtml(formatThaiDateTime(ag.geminiExhaustedUntil))})` : ''}</div>`
+        : '';
+      const retryBtnHtml =
+        standbyCnt > 0 && ag.hasApiKey
+          ? `<button type="button" class="btn btn-primary btn-sm" id="btnRetryAllAiQueue" onclick="retryAllPendingAiQueue()">🔄 ส่งคิวที่ค้างให้ Gemini อ่านใหม่ (${standbyCnt} ใบ)</button>`
+          : '';
+      alertEl.innerHTML = `
+        <div class="ai-queue-alert-content">
+          <div>
+            <strong>${standbyCnt > 0 ? `⚠️ มีโพยค้างรอ AI สำรอง / ค้างคิว ${standbyCnt} ใบ` : '⚠️ แจ้งเตือนจาก Gemini API'}</strong>
+            ${exhaustedNote}${errNote}
+          </div>
+          ${retryBtnHtml}
+        </div>
+      `;
+    }
+  }
+
+  const listEl = document.getElementById('aiQueueListBody');
+  if (!listEl) return;
+  if (items.length === 0) {
+    listEl.innerHTML = `
+      <div class="ai-queue-empty">
+        <div style="font-size:28px;margin-bottom:6px;">✅</div>
+        <strong>ไม่มีคิวรออ่านตอนนี้ — AI อ่านครบทุกใบแล้ว</strong>
+        <div class="text-muted" style="font-size:12px;margin-top:4px;">เมื่อมีโพยรูปใหม่เข้ามาจาก LINE ระบบจะแสดงคิวกำลังอ่านและลำดับรอที่นี่แบบเรียลไทม์</div>
+      </div>
+    `;
+    return;
+  }
+
+  const badgeMap = {
+    running: { cls: 'running', text: '⚡ กำลังอ่านตอนนี้' },
+    queued: { cls: 'queued', text: '⏳ รอคิว Gemini' },
+    backup_waiting: { cls: 'backup', text: '🛡️ รอ AI สำรอง' },
+    stalled: { cls: 'stalled', text: '⚠️ ค้างคิว / รอกดอ่านใหม่' }
+  };
+
+  listEl.innerHTML = items
+    .map(item => {
+      const badge = badgeMap[item.queueState] || badgeMap.stalled;
+      const thumbHtml = item.imageUrl
+        ? `<img src="${escapeHtml(item.imageUrl)}" alt="โพย" class="ai-queue-thumb" loading="lazy" />`
+        : `<div class="ai-queue-thumb ai-queue-thumb-empty">🖼️</div>`;
+      const timeStr = item.queueState === 'running' && item.startedAt
+        ? `เริ่มอ่าน ${formatAiQueueWaitTime(item.startedAt)} ที่แล้ว`
+        : `ส่งเมื่อ ${formatThaiDateTime(item.createdAt)} (รอ ${formatAiQueueWaitTime(item.createdAt)})`;
+
+      return `
+        <div class="ai-queue-row" data-slip-id="${escapeHtml(item.slipId)}">
+          <div class="ai-queue-pos">#${item.queuePosition}</div>
+          ${thumbHtml}
+          <div class="ai-queue-info">
+            <div class="ai-queue-info-top">
+              <strong class="ai-queue-customer">${escapeHtml(item.customerName)}</strong>
+              <span class="ai-queue-badge ${badge.cls}">${badge.text}</span>
+            </div>
+            <div class="ai-queue-meta">
+              <span>${escapeHtml(item.title || `รอบที่ ${item.roundNumber || 1}`)}</span>
+              ${item.drawTitle ? `<span>• ${escapeHtml(item.drawTitle)}</span>` : ''}
+              <span>• ${escapeHtml(timeStr)}</span>
+            </div>
+          </div>
+          <div class="ai-queue-row-actions">
+            <button type="button" class="btn btn-outline btn-sm" onclick="openQueuedSlipInInspector('${escapeJsArg(item.slipId)}', '${escapeJsArg(item.drawId || '')}')">
+              👁️ เปิดดู/คีย์มือ
+            </button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+async function openQueuedSlipInInspector(slipId, drawId = '') {
+  closeAiQueueModal();
+  if (drawId && appState?.currentDrawId && drawId !== appState.currentDrawId) {
+    await onSwitchDraw(drawId);
+  }
+  switchTab('tab-inspector');
+  selectSlipForInspection(slipId);
+}
+
+async function retryAllPendingAiQueue() {
+  const btn = document.getElementById('btnRetryAllAiQueue');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/ai-queue/retry-all', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ไม่สามารถส่งคิวอ่านใหม่ได้'}`, 'error');
+      return;
+    }
+    await fetchAppState(appState?.currentDrawId || '');
+    renderAiQueueModalContent();
+    showToast(`🔄 ส่งโพยเข้าคิว Gemini ใหม่แล้ว ${data.retriedCount || 0} ใบ`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function setPermutationMode(mode) {

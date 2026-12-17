@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261217_122" />
+  <link rel="stylesheet" href="/styles.css?v=20261217_123" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -183,8 +183,8 @@
     <div class="app-workspace">
       <header id="workspaceTopbar" class="workspace-topbar no-print">
         <div class="workspace-topbar-left">
-          <div id="antigravityStatusSidebarPill" class="ai-robot-pill state-active" onclick="switchTab('tab-template'); switchSettingsSubTab('sub-ai');"
-            title="สถานะระบบ AI อ่านโพยอัตโนมัติ (คลิกเพื่อตั้งค่า)">
+          <div id="antigravityStatusSidebarPill" class="ai-robot-pill state-active" onclick="openAiQueueModal()"
+            title="คลิกเพื่อดูคิวงาน AI ปัจจุบัน (กำลังอ่านใบไหน / เหลือกี่คิว)">
             <div class="ai-robot-canvas-wrap">
               <canvas id="aiRobotPixelCanvas" width="32" height="32" class="ai-robot-canvas"></canvas>
             </div>
@@ -2100,7 +2100,28 @@
     </div>
   </div>
 
+  <!-- หน้าต่างแสดงคิวงาน AI อ่านโพยเรียลไทม์ -->
+  <div id="aiQueueModalOverlay" class="modal-overlay hidden no-print" onclick="closeAiQueueModal()">
+    <div class="modal-card ai-queue-modal" onclick="event.stopPropagation()">
+      <div class="card-header ai-queue-modal-header">
+        <div>
+          <h3>🤖 คิวงาน AI อ่านโพย (เรียลไทม์)</h3>
+          <p class="text-muted" id="aiQueueModalSubtitle" style="font-size:12px;">กำลังโหลดสถานะคิว...</p>
+        </div>
+        <div class="ai-queue-header-actions">
+          <button type="button" class="btn btn-outline btn-sm" onclick="closeAiQueueModal(); switchTab('tab-template'); switchSettingsSubTab('sub-ai');">
+            ⚙️ ตั้งค่า AI
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="closeAiQueueModal()">✕ ปิด</button>
+        </div>
+      </div>
+      <div id="aiQueueSummaryBar" class="ai-queue-summary-grid"></div>
+      <div id="aiQueueAlertBox" class="ai-queue-alert hidden"></div>
+      <div id="aiQueueListBody" class="ai-queue-list"></div>
+    </div>
+  </div>
+
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261217_122"></script>
+  <script src="/app.js?v=20261217_123"></script>
 </body>
 </html>

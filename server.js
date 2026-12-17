@@ -2092,7 +2092,83 @@ const MIME_TYPES = {
 
 const GEMINI_OCR_CONCURRENCY = 2;
 const geminiOcrQueue = [];
+const geminiOcrActive = new Map();
 let geminiOcrRunning = 0;
+
+function resolveSlipImageAbsPath(imageUrl) {
+  if (!imageUrl || typeof imageUrl !== 'string' || !imageUrl.startsWith('/uploads/')) return null;
+  const resolved = path.resolve(PUBLIC_DIR, imageUrl.replace(/^\/+/, ''));
+  if (!resolved.startsWith(UPLOADS_DIR + path.sep) || !fs.existsSync(resolved)) return null;
+  return resolved;
+}
+
+function buildAiQueueSnapshot(db) {
+  const drawTitleMap = new Map((db.draws || []).map(d => [d.id, d.title || d.id]));
+  const queuedOrderMap = new Map(geminiOcrQueue.map((q, idx) => [q.slipId, idx]));
+  const pendingSlips = (db.slips || []).filter(s => isPendingOcrStatus(s.status));
+
+  let runningCount = 0;
+  let queuedGeminiCount = 0;
+  let backupWaitingCount = 0;
+  let stalledCount = 0;
+
+  const rankOf = { running: 0, queued: 1, backup_waiting: 2, stalled: 3 };
+  const items = pendingSlips.map(s => {
+    const activeInfo = geminiOcrActive.get(s.id);
+    let queueState = 'stalled';
+    if (activeInfo) {
+      queueState = 'running';
+      runningCount += 1;
+    } else if (queuedOrderMap.has(s.id)) {
+      queueState = 'queued';
+      queuedGeminiCount += 1;
+    } else if (s.status === 'pending_antigravity') {
+      queueState = 'backup_waiting';
+      backupWaitingCount += 1;
+    } else {
+      queueState = 'stalled';
+      stalledCount += 1;
+    }
+
+    return {
+      slipId: s.id,
+      drawId: s.drawId || '',
+      drawTitle: drawTitleMap.get(s.drawId) || s.drawId || '',
+      customerName: s.customerName || 'ไม่ระบุชื่อ',
+      title: s.title || '',
+      roundNumber: s.roundNumber || 1,
+      createdAt: s.createdAt || null,
+      imageUrl: s.imageUrl || '',
+      status: s.status,
+      modelUsed: s.modelUsed || '',
+      queueState,
+      startedAt: activeInfo ? activeInfo.startedAt : null,
+      queueOrder: queuedOrderMap.has(s.id) ? queuedOrderMap.get(s.id) : 999999
+    };
+  });
+
+  items.sort((a, b) => {
+    const ra = rankOf[a.queueState] ?? 9;
+    const rb = rankOf[b.queueState] ?? 9;
+    if (ra !== rb) return ra - rb;
+    if (a.queueOrder !== b.queueOrder) return a.queueOrder - b.queueOrder;
+    return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+  });
+
+  items.forEach((item, idx) => {
+    item.queuePosition = idx + 1;
+    delete item.queueOrder;
+  });
+
+  return {
+    runningCount,
+    queuedGeminiCount,
+    backupWaitingCount,
+    stalledCount,
+    concurrency: GEMINI_OCR_CONCURRENCY,
+    items
+  };
+}
 
 async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
   try {
@@ -2272,9 +2348,12 @@ function drainGeminiOcrQueue() {
   while (geminiOcrRunning < GEMINI_OCR_CONCURRENCY && geminiOcrQueue.length > 0) {
     const task = geminiOcrQueue.shift();
     geminiOcrRunning += 1;
+    geminiOcrActive.set(task.slipId, { slipId: task.slipId, startedAt: new Date().toISOString() });
+    broadcastSseEvent('state_updated', { source: 'ocr_started', slipId: task.slipId });
     processBackgroundGeminiOcrTask(task)
       .catch(() => {})
       .finally(() => {
+        geminiOcrActive.delete(task.slipId);
         geminiOcrRunning -= 1;
         drainGeminiOcrQueue();
       });
@@ -2282,9 +2361,13 @@ function drainGeminiOcrQueue() {
 }
 
 function enqueueBackgroundGeminiOcr(slipId, imageAbsPath) {
-  if (!slipId || !imageAbsPath) return;
-  geminiOcrQueue.push({ slipId, imageAbsPath });
+  if (!slipId || !imageAbsPath) return false;
+  if (geminiOcrActive.has(slipId) || geminiOcrQueue.some(q => q.slipId === slipId)) {
+    return false;
+  }
+  geminiOcrQueue.push({ slipId, imageAbsPath, enqueuedAt: new Date().toISOString() });
   setImmediate(drainGeminiOcrQueue);
+  return true;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -2910,6 +2993,7 @@ const server = http.createServer(async (req, res) => {
 
       const sanitizedCurrentDraw = sanitizeDrawForUser(currentDraw);
       const sanitizedDraws = (db.draws || []).map(sanitizeDrawForUser);
+      const aiQueueSnap = canSeeSlips ? buildAiQueueSnapshot(db) : null;
 
       return sendJson(res, 200, {
         currentDrawId: currentDraw.id,
@@ -2928,7 +3012,13 @@ const server = http.createServer(async (req, res) => {
           hasApiKey: Boolean((db.settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim()),
           pendingQueueCount: canSeeSlips ? (db.slips || []).filter(s => isPendingOcrStatus(s.status)).length : 0,
           pendingGeminiCount: canSeeSlips ? (db.slips || []).filter(s => s.status === 'pending_gemini').length : 0,
-          pendingAntigravityCount: canSeeSlips ? (db.slips || []).filter(s => s.status === 'pending_antigravity').length : 0
+          pendingAntigravityCount: canSeeSlips ? (db.slips || []).filter(s => s.status === 'pending_antigravity').length : 0,
+          runningCount: aiQueueSnap ? aiQueueSnap.runningCount : 0,
+          queuedGeminiCount: aiQueueSnap ? aiQueueSnap.queuedGeminiCount : 0,
+          backupWaitingCount: aiQueueSnap ? aiQueueSnap.backupWaitingCount : 0,
+          stalledCount: aiQueueSnap ? aiQueueSnap.stalledCount : 0,
+          concurrency: GEMINI_OCR_CONCURRENCY,
+          pendingQueueItems: aiQueueSnap ? aiQueueSnap.items : []
         },
         sessionUser,
         users: isAdminUser ? sanitizeUsers(db.users) : (sessionUser ? [resolvePublicUser(sessionUser)] : []),
@@ -5636,6 +5726,50 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, slip, addedCount: parsedItems.length });
     }
 
+    // API: Retry Backup-Waiting / Stalled Slips via Gemini OCR Queue
+    if (req.method === 'POST' && pathname === '/api/ai-queue/retry-all') {
+      if (!requireTabPermission(req, res, 'tab-inspector')) return;
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
+      const db = loadDb();
+      const hasApiKey = Boolean((db.settings?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim());
+      if (!hasApiKey) {
+        return sendJson(res, 400, { ok: false, error: 'ยังไม่ได้ตั้งค่า Gemini API Key ในระบบ' });
+      }
+
+      geminiApiExhaustedUntil = 0;
+      lastGeminiError = '';
+
+      const tasksToQueue = [];
+      for (const s of db.slips || []) {
+        const isRetryCandidate =
+          s.status === 'pending_antigravity' ||
+          (s.status === 'pending_gemini' && !geminiOcrActive.has(s.id) && !geminiOcrQueue.some(q => q.slipId === s.id));
+        if (!isRetryCandidate) continue;
+        const absPath = resolveSlipImageAbsPath(s.imageUrl);
+        if (!absPath) continue;
+        s.status = 'pending_gemini';
+        s.ocrMode = 'gemini_background_queue';
+        s.modelUsed = 'Gemini API (กำลังอ่านโพย...)';
+        tasksToQueue.push({ slipId: s.id, imageAbsPath: absPath });
+      }
+
+      if (tasksToQueue.length > 0) {
+        appendAuditLog(
+          db,
+          getActorFromReq(req, body),
+          'สั่งลองอ่านคิว AI ใหม่ทั้งหมด',
+          `ส่งโพยที่ค้าง/รอ AI สำรอง จำนวน ${tasksToQueue.length} ใบเข้าคิว Gemini API ใหม่`
+        );
+        saveDb(db);
+        for (const t of tasksToQueue) {
+          enqueueBackgroundGeminiOcr(t.slipId, t.imageAbsPath);
+        }
+        broadcastSseEvent('state_updated', { source: 'ai_queue_retry_all', retriedCount: tasksToQueue.length });
+      }
+
+      return sendJson(res, 200, { ok: true, retriedCount: tasksToQueue.length });
+    }
+
     // API: Recalculate All Slips Under Updated Lottery Rules (Admin or x-antigravity-key)
     if (req.method === 'POST' && pathname === '/api/slips/recalculate-all') {
       const sessionUser = getFreshSessionUser(req);
@@ -6966,8 +7100,30 @@ function runAutoOpenDrawTick() {
   }
 }
 
+function recoverPendingGeminiQueueOnStartup() {
+  try {
+    const db = loadDb();
+    const hasApiKey = Boolean((db.settings?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim());
+    if (!hasApiKey) return;
+    const orphaned = (db.slips || []).filter(s => s.status === 'pending_gemini');
+    let recovered = 0;
+    for (const s of orphaned) {
+      const absPath = resolveSlipImageAbsPath(s.imageUrl);
+      if (absPath && enqueueBackgroundGeminiOcr(s.id, absPath)) {
+        recovered += 1;
+      }
+    }
+    if (recovered > 0) {
+      console.log(`[ai-queue] Recovered ${recovered} pending_gemini slip(s) on startup`);
+    }
+  } catch (err) {
+    console.error('[ai-queue] startup recovery failed:', err.message);
+  }
+}
+
 server.listen(PORT, () => {
   console.log(`Lottery OCR Pro Server running at http://localhost:${PORT}`);
   runAutoOpenDrawTick();
+  recoverPendingGeminiQueueOnStartup();
   setInterval(runAutoOpenDrawTick, 15 * 60 * 1000).unref();
 });
