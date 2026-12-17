@@ -8713,13 +8713,15 @@ async function runDirectOcrUpload() {
 // ============================================================================
 // แท็บที่ 6: ดึงผลสลากกินแบ่งรัฐบาล (กองสลาก) & ตรวจเช็คคนถูกรางวัล
 // ============================================================================
-function onFirstPrizeInput(val) {
-  const clean = String(val || '').replace(/[^\d]/g, '').slice(0, 6);
-  if (clean.length === 6) {
-    const hEl = document.getElementById('winThreeHeadInput');
-    if (hEl) hEl.value = clean.slice(0, 3);
-    document.getElementById('winThreeTopInput').value = clean.slice(-3);
-    document.getElementById('winTwoTopInput').value = clean.slice(-2);
+function onWinningDigitInput(el, maxLen) {
+  if (!el) return;
+  const clean = String(el.value || '').replace(/[^\d]/g, '').slice(0, maxLen);
+  if (el.value !== clean) el.value = clean;
+}
+
+function onFirstPrizeInput(elOrVal) {
+  if (elOrVal && typeof elOrVal === 'object' && 'value' in elOrVal) {
+    onWinningDigitInput(elOrVal, 6);
   }
 }
 
@@ -8743,7 +8745,9 @@ async function fetchLatestGloLotteryResult() {
     const data = await res.json();
     await fetchAppState();
     const w = data.winningResult || {};
-    showToast(`🏆 ดึงผลกองสลากจริงสำเร็จ! รางวัลที่ 1: ${w.firstPrize} (3 ตัวบน: ${w.threeTop} | 2 ตัวล่าง: ${w.twoBottom})`);
+    const fStr = Array.isArray(w.threeFront) && w.threeFront.length ? ` | 3 ตัวหน้า: ${w.threeFront.join(', ')}` : '';
+    const bStr = Array.isArray(w.threeBack) && w.threeBack.length ? ` | 3 ตัวหลัง: ${w.threeBack.join(', ')}` : '';
+    showToast(`🏆 ดึงผลกองสลากจริงสำเร็จ! รางวัลที่ 1: ${w.firstPrize || '-'}${fStr}${bStr} | เลขท้าย 2 ตัว: ${w.twoBottom || '-'}`);
   } finally {
     renderWinnersTab();
   }
@@ -8767,11 +8771,15 @@ async function clearWinningResult() {
 }
 
 async function saveManualWinningResult() {
-  const firstPrize = document.getElementById('winFirstPrizeInput').value.trim();
-  const threeHead = document.getElementById('winThreeHeadInput')?.value.trim() || '';
-  const threeTop = document.getElementById('winThreeTopInput').value.trim();
-  const twoTop = document.getElementById('winTwoTopInput').value.trim();
-  const twoBottom = document.getElementById('winTwoBottomInput').value.trim();
+  const firstPrize = (document.getElementById('winFirstPrizeInput')?.value || '').trim();
+  const front1 = (document.getElementById('winThreeFront1Input')?.value || '').trim();
+  const front2 = (document.getElementById('winThreeFront2Input')?.value || '').trim();
+  const back1 = (document.getElementById('winThreeBack1Input')?.value || '').trim();
+  const back2 = (document.getElementById('winThreeBack2Input')?.value || '').trim();
+  const twoBottom = (document.getElementById('winTwoBottomInput')?.value || '').trim();
+
+  const threeFront = [front1, front2].filter(Boolean);
+  const threeBack = [back1, back2].filter(Boolean);
 
   const res = await fetch('/api/draws/winning-result', {
     method: 'POST',
@@ -8780,9 +8788,8 @@ async function saveManualWinningResult() {
       drawId: appState.currentDrawId,
       action: 'manual',
       firstPrize,
-      threeHead,
-      threeTop,
-      twoTop,
+      threeFront,
+      threeBack,
       twoBottom
     })
   });
@@ -8809,23 +8816,38 @@ function renderWinnersTab() {
   const hasResult = Boolean(win.hasWinningResult);
 
   const fpEl = document.getElementById('winFirstPrizeInput');
-  const thEl = document.getElementById('winThreeHeadInput');
-  const ttEl = document.getElementById('winThreeTopInput');
-  const t2El = document.getElementById('winTwoTopInput');
-  const b2El = document.getElementById('winTwoBottomInput');
+  const f1El = document.getElementById('winThreeFront1Input');
+  const f2El = document.getElementById('winThreeFront2Input');
+  const b1El = document.getElementById('winThreeBack1Input');
+  const b2El = document.getElementById('winThreeBack2Input');
+  const twoBotEl = document.getElementById('winTwoBottomInput');
+
+  const frontArr = Array.isArray(win.threeFront) ? win.threeFront : [];
+  const backArr = Array.isArray(win.threeBack) ? win.threeBack : [];
+
   if (fpEl) {
     fpEl.value = hasResult ? (win.firstPrize || '') : '';
-    if (thEl) {
-      thEl.value = hasResult ? (win.threeHead || '') : '';
-      thEl.disabled = isFuture;
-    }
-    ttEl.value = hasResult ? (win.threeTop || '') : '';
-    t2El.value = hasResult ? (win.twoTop || '') : '';
-    b2El.value = hasResult ? (win.twoBottom || '') : '';
     fpEl.disabled = isFuture;
-    ttEl.disabled = isFuture;
-    t2El.disabled = isFuture;
+  }
+  if (f1El) {
+    f1El.value = hasResult ? (frontArr[0] || '') : '';
+    f1El.disabled = isFuture;
+  }
+  if (f2El) {
+    f2El.value = hasResult ? (frontArr[1] || '') : '';
+    f2El.disabled = isFuture;
+  }
+  if (b1El) {
+    b1El.value = hasResult ? (backArr[0] || '') : '';
+    b1El.disabled = isFuture;
+  }
+  if (b2El) {
+    b2El.value = hasResult ? (backArr[1] || '') : '';
     b2El.disabled = isFuture;
+  }
+  if (twoBotEl) {
+    twoBotEl.value = hasResult ? (win.twoBottom || '') : '';
+    twoBotEl.disabled = isFuture;
   }
 
   const fetchBtn = document.getElementById('btnFetchGloResult');
@@ -8856,7 +8878,9 @@ function renderWinnersTab() {
     } else if (!hasResult) {
       srcEl.textContent = `ยังไม่มีผลรางวัลงวดนี้ (${drawTitle}) — กดดึงผลจริงจากกองสลากหรือกรอกเลขรางวัลเมื่อออกผลแล้ว`;
     } else {
-      srcEl.textContent = `${win.source || 'ผลรางวัลจริง'} • 3 ตัวหัว: ${win.threeHead || '-'} (โต๊ด: ${(win.threeHeadPerms || []).join(', ')}) • 3 ตัวท้าย: ${win.threeTop || '-'} (โต๊ด: ${(win.threeTopPerms || []).join(', ')}) • 2 ตัวบน: ${win.twoTop || '-'} • 2 ตัวล่าง: ${win.twoBottom || '-'}`;
+      const frontStr = frontArr.length ? frontArr.join(' / ') : '-';
+      const backStr = backArr.length ? backArr.join(' / ') : '-';
+      srcEl.textContent = `${win.source || 'ผลรางวัลจริง'} • รางวัลที่ 1: ${win.firstPrize || '-'} • 3 ตัวหน้า: ${frontStr} • 3 ตัวหลัง: ${backStr} • เลขท้าย 2 ตัว: ${win.twoBottom || '-'}`;
     }
   }
 

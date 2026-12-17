@@ -1130,7 +1130,16 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
   const isFutureDraw = Boolean(drawDate && todayBangkok && drawDate > todayBangkok);
 
   const cleanDigits = (val, maxLen) => String(val || '').replace(/[^\d]/g, '').slice(0, maxLen);
+  const cleanThreePair = (arr) =>
+    isFutureDraw || !Array.isArray(arr)
+      ? []
+      : arr
+          .map((v) => cleanDigits(v, 3))
+          .filter((v) => v.length === 3)
+          .slice(0, 2);
   const firstPrize = isFutureDraw ? '' : cleanDigits(rawWin?.firstPrize, 6);
+  const threeFront = cleanThreePair(rawWin?.threeFront);
+  const threeBack = cleanThreePair(rawWin?.threeBack);
   const threeHead = isFutureDraw ? '' : (cleanDigits(rawWin?.threeHead, 3) || (firstPrize.length === 6 ? firstPrize.slice(0, 3) : ''));
   const threeTop = isFutureDraw ? '' : (cleanDigits(rawWin?.threeTop, 3) || (firstPrize.length === 6 ? firstPrize.slice(-3) : ''));
   const twoTop = isFutureDraw ? '' : (cleanDigits(rawWin?.twoTop, 2) || (threeTop.length === 3 ? threeTop.slice(-2) : ''));
@@ -1513,6 +1522,8 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
   return {
     winningResult: {
       firstPrize,
+      threeFront,
+      threeBack,
       threeHead,
       threeTop,
       twoTop,

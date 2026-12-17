@@ -4296,6 +4296,19 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, winningResult: null });
       }
 
+      const sanitizeThreePair = (arr) =>
+        Array.isArray(arr)
+          ? arr
+              .map((v) => String(v || '').replace(/[^\d]/g, '').slice(0, 3))
+              .filter((v) => v.length === 3)
+              .slice(0, 2)
+          : [];
+      const extractGloThree = (groupObj) => {
+        const list = Array.isArray(groupObj?.number) ? [...groupObj.number] : [];
+        list.sort((a, b) => (Number(a?.round) || 0) - (Number(b?.round) || 0));
+        return sanitizeThreePair(list.map((item) => item?.value));
+      };
+
       if (body.action === 'fetch_glo') {
         if (isFutureDraw) {
           return sendJson(res, 400, {
@@ -4325,11 +4338,15 @@ const server = http.createServer(async (req, res) => {
             const resDate = String(json?.response?.date || '').trim();
             const dataObj = json?.response?.data || {};
             const firstPrize = String(dataObj?.first?.number?.[0]?.value || '').replace(/[^\d]/g, '').slice(0, 6);
+            const threeFront = extractGloThree(dataObj?.last3f);
+            const threeBack = extractGloThree(dataObj?.last3b);
             const twoBottom = String(dataObj?.last2?.number?.[0]?.value || '').replace(/[^\d]/g, '').slice(0, 2);
 
             if (json?.status === true && resDate === drawDate && firstPrize.length === 6 && twoBottom.length === 2) {
               gloData = {
                 firstPrize,
+                threeFront,
+                threeBack,
                 threeHead: firstPrize.slice(0, 3),
                 threeTop: firstPrize.slice(-3),
                 twoTop: firstPrize.slice(-2),
@@ -4352,11 +4369,13 @@ const server = http.createServer(async (req, res) => {
         }
 
         draw.winningResult = gloData;
+        const gloFrontTxt = gloData.threeFront?.length ? ` • 3 ตัวหน้า ${gloData.threeFront.join('/')}` : '';
+        const gloBackTxt = gloData.threeBack?.length ? ` • 3 ตัวหลัง ${gloData.threeBack.join('/')}` : '';
         appendAuditLog(
           db,
           getActorFromReq(req, body),
           'ดึงผลกองสลากจริง',
-          `ดึงผลรางวัล "${draw.title}": รางวัลที่ 1 ${gloData.firstPrize} • 2 ตัวล่าง ${gloData.twoBottom}`
+          `ดึงผลรางวัล "${draw.title}": รางวัลที่ 1 ${gloData.firstPrize}${gloFrontTxt}${gloBackTxt} • 2 ตัวล่าง ${gloData.twoBottom}`
         );
         saveDb(db);
         broadcastSseEvent('state_updated', { source: 'winning_result', drawId: draw.id });
@@ -4369,6 +4388,8 @@ const server = http.createServer(async (req, res) => {
           });
         }
         const firstPrize = String(body.firstPrize || '').replace(/[^\d]/g, '').slice(0, 6);
+        const threeFront = sanitizeThreePair(body.threeFront);
+        const threeBack = sanitizeThreePair(body.threeBack);
         let threeHead = String(body.threeHead || '').replace(/[^\d]/g, '').slice(0, 3);
         if (!threeHead && firstPrize.length === 6) threeHead = firstPrize.slice(0, 3);
         let threeTop = String(body.threeTop || '').replace(/[^\d]/g, '').slice(0, 3);
@@ -4386,6 +4407,8 @@ const server = http.createServer(async (req, res) => {
 
         draw.winningResult = {
           firstPrize,
+          threeFront,
+          threeBack,
           threeHead,
           threeTop,
           twoTop,
@@ -4405,11 +4428,13 @@ const server = http.createServer(async (req, res) => {
           }
         }
 
+        const manFrontTxt = threeFront.length ? ` • 3 ตัวหน้า ${threeFront.join('/')}` : '';
+        const manBackTxt = threeBack.length ? ` • 3 ตัวหลัง ${threeBack.join('/')}` : '';
         appendAuditLog(
           db,
           getActorFromReq(req, body),
           'บันทึกผลรางวัลงวด',
-          `บันทึกผล "${draw.title}": ${firstPrize || threeTop || '-'} • 2 ตัวล่าง ${twoBottom || '-'}`
+          `บันทึกผล "${draw.title}": ${firstPrize || threeTop || '-'}${manFrontTxt}${manBackTxt} • 2 ตัวล่าง ${twoBottom || '-'}`
         );
         saveDb(db);
         broadcastSseEvent('state_updated', { source: 'winning_result', drawId: draw.id });
