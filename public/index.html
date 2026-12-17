@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261217_123" />
+  <link rel="stylesheet" href="/styles.css?v=20261217_124" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -670,22 +670,35 @@
     <!-- ================================================================= -->
     <section id="tab-inspector" class="tab-panel no-print">
       <div class="inspector-compact-bar" id="inspectorCompactBar">
-        <div class="inspector-compact-left">
-          <button class="btn btn-sm btn-outline" id="btnToggleInspectorSidebar" onclick="toggleInspectorSidebar()" title="แสดง/ซ่อนแถบรายชื่อเด็กโพยทางซ้ายเพื่อเพิ่มพื้นที่ตาราง">
-            📋 รายชื่อบิล
-          </button>
-          <select id="inspectorQuickSlipSelect" class="inspector-quick-select" onchange="selectSlipForInspection(this.value)" title="สลับเลือกบิลในงวดนี้"></select>
+        <div class="inspector-compact-top">
+          <div class="inspector-compact-left">
+            <button class="btn btn-sm btn-outline" id="btnToggleInspectorSidebar" onclick="toggleInspectorSidebar()" title="แสดง/ซ่อนแถบรายชื่อเด็กโพยทางซ้ายเพื่อเพิ่มพื้นที่ตาราง">
+              📋 รายชื่อบิล
+            </button>
+            <select id="inspectorQuickSlipSelect" class="inspector-quick-select" onchange="selectSlipForInspection(this.value)" title="สลับเลือกบิลในงวดนี้"></select>
+          </div>
+          <div class="inspector-compact-right">
+            <button class="btn btn-sm btn-outline" id="btnInspectorViewMode" onclick="toggleInspectorViewMode()" title="สลับระหว่างโหมดวางซ้าย–ขวา (รูปซ้าย • ตารางขวา) กับโหมดวางบน–ล่าง">
+              ⬆️⬇️ วางบน–ล่าง
+            </button>
+            <button class="btn btn-sm btn-outline" id="btnPaperWhiteTheme" onclick="togglePaperWhiteTheme()" title="สลับสีตารางให้เหมือนกระดาษโพยสีขาวหรือโทนมืด">
+              📃 สีกระดาษขาว
+            </button>
+            <button class="btn btn-sm btn-outline" id="btnInspectorFullscreen" onclick="toggleInspectorFullscreen()" title="ซ่อนเมนูหลักซ้ายเพื่อขยายพื้นที่ตรวจโพยเต็มหน้าจอ">
+              ⛶ เต็มจอ
+            </button>
+          </div>
         </div>
-        <div class="inspector-compact-right">
-          <button class="btn btn-sm btn-outline" id="btnInspectorViewMode" onclick="toggleInspectorViewMode()" title="สลับระหว่างโหมดวางซ้าย–ขวา (รูปซ้าย • ตารางขวา) กับโหมดวางบน–ล่าง">
-            ⬆️⬇️ วางบน–ล่าง
-          </button>
-          <button class="btn btn-sm btn-outline" id="btnPaperWhiteTheme" onclick="togglePaperWhiteTheme()" title="สลับสีตารางให้เหมือนกระดาษโพยสีขาวหรือโทนมืด">
-            📃 สีกระดาษขาว
-          </button>
-          <button class="btn btn-sm btn-outline" id="btnInspectorFullscreen" onclick="toggleInspectorFullscreen()" title="ซ่อนเมนูหลักซ้ายเพื่อขยายพื้นที่ตรวจโพยเต็มหน้าจอ">
-            ⛶ เต็มจอ
-          </button>
+        <div class="inspector-filter-bar">
+          <div id="inspectorStatusSummaryPills" class="inspector-status-pills"></div>
+          <div class="inspector-filter-controls">
+            <select id="inspectorCustomerFilterSelect" class="inspector-filter-select" onchange="onChangeInspectorCustomerFilter(this.value)" title="กรองดูเฉพาะบิลของลูกค้าคนนี้"></select>
+            <select id="inspectorSlipSortSelect" class="inspector-filter-select" onchange="onChangeInspectorSortMode(this.value)" title="เรียงลำดับรายชื่อบิล">
+              <option value="status">📊 เรียงตามสถานะ (รอตรวจก่อน)</option>
+              <option value="customer">👤 เรียงตามชื่อคน (ก-ฮ)</option>
+              <option value="newest">🕒 เรียงตามเวลาล่าสุด</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -2122,6 +2135,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261217_123"></script>
+  <script src="/app.js?v=20261217_124"></script>
 </body>
 </html>

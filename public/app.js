@@ -850,6 +850,8 @@ async function onSwitchDraw(drawId) {
   currentInspectedSlipId = null;
   currentInspectorRunner = '';
   lastRestrictedFormDrawId = '';
+  inspectorStatusFilter = 'all';
+  inspectorCustomerFilter = '';
   if (currentUser?.role === 'admin') {
     await fetch('/api/draws', {
       method: 'POST',
@@ -4954,7 +4956,11 @@ function renderInspectorSelector() {
 function renderSidebarListForInspector() {
   const sidebarEl = document.getElementById('inspectorSidebarList');
   if (!sidebarEl) return;
-  const allInspectableSlips = [...(appState.slips || [])];
+  const allInspectableSlips = getFilteredAndSortedInspectorSlips();
+  if (allInspectableSlips.length === 0) {
+    sidebarEl.innerHTML = `<div class="text-muted" style="padding:16px;text-align:center;">ไม่พบบิลตามตัวกรองที่เลือก</div>`;
+    return;
+  }
 
   const runnerGroups = new Map();
   for (const s of allInspectableSlips) {
@@ -5204,21 +5210,229 @@ function isEffectivePaperView() {
   return inspectorViewMode === 'paper';
 }
 
+let inspectorStatusFilter = 'all';
+let inspectorCustomerFilter = '';
+let inspectorSortMode = 'status';
+
+function getInspectorSlipStatusCategory(s) {
+  if (isPendingOcrSlip(s)) return 'pending_ai';
+  if (s && s.humanApproved) return 'verified';
+  return 'ready';
+}
+
+function getInspectorStatusRank(s) {
+  const cat = getInspectorSlipStatusCategory(s);
+  if (cat === 'ready') return (s?.reviewCount || 0) > 0 ? 0 : 1;
+  if (cat === 'pending_ai') return 2;
+  return 3;
+}
+
+function formatInspectorSlipOptionLabel(s) {
+  const cat = getInspectorSlipStatusCategory(s);
+  let prefix = '[🟡 รอตรวจ/ยืนยัน]';
+  if (cat === 'pending_ai') {
+    prefix = '[🤖 รอ AI อ่าน]';
+  } else if (cat === 'verified') {
+    prefix = '[✅ ตรวจเสร็จแล้ว]';
+  } else if ((s?.reviewCount || 0) > 0) {
+    prefix = `[⚠️ รอตรวจ ${s.reviewCount} จุด]`;
+  }
+  return `${prefix} ${s.customerName || 'ลูกค้า'} — รอบ ${s.roundNumber || 1} (${(s.totalMoney || 0).toLocaleString()}฿)`;
+}
+
+function getFilteredAndSortedInspectorSlips() {
+  const allSlips = [...(appState.slips || [])];
+  if (
+    inspectorCustomerFilter &&
+    !allSlips.some(s => (s.customerName || 'ลูกค้า') === inspectorCustomerFilter)
+  ) {
+    inspectorCustomerFilter = '';
+  }
+
+  const filtered = allSlips.filter(s => {
+    const custName = s.customerName || 'ลูกค้า';
+    if (inspectorCustomerFilter && custName !== inspectorCustomerFilter) return false;
+    if (inspectorStatusFilter !== 'all' && getInspectorSlipStatusCategory(s) !== inspectorStatusFilter) return false;
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    if (inspectorSortMode === 'customer') {
+      const cmp = String(a.customerName || '').localeCompare(String(b.customerName || ''), 'th');
+      if (cmp !== 0) return cmp;
+      const rDiff = getInspectorStatusRank(a) - getInspectorStatusRank(b);
+      if (rDiff !== 0) return rDiff;
+      return (Number(a.roundNumber) || 0) - (Number(b.roundNumber) || 0);
+    }
+    if (inspectorSortMode === 'newest') {
+      return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    }
+    const rDiff = getInspectorStatusRank(a) - getInspectorStatusRank(b);
+    if (rDiff !== 0) return rDiff;
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+
+  return filtered;
+}
+
+function renderInspectorFilterControls() {
+  const allSlips = appState.slips || [];
+  if (
+    inspectorCustomerFilter &&
+    !allSlips.some(s => (s.customerName || 'ลูกค้า') === inspectorCustomerFilter)
+  ) {
+    inspectorCustomerFilter = '';
+  }
+
+  const scopedSlips = inspectorCustomerFilter
+    ? allSlips.filter(s => (s.customerName || 'ลูกค้า') === inspectorCustomerFilter)
+    : allSlips;
+
+  let readyCnt = 0;
+  let pendingAiCnt = 0;
+  let verifiedCnt = 0;
+  for (const s of scopedSlips) {
+    const cat = getInspectorSlipStatusCategory(s);
+    if (cat === 'ready') readyCnt += 1;
+    else if (cat === 'pending_ai') pendingAiCnt += 1;
+    else verifiedCnt += 1;
+  }
+
+  const pillsEl = document.getElementById('inspectorStatusSummaryPills');
+  if (pillsEl) {
+    const chips = [
+      { key: 'all', cls: '', label: `ทั้งหมด (${scopedSlips.length})` },
+      { key: 'ready', cls: 'pill-ready', label: `🟡 รอตรวจ (${readyCnt})` },
+      { key: 'pending_ai', cls: 'pill-pending', label: `🤖 รอ AI (${pendingAiCnt})` },
+      { key: 'verified', cls: 'pill-verified', label: `✅ ตรวจเสร็จแล้ว (${verifiedCnt})` }
+    ];
+    pillsEl.innerHTML = chips
+      .map(
+        c =>
+          `<button type="button" class="inspector-status-pill ${c.cls} ${inspectorStatusFilter === c.key ? 'active' : ''}" onclick="onChangeInspectorStatusFilter('${c.key}')">${c.label}</button>`
+      )
+      .join('');
+  }
+
+  const custSel = document.getElementById('inspectorCustomerFilterSelect');
+  if (custSel) {
+    const custMap = new Map();
+    for (const s of allSlips) {
+      const name = s.customerName || 'ลูกค้า';
+      if (!custMap.has(name)) custMap.set(name, { ready: 0, pending: 0, verified: 0 });
+      const stats = custMap.get(name);
+      const cat = getInspectorSlipStatusCategory(s);
+      if (cat === 'ready') stats.ready += 1;
+      else if (cat === 'pending_ai') stats.pending += 1;
+      else stats.verified += 1;
+    }
+    const sortedNames = Array.from(custMap.keys()).sort((a, b) => a.localeCompare(b, 'th'));
+    custSel.innerHTML =
+      `<option value="">👤 ทุกคน (${allSlips.length} บิล)</option>` +
+      sortedNames
+        .map(name => {
+          const st = custMap.get(name);
+          const parts = [];
+          if (st.ready > 0) parts.push(`รอตรวจ ${st.ready}`);
+          if (st.pending > 0) parts.push(`รอ AI ${st.pending}`);
+          if (st.verified > 0) parts.push(`เสร็จ ${st.verified}`);
+          return `<option value="${escapeHtml(name)}">👤 ${escapeHtml(name)} (${parts.join(' • ') || '0'})</option>`;
+        })
+        .join('');
+    custSel.value = inspectorCustomerFilter || '';
+  }
+
+  const sortSel = document.getElementById('inspectorSlipSortSelect');
+  if (sortSel) {
+    sortSel.value = inspectorSortMode;
+  }
+}
+
+function onChangeInspectorStatusFilter(mode) {
+  inspectorStatusFilter = mode || 'all';
+  const filtered = getFilteredAndSortedInspectorSlips();
+  populateQuickSlipSelect(currentInspectedSlipId);
+  renderSidebarListForInspector();
+  if (filtered.length > 0 && !filtered.some(s => s.id === currentInspectedSlipId)) {
+    selectSlipForInspection(filtered[0].id);
+  }
+}
+
+function onChangeInspectorCustomerFilter(customerName) {
+  inspectorCustomerFilter = customerName || '';
+  const filtered = getFilteredAndSortedInspectorSlips();
+  populateQuickSlipSelect(currentInspectedSlipId);
+  renderSidebarListForInspector();
+  if (filtered.length > 0 && !filtered.some(s => s.id === currentInspectedSlipId)) {
+    selectSlipForInspection(filtered[0].id);
+  }
+}
+
+function onChangeInspectorSortMode(sortMode) {
+  inspectorSortMode = sortMode || 'status';
+  populateQuickSlipSelect(currentInspectedSlipId);
+  renderSidebarListForInspector();
+}
+
 function populateQuickSlipSelect(activeSlipId) {
+  renderInspectorFilterControls();
   const sel = document.getElementById('inspectorQuickSlipSelect');
   if (!sel) return;
-  const slips = appState.slips || [];
-  if (slips.length === 0) {
+  const allSlips = appState.slips || [];
+  if (allSlips.length === 0) {
     sel.innerHTML = '<option value="">-- ไม่มีบิลในงวดนี้ --</option>';
     return;
   }
-  sel.innerHTML = slips
-    .map(
-      s =>
-        `<option value="${escapeHtml(s.id)}">${s.humanApproved ? '[✅ ใน Pool]' : '[⏳ รอยืนยัน]'} ${escapeHtml(s.customerName || 'ลูกค้า')} — รอบ ${s.roundNumber || 1} (${(s.totalMoney || 0).toLocaleString()}฿)</option>`
-    )
-    .join('');
-  if (activeSlipId) sel.value = activeSlipId;
+  const slips = getFilteredAndSortedInspectorSlips();
+  if (slips.length === 0) {
+    sel.innerHTML = '<option value="">-- ไม่พบบิลตามตัวกรองนี้ --</option>';
+    return;
+  }
+
+  const renderOption = s =>
+    `<option value="${escapeHtml(s.id)}">${escapeHtml(formatInspectorSlipOptionLabel(s))}</option>`;
+
+  if (inspectorSortMode === 'customer') {
+    const groups = new Map();
+    for (const s of slips) {
+      const name = s.customerName || 'ลูกค้า';
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(s);
+    }
+    sel.innerHTML = Array.from(groups.entries())
+      .map(([name, list]) => {
+        const ready = list.filter(x => getInspectorSlipStatusCategory(x) === 'ready').length;
+        const pend = list.filter(x => getInspectorSlipStatusCategory(x) === 'pending_ai').length;
+        const ver = list.filter(x => getInspectorSlipStatusCategory(x) === 'verified').length;
+        const summary = [];
+        if (ready > 0) summary.push(`รอตรวจ ${ready}`);
+        if (pend > 0) summary.push(`รอ AI ${pend}`);
+        if (ver > 0) summary.push(`เสร็จ ${ver}`);
+        return `<optgroup label="${escapeHtml(`👤 ${name} (${summary.join(' • ')})`)}">${list.map(renderOption).join('')}</optgroup>`;
+      })
+      .join('');
+  } else if (inspectorSortMode === 'status' && inspectorStatusFilter === 'all') {
+    const readyList = slips.filter(s => getInspectorSlipStatusCategory(s) === 'ready');
+    const pendingList = slips.filter(s => getInspectorSlipStatusCategory(s) === 'pending_ai');
+    const verifiedList = slips.filter(s => getInspectorSlipStatusCategory(s) === 'verified');
+    const groupsHtml = [];
+    if (readyList.length > 0) {
+      groupsHtml.push(`<optgroup label="🟡 รอตรวจ/ยืนยัน (${readyList.length} ใบ)">${readyList.map(renderOption).join('')}</optgroup>`);
+    }
+    if (pendingList.length > 0) {
+      groupsHtml.push(`<optgroup label="🤖 กำลังรอ AI อ่าน (${pendingList.length} ใบ)">${pendingList.map(renderOption).join('')}</optgroup>`);
+    }
+    if (verifiedList.length > 0) {
+      groupsHtml.push(`<optgroup label="✅ ตรวจเสร็จแล้ว / ใน Pool (${verifiedList.length} ใบ)">${verifiedList.map(renderOption).join('')}</optgroup>`);
+    }
+    sel.innerHTML = groupsHtml.join('');
+  } else {
+    sel.innerHTML = slips.map(renderOption).join('');
+  }
+
+  if (activeSlipId && slips.some(s => s.id === activeSlipId)) {
+    sel.value = activeSlipId;
+  }
 }
 
 function applyInspectorLayoutUI(slip) {
@@ -6436,6 +6650,10 @@ async function saveAndVerifyCurrentSlip(markVerified = false, advanceToNext = fa
   const allInspectableSlips = [...(appState.slips || []), ...(appState.trainingSlips || [])];
   const slip = allInspectableSlips.find(s => s.id === currentInspectedSlipId);
   if (!slip) return;
+  if (markVerified && isPendingOcrSlip(slip)) {
+    showToast('⏳ บิลนี้ยังรอ AI อ่านอยู่ กรุณารอสักครู่หรือกด "⌨️ คีย์มือเอง" ก่อนยืนยัน');
+    return;
+  }
 
   const numInputs = document.querySelectorAll('.cell-input[data-field="numText"]');
   const updatedMap = new Map();
@@ -6493,16 +6711,28 @@ async function saveAndVerifyCurrentSlip(markVerified = false, advanceToNext = fa
     const prevId = slip.id;
     await fetchAppState();
     if (markVerified && advanceToNext) {
-      const nextSlip = (appState.slips || []).find(
+      const candidates = (appState.slips || []).filter(
         s => s.id !== prevId && !s.isTrainingOnly && !s.humanApproved && !isPendingOcrSlip(s)
       );
+      const nextSlip =
+        (inspectorCustomerFilter
+          ? candidates.find(s => (s.customerName || 'ลูกค้า') === inspectorCustomerFilter)
+          : null) || candidates[0];
       if (nextSlip) {
         currentInspectedSlipId = nextSlip.id;
         currentInspectorRunner = nextSlip.customerName || '';
-        renderInspector();
+        renderInspectorSelector();
+        selectSlipForInspection(nextSlip.id);
         showToast(`✅ ยืนยันแล้ว → เปิดบิลถัดไป: "${nextSlip.customerName}" (${nextSlip.title || ''})`);
       } else {
-        showToast('🎉 ยืนยันและนำเข้า Pool ครบทุกบิลในงวดนี้แล้ว!');
+        const stillPendingCnt = (appState.slips || []).filter(
+          s => !s.isTrainingOnly && isPendingOcrSlip(s)
+        ).length;
+        showToast(
+          stillPendingCnt > 0
+            ? `✅ ยืนยันครบทุกบิลที่ AI อ่านเสร็จแล้ว! (ข้ามบิลที่ยังรอ AI อีก ${stillPendingCnt} ใบ)`
+            : '🎉 ยืนยันและนำเข้า Pool ครบทุกบิลในงวดนี้แล้ว!'
+        );
       }
       return;
     }
@@ -10057,7 +10287,8 @@ function switchInspectorSlipByOffset(delta) {
   if (!target) return;
   currentInspectedSlipId = target.id;
   currentInspectorRunner = target.customerName || '';
-  renderInspector();
+  renderInspectorSelector();
+  selectSlipForInspection(target.id);
 }
 
 function initInspectorKeyboardShortcuts() {
