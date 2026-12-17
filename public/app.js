@@ -5504,6 +5504,12 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
       </div>`
     : '';
 
+  if (lastManualDrawerSlipId !== slip.id) {
+    lastManualDrawerSlipId = slip.id;
+    const manualInput = document.getElementById('inspectorManualTextInput');
+    if (manualInput) manualInput.value = '';
+    toggleInspectorManualDrawer(false);
+  }
   if (isPendingOcrSlip(slip)) {
     const agStatus = appState.antigravityStatus || {};
     if (!agStatus.online && !agStatus.hasApiKey) {
@@ -5511,7 +5517,10 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
       banner.innerHTML = `
         <div>
           <strong>⚠️ ยังไม่ได้ตั้งค่า Gemini API Key (ระบบจึงยังไม่สามารถอ่านลายมือจากรูปจริงใบนี้ได้)</strong>
-          <div style="margin-top:3px;">ไปที่แท็บ <strong>7. ตั้งค่า & ประวัติ Log ➔ 2. โมเดล AI & รหัส API</strong> เพื่อใส่ Gemini API Key แล้วหมุนรูปให้ตั้งตรงจากนั้นกดปุ่ม <strong>"🤖 อ่านโพยนี้ใหม่"</strong> ด้านบนได้เลยครับ</div>
+          <div style="margin-top:3px;">ไปที่แท็บ <strong>7. ตั้งค่า & ประวัติ Log ➔ 2. โมเดล AI & รหัส API</strong> เพื่อใส่ Gemini API Key แล้วหมุนรูปให้ตั้งตรงจากนั้นกดปุ่ม <strong>"🤖 อ่านโพยนี้ใหม่"</strong> ด้านบน หรือกดคีย์เลขด้วยมือได้เลยครับ</div>
+          <div style="margin-top:6px;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="toggleInspectorManualDrawer(true)">⌨️ ไม่รอ AI — คีย์ตัวเลขด้วยมือทันที</button>
+          </div>
         </div>
         <span style="font-family:var(--font-mono);font-weight:700;white-space:nowrap;">🔑 รอใส่ Gemini API Key</span>
       `;
@@ -5520,6 +5529,9 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
       banner.innerHTML = `
         <div>
           <strong>🤖 บิลนี้อยู่ในคิวรอระบบอ่านลายมือ... (หรือหมุนรูปให้ตั้งตรงแล้วกด "🤖 อ่านโพยนี้ใหม่" ด้านบนได้ทันที)</strong>
+          <div style="margin-top:6px;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="toggleInspectorManualDrawer(true)">⌨️ ไม่รอ AI — คีย์ตัวเลขด้วยมือทันที</button>
+          </div>
         </div>
         <span style="font-family:var(--font-mono);font-weight:700;white-space:nowrap;">⏳ รอการอ่านตัวเลข</span>
       `;
@@ -5626,11 +5638,12 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
     .map(colNum => {
       const colItems = (slip.items || []).filter(i => (i.col || 1) === colNum);
       const maxRowInCol = colItems.reduce((m, it) => Math.max(m, Number(it.row) || 1), 1);
+      const isPending = isPendingOcrSlip(slip);
       const maxRows = paperMode
         ? sheetRows
         : (slip.isGrid4x30 && maxCol === 4 && sheetRows >= 25
             ? Math.max(30, maxRowInCol)
-            : Math.max(maxRowInCol, colItems.length, 1));
+            : Math.max(maxRowInCol, colItems.length, isPending && colItems.length === 0 ? 5 : 1));
       const sampleColItem = colItems.find(i => i.colHeader || i.categoryHint) || {};
       const colHint = sampleColItem.categoryHint || '3_top';
       const colHeaderLabel = sampleColItem.colHeader
@@ -5766,8 +5779,9 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
             <span>${paperMode ? `${colNum}. ${escapeHtml(colHeaderLabel)}` : `คอลัมน์ที่ ${colNum}`}</span>
             ${colSelectHtml}
           </div>
-          <div class="paper-col-body">
+          <div class="paper-col-body" data-col-body="${colNum}">
             ${rowsHtml.join('') || '<div class="text-muted" style="padding:12px;text-align:center;">ไม่มีรายการในคอลัมน์นี้</div>'}
+            <button type="button" class="btn-add-grid-row" onclick="addInspectorGridRow(${colNum})" title="เพิ่มแถวว่างต่อท้ายคอลัมน์นี้เพื่อคีย์เลขด้วยมือ">+ เพิ่มแถว</button>
           </div>
           <div class="paper-col-footer ${footerClass}">
             <div class="paper-col-footer-top">
@@ -5789,15 +5803,149 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 100);
   }
+
+  if (
+    keepInspectorBlankRow &&
+    keepInspectorBlankRow.slipId === slip.id &&
+    Date.now() - keepInspectorBlankRow.ts < 2500
+  ) {
+    const targetCol = keepInspectorBlankRow.col;
+    const colBody = document.querySelector(`.paper-col-body[data-col-body="${targetCol}"]`);
+    const rowsInCol = colBody ? colBody.querySelectorAll('.paper-row-item') : [];
+    const lastRowEl = rowsInCol.length > 0 ? rowsInCol[rowsInCol.length - 1] : null;
+    const lastNum = lastRowEl ? lastRowEl.querySelector('.cell-input[data-field="numText"]')?.value?.trim() : 'x';
+    const lastAmt = lastRowEl ? lastRowEl.querySelector('.cell-input[data-field="amtText"]')?.value?.trim() : 'x';
+    if (lastNum || lastAmt) {
+      addInspectorGridRow(targetCol, true);
+    }
+  } else if (keepInspectorBlankRow && keepInspectorBlankRow.slipId !== slip.id) {
+    keepInspectorBlankRow = null;
+  }
+}
+
+let lastManualDrawerSlipId = null;
+let keepInspectorBlankRow = null;
+
+function toggleInspectorManualDrawer(forceOpen = null) {
+  const drawer = document.getElementById('inspectorManualEntryDrawer');
+  const btn = document.getElementById('btnToggleManualEntry');
+  if (!drawer) return;
+  const shouldOpen = forceOpen === null ? drawer.classList.contains('hidden') : Boolean(forceOpen);
+  drawer.classList.toggle('hidden', !shouldOpen);
+  if (btn) btn.classList.toggle('active', shouldOpen);
+  if (shouldOpen) {
+    const ta = document.getElementById('inspectorManualTextInput');
+    if (ta) ta.focus();
+  }
+}
+
+async function submitInspectorManualText(mode = 'append') {
+  const ta = document.getElementById('inspectorManualTextInput');
+  const rawText = ta ? ta.value.trim() : '';
+  if (!rawText) {
+    showToast('❌ กรุณาพิมพ์ตัวเลขหรือข้อความโพยก่อนบันทึก', 'error');
+    if (ta) ta.focus();
+    return;
+  }
+  const allInspectableSlips = [...(appState.slips || []), ...(appState.trainingSlips || [])];
+  const slip = allInspectableSlips.find(s => s.id === currentInspectedSlipId);
+  if (!slip) {
+    showToast('❌ กรุณาเลือกบิลที่ต้องการกรอกเลขก่อน', 'error');
+    return;
+  }
+  if (mode === 'replace' && (slip.items || []).length > 0) {
+    const ok = window.confirm(
+      `ต้องการแทนที่ตัวเลขเดิมทั้งหมด (${slip.items.length} รายการ) ของ "${slip.customerName}" ด้วยรายการที่พิมพ์ใหม่หรือไม่?`
+    );
+    if (!ok) return;
+  }
+
+  const res = await fetch(`/api/slips/${encodeURIComponent(slip.id)}/manual-text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: rawText, mode })
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    showToast(`❌ ${data.error || 'ไม่สามารถบันทึกรายการที่กรอกได้'}`, 'error');
+    return;
+  }
+  if (ta) ta.value = '';
+  toggleInspectorManualDrawer(false);
+  await fetchAppState();
+  selectSlipForInspection(slip.id);
+  showToast(
+    `✅ บันทึกเลขที่กรอกมือ +${data.addedCount || 0} รายการ (รวม ${(data.slip?.totalMoney || 0).toLocaleString()} ฿) แล้ว`
+  );
+}
+
+function addInspectorGridRow(colNum = 1, preserveTs = false) {
+  const colBody = document.querySelector(`.paper-col-body[data-col-body="${colNum}"]`);
+  if (!colBody) return null;
+  const emptyNotice = colBody.querySelector(':scope > .text-muted');
+  if (emptyNotice) emptyNotice.remove();
+
+  const existingInputs = Array.from(colBody.querySelectorAll(`.cell-input[data-col="${colNum}"][data-field="numText"]`));
+  const nextRow = existingInputs.reduce((m, el) => Math.max(m, parseInt(el.getAttribute('data-row'), 10) || 0), 0) + 1;
+  if (!preserveTs) {
+    keepInspectorBlankRow = { slipId: currentInspectedSlipId, col: Number(colNum) || 1, createdRow: nextRow, ts: Date.now() };
+  }
+  const colBox = colBody.closest('.paper-col-box');
+  const sel = colBox ? colBox.querySelector('.col-category-select') : null;
+  const categoryHint = sel ? sel.value : '3_top';
+  const colHeader = sel?.selectedOptions?.[0]?.getAttribute('data-hdr') || 'ห.ท.1';
+
+  const rowEl = document.createElement('div');
+  rowEl.className = 'paper-row-item';
+  rowEl.id = `cell-${colNum}-${nextRow}`;
+  rowEl.innerHTML = `
+    <span class="row-idx">${nextRow}</span>
+    <input type="text" class="cell-input" data-col="${colNum}" data-row="${nextRow}" data-field="numText"
+      data-excluded="0"
+      data-col-header="${escapeHtml(colHeader)}"
+      data-category-hint="${escapeHtml(categoryHint)}"
+      value="" title="" placeholder="เลข"
+      oninput="syncCellInputSizeClass(this)"
+      onfocus="highlightActivePhotoCell(${colNum}, ${nextRow}, '', '')"
+      onkeydown="onPaperCellKeydown(event, ${colNum}, ${nextRow}, 'numText')"
+      onchange="onCellEdit(${colNum}, ${nextRow})" />
+    <input type="text" class="cell-input" data-col="${colNum}" data-row="${nextRow}" data-field="amtText"
+      value="" title="" placeholder="ยอดเงิน"
+      oninput="syncCellInputSizeClass(this)"
+      onfocus="highlightActivePhotoCell(${colNum}, ${nextRow}, '', '')"
+      onkeydown="onPaperCellKeydown(event, ${colNum}, ${nextRow}, 'amtText')"
+      onchange="onCellEdit(${colNum}, ${nextRow})" />
+    <span class="row-exclude-spacer"></span>
+  `;
+  const addBtn = colBody.querySelector('.btn-add-grid-row');
+  if (addBtn) {
+    colBody.insertBefore(rowEl, addBtn);
+  } else {
+    colBody.appendChild(rowEl);
+  }
+  const numInput = rowEl.querySelector('.cell-input[data-field="numText"]');
+  if (numInput) {
+    numInput.focus();
+  }
+  return numInput;
 }
 
 function onPaperCellKeydown(event, col, row, field) {
   let nextEl = null;
   if (event.key === 'Enter' || event.key === 'ArrowDown') {
     event.preventDefault();
-    nextEl =
-      document.querySelector(`.cell-input[data-col="${col}"][data-row="${row + 1}"][data-field="${field}"]`) ||
-      document.querySelector(`.cell-input[data-col="${col + 1}"][data-row="1"][data-field="numText"]`);
+    nextEl = document.querySelector(`.cell-input[data-col="${col}"][data-row="${row + 1}"][data-field="${field}"]`);
+    if (
+      !nextEl &&
+      event.key === 'Enter' &&
+      field === 'amtText' &&
+      !document.querySelector(`.cell-input[data-col="${col + 1}"][data-row="1"][data-field="numText"]`)
+    ) {
+      nextEl = addInspectorGridRow(col);
+    }
+    if (!nextEl) {
+      nextEl = document.querySelector(`.cell-input[data-col="${col + 1}"][data-row="1"][data-field="numText"]`);
+    }
   } else if (event.key === 'ArrowUp' && row > 1) {
     event.preventDefault();
     nextEl = document.querySelector(`.cell-input[data-col="${col}"][data-row="${row - 1}"][data-field="${field}"]`);
@@ -5996,6 +6144,13 @@ function filterInspectorWarningsOnly() {
 
 function syncCellInputSizeClass(inputEl) {
   if (!inputEl) return;
+  if (
+    keepInspectorBlankRow &&
+    Number(inputEl.getAttribute('data-col')) === keepInspectorBlankRow.col &&
+    Number(inputEl.getAttribute('data-row')) === keepInspectorBlankRow.createdRow
+  ) {
+    keepInspectorBlankRow = null;
+  }
   const field = inputEl.dataset?.field || 'amtText';
   const len = String(inputEl.value || '').length;
   const isLong = field === 'numText' ? len >= 5 : len >= 7;

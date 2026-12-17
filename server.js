@@ -5568,6 +5568,74 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, slip });
     }
 
+    // API: Enter or Append Numbers Manually for a Slip (when AI OCR cannot read / times out)
+    if (req.method === 'POST' && /^\/api\/slips\/[^/]+\/manual-text$/.test(pathname)) {
+      if (!requireTabPermission(req, res, 'tab-inspector')) return;
+      const slipId = decodeURIComponent(pathname.replace('/api/slips/', '').replace('/manual-text', ''));
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
+      const rawText = typeof body.text === 'string' ? body.text.trim() : '';
+      const mode = body.mode === 'replace' ? 'replace' : 'append';
+      if (!rawText) {
+        return sendJson(res, 400, { ok: false, error: 'กรุณากรอกตัวเลขหรือข้อความโพยก่อนบันทึก' });
+      }
+
+      const db = loadDb();
+      const slip = (db.slips || []).find(s => s.id === slipId);
+      if (!slip) return sendJson(res, 404, { ok: false, error: 'ไม่พบบิลนี้ในระบบ' });
+
+      const parsedItems = parseFreeTextMessage(rawText, db.settings);
+      if (parsedItems.length === 0) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: 'ไม่พบรายการตัวเลขที่ระบบอ่านได้ กรุณาพิมพ์รูปแบบ เช่น 59=200, 95-200, 532*6=132 หรือคีย์ลงตารางด้านล่างโดยตรง'
+        });
+      }
+
+      const existingItems = Array.isArray(slip.items) ? slip.items : [];
+      let nextItems;
+      if (mode === 'replace') {
+        nextItems = parsedItems;
+        slip.rawText = rawText;
+      } else {
+        const maxRowCol1 = existingItems.reduce(
+          (maxR, it) => ((Number(it.col) || 1) === 1 ? Math.max(maxR, Number(it.row) || 0) : maxR),
+          0
+        );
+        const appendedItems = parsedItems.map((it, idx) => ({
+          ...it,
+          col: 1,
+          row: maxRowCol1 + idx + 1
+        }));
+        nextItems = [...existingItems, ...appendedItems];
+        slip.rawText = [slip.rawText, rawText].filter(Boolean).join('\n');
+      }
+
+      slip.items = nextItems;
+      slip.totalItems = nextItems.filter(i => !i.isEmpty && !i.excluded).length;
+      slip.excludedCount = nextItems.filter(i => !i.isEmpty && i.excluded).length;
+      slip.totalMoney = Math.round(nextItems.reduce((s, i) => s + (i.excluded ? 0 : (i.rowTotalMoney || 0)), 0) * 100) / 100;
+      slip.reviewCount = nextItems.filter(i => i.needsReview && !i.excluded).length;
+      slip.modelUsed = 'กรอกมือ (Manual)';
+      slip.humanApproved = false;
+      slip.approvedBy = null;
+      slip.approvedAt = null;
+      slip.status = slip.reviewCount > 0 ? 'needs_review' : 'ai_passed';
+
+      appendAuditLog(
+        db,
+        getActorFromReq(req, body),
+        'กรอกตัวเลขในบิลด้วยมือ',
+        `${mode === 'replace' ? 'แทนที่' : 'เพิ่ม'}รายการด้วยมือให้ "${slip.customerName}" (${slip.title}) +${parsedItems.length} รายการ รวม ${slip.totalItems} รายการ (${slip.totalMoney.toLocaleString()} บาท)`
+      );
+      saveDb(db);
+      broadcastSseEvent('state_updated', {
+        source: 'manual_text',
+        drawId: slip.drawId,
+        slipId: slip.id
+      });
+      return sendJson(res, 200, { ok: true, slip, addedCount: parsedItems.length });
+    }
+
     // API: Recalculate All Slips Under Updated Lottery Rules (Admin or x-antigravity-key)
     if (req.method === 'POST' && pathname === '/api/slips/recalculate-all') {
       const sessionUser = getFreshSessionUser(req);
@@ -5860,6 +5928,12 @@ const server = http.createServer(async (req, res) => {
       slip.excludedCount = slip.items.filter(i => !i.isEmpty && i.excluded).length;
       slip.totalMoney = Math.round(slip.items.reduce((s, i) => s + (i.excluded ? 0 : (i.rowTotalMoney || 0)), 0) * 100) / 100;
       slip.reviewCount = slip.items.filter(i => i.needsReview && !i.excluded).length;
+      if (
+        slip.totalItems > 0 &&
+        (!slip.modelUsed || /pending|รอ|queue/i.test(String(slip.modelUsed)))
+      ) {
+        slip.modelUsed = 'กรอกมือ (Manual)';
+      }
 
       const actorName = getActorFromReq(req, body);
       if (body.markVerified) {

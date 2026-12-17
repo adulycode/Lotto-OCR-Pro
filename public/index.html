@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261217_121" />
+  <link rel="stylesheet" href="/styles.css?v=20261217_122" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -780,6 +780,9 @@
               <button class="btn btn-outline btn-sm" id="btnReOcrSlip" onclick="reOcrCurrentSlip()" title="ส่งรูปโพยที่หมุนตั้งตรงแล้วให้ AI อ่านลายมือใหม่">
                 🤖 อ่านโพยนี้ใหม่
               </button>
+              <button class="btn btn-outline btn-sm" id="btnToggleManualEntry" onclick="toggleInspectorManualDrawer()" title="พิมพ์เลขชุดแบบข้อความ LINE หรือคีย์ต่อท้ายตารางด้วยมือ เมื่อ AI อ่านไม่ออก">
+                ⌨️ คีย์มือเอง
+              </button>
               <button class="btn btn-outline btn-sm" onclick="filterInspectorWarningsOnly()" id="btnFilterWarnings">
                 ⚠️ เฉพาะจุดแจ้งเตือน
               </button>
@@ -814,6 +817,21 @@
             </button>
           </div>
           <div id="validationSummaryBanner" class="validation-banner" style="margin-bottom:10px;"></div>
+          <div id="inspectorManualEntryDrawer" class="manual-entry-drawer hidden">
+            <div class="manual-entry-drawer-header">
+              <div>
+                <strong>⌨️ คีย์เลขด้วยมือ (Manual Entry)</strong>
+                <span class="text-muted">ดูรูปโพยทางซ้ายแล้วพิมพ์เหมือนข้อความ LINE ได้เลย เช่น <code>59=200</code>, <code>95-200</code>, <code>หท</code>, <code>532*6=132</code>, <code>733=22*20</code></span>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" onclick="toggleInspectorManualDrawer(false)">✕ ปิด</button>
+            </div>
+            <textarea id="inspectorManualTextInput" class="manual-entry-textarea" rows="5" placeholder="ตัวอย่าง:&#10;ลบ&#10;59-200&#10;95-200&#10;หท&#10;532*6=132&#10;733=22*20"></textarea>
+            <div class="manual-entry-actions">
+              <button type="button" class="btn btn-primary btn-sm" onclick="submitInspectorManualText('append')">➕ เพิ่มต่อท้ายตาราง</button>
+              <button type="button" class="btn btn-outline btn-sm" onclick="submitInspectorManualText('replace')">🔄 แทนที่รายการทั้งหมดในบิลนี้</button>
+              <span class="text-muted" style="font-size:11px;">หรือพิมพ์ใส่ช่องตารางด้านล่างโดยตรง + กด <strong>+ เพิ่มแถว</strong> ได้ทันที</span>
+            </div>
+          </div>
           <div id="paperSheetMetaBar" class="paper-sheet-meta-bar hidden"></div>
           <div id="paperGridContainer" class="paper-grid-4col"></div>
         </div>
@@ -2083,6 +2101,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261217_121"></script>
+  <script src="/app.js?v=20261217_122"></script>
 </body>
 </html>
