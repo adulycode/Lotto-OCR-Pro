@@ -2181,7 +2181,7 @@ async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
   try {
     const db = loadDb();
     const slip = (db.slips || []).find(s => s.id === slipId);
-    if (!slip || (!isPendingOcrStatus(slip.status) && slip.ocrMode !== 'gemini_background_queue')) return;
+    if (!slip || !isPendingOcrStatus(slip.status)) return;
     if (!imageAbsPath || !fs.existsSync(imageAbsPath)) return;
 
     const imgBuf = fs.readFileSync(imageAbsPath);
@@ -2204,7 +2204,7 @@ async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
 
     const latestDb = loadDb();
     const targetSlip = (latestDb.slips || []).find(s => s.id === slipId);
-    if (!targetSlip) return;
+    if (!targetSlip || !isPendingOcrStatus(targetSlip.status)) return;
 
     if (ocrResult && ocrResult.mode === 'live_gemini') {
       geminiApiExhaustedUntil = 0;
@@ -2383,6 +2383,15 @@ function enqueueBackgroundGeminiOcr(slipId, imageAbsPath) {
   geminiOcrQueue.push({ slipId, imageAbsPath, enqueuedAt: new Date().toISOString() });
   setImmediate(drainGeminiOcrQueue);
   return true;
+}
+
+function removeSlipFromGeminiQueue(slipId) {
+  if (!slipId) return;
+  for (let i = geminiOcrQueue.length - 1; i >= 0; i--) {
+    if (geminiOcrQueue[i].slipId === slipId) {
+      geminiOcrQueue.splice(i, 1);
+    }
+  }
 }
 
 const server = http.createServer(async (req, res) => {
@@ -5725,10 +5734,12 @@ const server = http.createServer(async (req, res) => {
       slip.totalMoney = Math.round(nextItems.reduce((s, i) => s + (i.excluded ? 0 : (i.rowTotalMoney || 0)), 0) * 100) / 100;
       slip.reviewCount = nextItems.filter(i => i.needsReview && !i.excluded).length;
       slip.modelUsed = 'กรอกมือ (Manual)';
+      slip.ocrMode = 'manual';
       slip.humanApproved = false;
       slip.approvedBy = null;
       slip.approvedAt = null;
       slip.status = slip.reviewCount > 0 ? 'needs_review' : 'ai_passed';
+      removeSlipFromGeminiQueue(slip.id);
 
       appendAuditLog(
         db,
@@ -6086,9 +6097,13 @@ const server = http.createServer(async (req, res) => {
       slip.reviewCount = slip.items.filter(i => i.needsReview && !i.excluded).length;
       if (
         slip.totalItems > 0 &&
-        (!slip.modelUsed || /pending|รอ|queue/i.test(String(slip.modelUsed)))
+        (!slip.modelUsed || /pending|รอ|queue/i.test(String(slip.modelUsed)) || isPendingOcrStatus(slip.status))
       ) {
         slip.modelUsed = 'กรอกมือ (Manual)';
+        slip.ocrMode = 'manual';
+      }
+      if (slip.totalItems > 0 || body.markVerified) {
+        removeSlipFromGeminiQueue(slip.id);
       }
 
       const actorName = getActorFromReq(req, body);
@@ -6158,6 +6173,7 @@ const server = http.createServer(async (req, res) => {
       if (target.humanApproved && !requireAdmin(req, res)) return;
 
       db.slips = db.slips.filter(s => s.id !== slipId);
+      removeSlipFromGeminiQueue(slipId);
       if (
         target.imageUrl &&
         target.imageUrl.startsWith('/uploads/') &&
