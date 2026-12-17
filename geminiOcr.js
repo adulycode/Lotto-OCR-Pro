@@ -51,12 +51,10 @@ const LOTTERY_OCR_SYSTEM_PROMPT = `คุณคือระบบ AI OCR ผู�
    - กฎคณิตศาสตร์ช่วยเช็ค:
      * ถ้าช่องเลขลงท้ายด้วย "×6" เลข 3 ตัวข้างหน้าต้องเป็นเลขไม่ซ้ำกันเลย 3 หลัก และยอดเงินรวมต้องหารด้วย 6 ลงตัว (เช่น 60, 66, 120, 132)
      * ถ้าช่องเลขลงท้ายด้วย "×3" เลข 3 ตัวข้างหน้าต้องมีเลขซ้ำกัน 1 คู่ (เลขเบิ้ล เช่น 977, 144, 244, 449, 922, 112, 998) และยอดเงินรวมต้องหารด้วย 3 ลงตัว (เช่น 15, 30, 33, 60, 66, 72, 99, 108, 132, 264, 360, 990)
-6. หากแถวใดมีรอยขีดฆ่า เขียนทับ หรือลายมือกำกวมไม่ชัดเจน ให้ตั้งค่า needsReview = true และระบุเหตุผลในช่อง note (ห้ามใส่ note ในช่องปกติที่ไม่มีปัญหา)
-7. ส่งพิกัดกรอบตารางในรอบเดียวกันเพื่อทำไฮไลต์ตรงทันที:
-   - tableQuad = 4 มุม [บนซ้าย, บนขวา, ล่างขวา, ล่างซ้าย] พิกัด [x, y] สเกล 0..1000 โดยขอบบนอยู่ใต้แถวหัวตาราง (ขอบบนของแถวตัวเลขที่ 1) และขอบล่างอยู่เหนือแถว รวม (ขอบล่างของแถวตัวเลขสุดท้าย)
-   - tableMids = 4 จุดกึ่งกลางขอบ [กลางบน, กลางขวา, กลางล่าง, กลางซ้าย] ตามแนวโค้งของกระดาษ
-   - colSplits = อาร์เรย์จุดแบ่งคอลัมน์จากซ้ายไปขวา 0.0..1.0 (เริ่มด้วย 0 จบด้วย 1 จำนวนคอลัมน์ + 1 ค่า สะท้อนความกว้างจริงของแต่ละคอลัมน์)
-   - หากแถวใดตั้งค่า needsReview = true ให้ส่ง box2d [ymin, xmin, ymax, xmax] ของช่องนั้นกลับมาด้วย
+6. โหมดประหยัด output token (สำคัญมาก — ห้ามลดความแม่นยำ):
+   - ให้ส่งหัวคอลัมน์ \`colHeader\` และ \`categoryHint\` ของแต่ละคอลัมน์ไว้ใน \`columns[]\` แค่คอลัมน์ละ 1 ครั้ง; ใน \`items[]\` แถวปกติ **ไม่ต้องใส่ซ้ำ** (ส่ง \`categoryHint\`/\`colHeader\` ในแถวเฉพาะตอนมีการเปลี่ยนประเภทกลางคอลัมน์เท่านั้น)
+   - แถวที่อ่านชัดเจนปกติ **ไม่ต้องส่ง \`needsReview\`, \`note\`, \`box2d\`, \`confidence\`**; ส่งเฉพาะแถวที่มีรอยขีดฆ่า เขียนทับ หรือกำกวม (\`needsReview = true\`) พร้อมเหตุผลใน \`note\` และพิกัด \`box2d\` [ymin, xmin, ymax, xmax] เฉพาะแถวนั้น
+7. ส่งพิกัดกรอบตาราง \`tableQuad\`, \`tableMids\`, \`colSplits\` (สเกล 0..1000 และ 0.0..1.0) เว้นแต่คำสั่งระบุให้ข้ามเพราะมีพิกัดเดิมแล้ว
 8. หากท้ายคอลัมน์ในแถว "รวม" มีลายมือเขียนยอดรวมคอลัมน์ไว้ ให้อ่านใส่ใน columnSubtotals [{ col, writtenTotal }] (ถ้าช่องรวมว่างไม่ต้องใส่)`;
 
 const RESPONSE_SCHEMA = {
@@ -125,6 +123,22 @@ const RESPONSE_SCHEMA = {
         required: ['col', 'writtenTotal']
       }
     },
+    columns: {
+      type: 'ARRAY',
+      description: 'หัวตารางและประเภทของแต่ละคอลัมน์ (ส่งคอลัมน์ละ 1 รายการ ไม่ต้องใส่ซ้ำในทุกแถว)',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          col: { type: 'INTEGER', description: 'หมายเลขคอลัมน์ 1..10' },
+          colHeader: { type: 'STRING', description: 'ข้อความหัวคอลัมน์ เช่น ห.ท.1, หัวที่ 1, ท้ายที่ 1, โต๊ด ห.ท.1, ล.บ, 2 ล่าง' },
+          categoryHint: {
+            type: 'STRING',
+            description: '3_top | 3_head | 3_tail | 3_toad | 3_toad_head | 3_toad_tail | 2_top | 2_bottom | 2_bottom_top'
+          }
+        },
+        required: ['col', 'categoryHint']
+      }
+    },
     items: {
       type: 'ARRAY',
       items: {
@@ -132,19 +146,19 @@ const RESPONSE_SCHEMA = {
         properties: {
           col: { type: 'INTEGER', description: 'หมายเลขคอลัมน์ 1 ถึง 10 (เรียงจากซ้ายไปขวาตามแนวอ่าน)' },
           row: { type: 'INTEGER', description: 'หมายเลขแถว 1 ถึง 40 (เรียงจากบนลงล่างในคอลัมน์นั้น)' },
-          colHeader: { type: 'STRING', description: 'ข้อความหัวคอลัมน์ เช่น ห.ท.1, หัวที่ 1, ท้ายที่ 1, โต๊ด ห.ท.1, ล.บ, 2 ล่าง' },
+          colHeader: { type: 'STRING', description: 'ใส่เฉพาะเมื่อหัวข้อเปลี่ยนกลางคอลัมน์ (ปกติไม่ต้องส่ง)' },
           categoryHint: {
             type: 'STRING',
-            description: 'ประเภทหวยของรายการนี้: 3_top (3 ตัว หัว-ท้าย 50/50), 3_head (3 ตัวหัวที่ 1 ล้วน), 3_tail (3 ตัวท้ายที่ 1 ล้วน), 3_toad (3 ตัวโต๊ด หัว-ท้าย), 3_toad_head (3 ตัวโต๊ดหัวล้วน), 3_toad_tail (3 ตัวโต๊ดท้ายล้วน), 2_top (2 ตัวบน), 2_bottom (2 ตัวล่าง), 2_bottom_top (2 ตัว ล่าง×บน)'
+            description: 'ใส่เฉพาะเมื่อประเภทหวยเปลี่ยนกลางคอลัมน์ (ปกติไม่ต้องส่ง ใช้ค่าจาก columns[])'
           },
           numText: { type: 'STRING', description: 'ตัวเลขที่อ่านได้ เช่น 072×6, 144×3, 426, 79 (แปลงตัว A หรือ Δ เป็นเลข 4 เสมอ)' },
           amtText: { type: 'STRING', description: 'ยอดเงินที่อ่านได้ เช่น 66, 264, 33×30, 24×24, 110×110 (หากมีปีกกา } หรือเส้นลากยาว | ให้คัดลอกยอดเงินใส่ทุกแถวในกลุ่ม)' },
-          confidence: { type: 'NUMBER', description: 'ความมั่นใจ 0.0 ถึง 1.0' },
-          needsReview: { type: 'BOOLEAN', description: 'true ถ้ามีรอยขีดฆ่าหรือตัวเลขก้ำกึ่ง' },
-          note: { type: 'STRING', description: 'หมายเหตุถ้ามีรอยขีดฆ่า ปีกการ่วม หรือจุดที่ควรตรวจซ้ำ' },
+          confidence: { type: 'NUMBER', description: 'ใส่เฉพาะเมื่อความมั่นใจต่ำกว่า 0.90' },
+          needsReview: { type: 'BOOLEAN', description: 'ใส่ true เฉพาะแถวที่ขีดฆ่าหรือก้ำกึ่ง (แถวปกติไม่ต้องส่ง)' },
+          note: { type: 'STRING', description: 'ใส่เฉพาะแถวที่ needsReview=true' },
           box2d: {
             type: 'ARRAY',
-            description: 'พิกัดของช่องรายการนี้บนรูปภาพ ในสเกล 0 ถึง 1000 รูปแบบ [ymin, xmin, ymax, xmax]',
+            description: 'ใส่เฉพาะแถวที่ needsReview=true [ymin, xmin, ymax, xmax] สเกล 0..1000',
             items: { type: 'NUMBER' }
           }
         },
@@ -156,28 +170,24 @@ const RESPONSE_SCHEMA = {
 };
 
 /**
- * Builds dynamic prompt instructions from the self-learning memory database (`learnedRules`)
- * so Gemini 2.5 Pro learns from every human correction over time!
+ * Builds concise dynamic prompt instructions from the self-learning memory database (`learnedRules`).
  */
 function buildLearnedMemoryPrompt(learnedRules = [], customerName = '') {
   if (!Array.isArray(learnedRules) || learnedRules.length === 0) return '';
 
-  // Prioritize rules learned from this specific runner + global rules
   const relevant = learnedRules.filter(
     r => !customerName || r.customerName === customerName || r.customerName === 'ทุกสาย (Global)'
   );
-  const rulesToUse = relevant.length > 0 ? relevant : learnedRules.slice(0, 20);
+  const rulesToUse = relevant.length > 0 ? relevant : learnedRules.slice(0, 15);
 
   const safeCust = String(customerName || '').replace(/[\r\n]/g, ' ').slice(0, 80);
-  const lines = rulesToUse.slice(0, 25).map((r, idx) => {
-    const rCust = String(r.customerName || '').replace(/[\r\n]/g, ' ').slice(0, 80);
+  const lines = rulesToUse.slice(0, 15).map((r, idx) => {
     const rWrong = String(r.wrongText || '').replace(/[\r\n]/g, ' ').slice(0, 40);
     const rCorrect = String(r.correctText || '').replace(/[\r\n]/g, ' ').slice(0, 40);
-    const rReason = String(r.reason || 'แอดมินเคยแก้ไขและยืนยันแล้ว').replace(/[\r\n]/g, ' ').slice(0, 100);
-    return `${idx + 1}. [สาย: ${rCust}] หากเห็นลายมือช่อง${r.field === 'amtText' ? 'ยอดเงิน' : 'ตัวเลข'}เขียนคล้าย "${rWrong}" ให้แปลงเป็น "${rCorrect}" (${rReason})`;
+    return `${idx + 1}. [${r.field === 'amtText' ? 'ยอด' : 'เลข'}] "${rWrong}" -> "${rCorrect}"`;
   });
 
-  return `\n\n🧠 ความรู้สะสมจากการแก้ไขของแอดมินในอดีต (Self-Learning Memory สำหรับ "${safeCust || 'ทั่วไป'}"):\nกรุณาใช้กฎที่เรียนรู้แล้วด้านล่างนี้ในการอ่านลายมือโพยใบนี้ด้วย:\n${lines.join('\n')}`;
+  return `\n\n🧠 กฎจำลายมือเฉพาะสาย "${safeCust || 'ทั่วไป'}":\n${lines.join('\n')}`;
 }
 
 function buildRunnerLayoutPrompt(runnerLayout = null, customerName = '') {
@@ -395,7 +405,8 @@ async function callGeminiVisionAPI({
   customPrompt = '',
   learnedMemoryPrompt = '',
   thinkingLevel = 'low',
-  timeoutMs = 45000
+  timeoutMs = 45000,
+  hasSavedGeometry = false
 }) {
   const resolvedModel = resolveGeminiModel(model);
   const safeMime = sanitizeImageMimeType(mimeType);
@@ -433,7 +444,7 @@ async function callGeminiVisionAPI({
             {
               text:
                 customPrompt ||
-                'อ่านข้อมูลโพยหวยในภาพนี้ทุกคอลัมน์ (ไม่ว่าจะเป็นโพย 2, 4, 5 หรือ 8 คอลัมน์ หรือภาพถ่ายตะแคง 90 องศา) และทุกแถวอย่างละเอียด ห้ามข้ามแม้แต่แถวเดียว พร้อมอ่านหัวตาราง (colHeader เช่น ห.ท.1, โต๊ด ห.ท.1, ล.บ, 2 ล่าง) กระจายยอดเงินที่มีปีกกา } หรือเส้นลากยาว | ให้ครบทุกแถวในกลุ่ม แปลงเลข 4 ที่เขียนคล้ายตัว A หรือ Δ ให้ถูกต้อง และตรวจสอบตามกฎ ×6 และ ×3'
+                `อ่านข้อมูลโพยหวยทุกคอลัมน์และทุกแถวอย่างละเอียด ห้ามข้ามแม้แต่แถวเดียว ใส่หัวข้อและประเภทคอลัมน์ไว้ใน columns[] (ไม่ต้องใส่ซ้ำทุกแถว) และส่ง box2d/note เฉพาะแถวที่ needsReview=true${hasSavedGeometry ? ' (โครงตารางของสายนี้บันทึกไว้แล้ว ข้าม tableQuad/tableMids/colSplits/tableBox ได้เลย)' : ''}`
             }
           ]
         }
@@ -565,11 +576,38 @@ function buildValidatedOcrPayload({ parsed, usage = {}, modelUsed, settings, lea
       .filter(cs => cs.writtenTotal > 0);
   }
 
+  const colMetaMap = new Map();
+  if (Array.isArray(parsed.columns)) {
+    for (const c of parsed.columns) {
+      const colKey = Math.max(1, Number(c?.col) || 1);
+      colMetaMap.set(colKey, {
+        colHeader: c?.colHeader || '',
+        categoryHint: c?.categoryHint || ''
+      });
+    }
+  }
+  const runningMetaByCol = new Map(colMetaMap);
+
   const rawItems = parsed.items || [];
   let lowConfidenceCount = 0;
   const validatedItems = rawItems.map(rawIt => {
-    if (Number(rawIt.confidence ?? 1) < 0.88) lowConfidenceCount += 1;
-    const item = applyLearnedCorrectionsToRow(rawIt, learnedRules, customerName);
+    if (rawIt.confidence !== undefined && Number(rawIt.confidence) < 0.88) lowConfidenceCount += 1;
+    const colKey = Math.max(1, Number(rawIt.col) || 1);
+    const prevColMeta = runningMetaByCol.get(colKey) || {};
+    const resolvedColHeader = rawIt.colHeader || prevColMeta.colHeader || '';
+    const resolvedCategoryHint = rawIt.categoryHint || prevColMeta.categoryHint || '';
+    if (rawIt.colHeader || rawIt.categoryHint) {
+      runningMetaByCol.set(colKey, {
+        colHeader: resolvedColHeader,
+        categoryHint: resolvedCategoryHint
+      });
+    }
+    const mergedRaw = {
+      ...rawIt,
+      colHeader: resolvedColHeader,
+      categoryHint: resolvedCategoryHint
+    };
+    const item = applyLearnedCorrectionsToRow(mergedRaw, learnedRules, customerName);
     const categoryHint = inferCategoryHint(item);
     const parsedRow = parseAndValidateRow(
       {
@@ -679,7 +717,10 @@ async function analyzeSlipImage({
 }) {
   const apiKey = (settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
   const model = resolveGeminiModel(settings.geminiModel);
-  const pipelineMode = settings.ocrPipelineMode === 'pro_only' ? 'pro_only' : 'fast_two_stage';
+  const pipelineMode = ['flash_only', 'fast_two_stage', 'pro_only'].includes(settings.ocrPipelineMode)
+    ? settings.ocrPipelineMode
+    : 'fast_two_stage';
+  const hasSavedGeometry = Boolean(Array.isArray(runnerLayout?.tableQuad) && runnerLayout.tableQuad.length === 4);
   const learnedMemoryPrompt = buildLearnedMemoryPrompt(learnedRules, customerName) + buildRunnerLayoutPrompt(runnerLayout, customerName);
 
   if (apiKey) {
@@ -720,9 +761,12 @@ async function analyzeSlipImage({
       });
     }
 
-    if (pipelineMode === 'fast_two_stage') {
+    if (pipelineMode === 'flash_only' || pipelineMode === 'fast_two_stage') {
       if (typeof onStageChange === 'function') {
-        onStageChange({ stage: 'fast_reader', label: '⚡ ด่าน 1: Fast Reader (Flash)' });
+        onStageChange({
+          stage: 'fast_reader',
+          label: pipelineMode === 'flash_only' ? '💸 โหมดประหยัด: Flash ล้วน' : '⚡ ด่าน 1: Fast Reader (Flash)'
+        });
       }
       const fastRes = await callGeminiVisionWithFallback({
         candidates: ['gemini-3-flash-preview', 'gemini-2.5-flash'],
@@ -731,7 +775,8 @@ async function analyzeSlipImage({
         apiKey,
         learnedMemoryPrompt,
         thinkingLevel: 'low',
-        timeoutMs: 32000
+        timeoutMs: 32000,
+        hasSavedGeometry
       });
       const stage1 = buildValidatedOcrPayload({
         parsed: fastRes.parsed,
@@ -743,15 +788,19 @@ async function analyzeSlipImage({
         runnerLayout
       });
 
+      if (pipelineMode === 'flash_only') {
+        return { ...stage1, modelUsed: `${stage1.rawModelUsed} 💸 (Flash ล้วน)` };
+      }
+
       if (!stage1.isLotterySlip || (stage1.imageCategory && stage1.imageCategory !== 'lottery_slip')) {
         return { ...stage1, modelUsed: `${stage1.rawModelUsed} ⚡ (ด่าน 1)` };
       }
 
       const needsEscalation =
-        stage1.reviewCount > 0 ||
+        stage1.items.length === 0 ||
         stage1.subtotalMismatchCount > 0 ||
-        stage1.lowConfidenceCount > 0 ||
-        stage1.items.length === 0;
+        stage1.reviewCount >= 5 ||
+        stage1.lowConfidenceCount >= 5;
 
       if (!needsEscalation) {
         return { ...stage1, modelUsed: `${stage1.rawModelUsed} ⚡ (ด่าน 1 ผ่าน)` };
@@ -769,7 +818,8 @@ async function analyzeSlipImage({
           apiKey,
           learnedMemoryPrompt,
           thinkingLevel: 'low',
-          timeoutMs: 52000
+          timeoutMs: 52000,
+          hasSavedGeometry
         });
         const stage2 = buildValidatedOcrPayload({
           parsed: proRes.parsed,
@@ -812,7 +862,8 @@ async function analyzeSlipImage({
       apiKey,
       learnedMemoryPrompt,
       thinkingLevel: 'low',
-      timeoutMs: 52000
+      timeoutMs: 52000,
+      hasSavedGeometry
     });
     return buildValidatedOcrPayload({
       parsed: proOnlyRes.parsed,

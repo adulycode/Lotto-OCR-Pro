@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261217_126" />
+  <link rel="stylesheet" href="/styles.css?v=20261217_127" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -793,6 +793,9 @@
               <button class="btn btn-outline btn-sm" id="btnReOcrSlip" onclick="reOcrCurrentSlip()" title="ส่งรูปโพยที่หมุนตั้งตรงแล้วให้ AI อ่านลายมือใหม่">
                 🤖 อ่านโพยนี้ใหม่
               </button>
+              <button class="btn btn-outline btn-sm" id="btnReOcrSlipPro" onclick="reOcrCurrentSlip('pro_only')" title="สั่งรุ่น Pro อ่านลายมือใบนี้ใหม่แบบละเอียด (ใช้เฉพาะใบที่ลายมืออ่านยากจริงๆ)">
+                🎯 อ่านใหม่ด้วย Pro
+              </button>
               <button class="btn btn-outline btn-sm" id="btnToggleManualEntry" onclick="toggleInspectorManualDrawer()" title="พิมพ์เลขชุดแบบข้อความ LINE หรือคีย์ต่อท้ายตารางด้วยมือ เมื่อ AI อ่านไม่ออก">
                 ⌨️ คีย์มือเอง
               </button>
@@ -1339,10 +1342,11 @@
               <div class="form-group">
                 <label>โหมดความเร็วและการแบ่งงานอ่านโพย (AI Pipeline):</label>
                 <select id="settingOcrPipelineMode" class="input">
-                  <option value="fast_two_stage">⚡ โหมดเร็ว 2 ด่าน — Flash อ่านก่อน 6 คิวพร้อมกัน → Pro ตรวจซ้ำเฉพาะใบติดเตือน (แนะนำ)</option>
+                  <option value="fast_two_stage">⚡ โหมดประหยัด 2 ด่าน — Flash อ่านก่อน → Pro ซ้ำเฉพาะใบยอดไม่ตรง/ติดเตือน ≥5 จุด (แนะนำ)</option>
+                  <option value="flash_only">💸 โหมดประหยัดสุด — Flash ล้วนทุกใบ (กด "🎯 อ่านใหม่ด้วย Pro" เองเฉพาะใบยาก)</option>
                   <option value="pro_only">🎯 โหมด Pro ล้วนทุกใบ (ใช้โมเดลหลักทุกใบ)</option>
                 </select>
-                <small class="text-muted">โหมดเร็ว 2 ด่านช่วยระบายคิวช่วงพีคไวขึ้นมาก โดยใบที่อ่านไม่ชัดหรือยอดท้ายคอลัมน์ไม่ตรงจะถูกส่งให้ Pro สแกนซ้ำอัตโนมัติ</small>
+                <small class="text-muted">โหมดประหยัด 2 ด่าน / Flash ล้วน ช่วยลดค่า API ลงมาก และสามารถกดปุ่ม "🎯 อ่านใหม่ด้วย Pro" เฉพาะใบที่ลายมือยากได้ในหน้าตรวจบิล</small>
               </div>
 
               <div class="form-group">
@@ -2166,6 +2170,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261217_126"></script>
+  <script src="/app.js?v=20261217_127"></script>
 </body>
 </html>

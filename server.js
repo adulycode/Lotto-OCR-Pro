@@ -77,6 +77,35 @@ const rulesQuizSubmitAttempts = new Map();
 const QUIZ_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 const QUIZ_MAX_PER_HOUR = 20;
 
+const aiCostActionTimestamps = new Map();
+function isAiCostActionRateLimited(key, windowMs, maxHits) {
+  const now = Date.now();
+  const prev = aiCostActionTimestamps.get(key) || [];
+  const active = prev.filter(ts => now - ts < windowMs);
+  if (active.length >= maxHits) {
+    aiCostActionTimestamps.set(key, active);
+    return true;
+  }
+  active.push(now);
+  aiCostActionTimestamps.set(key, active);
+  if (aiCostActionTimestamps.size > 200) {
+    for (const [k, list] of aiCostActionTimestamps.entries()) {
+      if (!list.some(ts => now - ts < 60000)) aiCostActionTimestamps.delete(k);
+    }
+  }
+  return false;
+}
+
+function safeDecodeUriParam(raw) {
+  try {
+    return decodeURIComponent(String(raw || ''));
+  } catch {
+    const err = new Error('Invalid URL encoding');
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
 function isQuizRateLimited(ip) {
   const now = Date.now();
   const entry = rulesQuizSubmitAttempts.get(ip);
@@ -299,7 +328,9 @@ function sanitizeSettings(s = {}) {
 
   return {
     ocrPriorityMode: s.ocrPriorityMode || 'api_primary',
-    ocrPipelineMode: s.ocrPipelineMode === 'pro_only' ? 'pro_only' : 'fast_two_stage',
+    ocrPipelineMode: ['flash_only', 'fast_two_stage', 'pro_only'].includes(s.ocrPipelineMode)
+      ? s.ocrPipelineMode
+      : 'fast_two_stage',
     geminiModel:
       s.geminiModel === 'gemini-2.5-pro'
         ? 'gemini-3.1-pro-preview'
@@ -1397,7 +1428,7 @@ const DEFAULT_LEARNED_RULES = [
 function buildInitialDb() {
   const defaultSettings = {
     ocrPriorityMode: 'api_primary', // 'api_primary' | 'auto_hybrid' | 'antigravity_only' | 'api_only'
-    ocrPipelineMode: 'fast_two_stage', // 'fast_two_stage' | 'pro_only'
+    ocrPipelineMode: 'fast_two_stage', // 'flash_only' | 'fast_two_stage' | 'pro_only'
     geminiModel: 'gemini-3.1-pro-preview',
     geminiApiKey: '',
     permutationMode: 'keep_raw',
@@ -2502,6 +2533,7 @@ const server = http.createServer(async (req, res) => {
       };
       const list = loadJsonList(targetFile);
       list.unshift(entry);
+      if (list.length > 100) list.length = 100;
       saveJsonList(targetFile, list);
 
       try {
@@ -3029,7 +3061,9 @@ const server = http.createServer(async (req, res) => {
           online: isAntigravityOnline(),
           lastSeenAt: antigravityLastSeenAt ? new Date(antigravityLastSeenAt).toISOString() : null,
           priorityMode: db.settings.ocrPriorityMode || 'api_primary',
-          pipelineMode: db.settings.ocrPipelineMode === 'pro_only' ? 'pro_only' : 'fast_two_stage',
+          pipelineMode: ['flash_only', 'fast_two_stage', 'pro_only'].includes(db.settings.ocrPipelineMode)
+            ? db.settings.ocrPipelineMode
+            : 'fast_two_stage',
           activeEngine: resolveActiveAiEngine(db),
           geminiApiExhausted: isGeminiApiQuotaCoolingDown(),
           geminiExhaustedUntil: isGeminiApiQuotaCoolingDown() ? new Date(geminiApiExhaustedUntil).toISOString() : null,
@@ -4136,7 +4170,7 @@ const server = http.createServer(async (req, res) => {
     const payConfirmMatch = pathname.match(/^\/api\/payments\/([^/]+)\/confirm$/);
     if (req.method === 'POST' && payConfirmMatch) {
       if (!requireTabPermission(req, res, 'tab-payments')) return;
-      const paymentId = decodeURIComponent(payConfirmMatch[1]);
+      const paymentId = safeDecodeUriParam(payConfirmMatch[1]);
       const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const payment = (db.payments || []).find(p => p.id === paymentId);
@@ -4183,7 +4217,7 @@ const server = http.createServer(async (req, res) => {
     const payRejectMatch = pathname.match(/^\/api\/payments\/([^/]+)\/reject$/);
     if (req.method === 'POST' && payRejectMatch) {
       if (!requireTabPermission(req, res, 'tab-payments')) return;
-      const paymentId = decodeURIComponent(payRejectMatch[1]);
+      const paymentId = safeDecodeUriParam(payRejectMatch[1]);
       const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const payment = (db.payments || []).find(p => p.id === paymentId);
@@ -4211,7 +4245,7 @@ const server = http.createServer(async (req, res) => {
     const payDeleteMatch = pathname.match(/^\/api\/payments\/([^/]+)$/);
     if (req.method === 'DELETE' && payDeleteMatch) {
       if (!requireTabPermission(req, res, 'tab-payments')) return;
-      const paymentId = decodeURIComponent(payDeleteMatch[1]);
+      const paymentId = safeDecodeUriParam(payDeleteMatch[1]);
       const db = loadDb();
       const target = (db.payments || []).find(p => p.id === paymentId);
       if (!target) {
@@ -4386,6 +4420,10 @@ const server = http.createServer(async (req, res) => {
     // API: OCR Restricted Number Notice Image
     if (req.method === 'POST' && pathname === '/api/draws/restrictions/ocr') {
       if (!requireTabPermission(req, res, 'tab-restricted')) return;
+      const rlKey = `ai_ocr_${getFreshSessionUser(req)?.username || getClientIp(req)}`;
+      if (isAiCostActionRateLimited(rlKey, 60000, 15)) {
+        return sendJson(res, 429, { ok: false, error: 'เรียกสแกน AI ถี่เกินไป กรุณารอสักครู่แล้วลองใหม่' });
+      }
       const body = await parseJsonBody(req);
       const db = loadDb();
       const base64Image = String(body.base64Image || '');
@@ -4839,7 +4877,7 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.ocrPriorityMode === 'string' && ['api_primary', 'auto_hybrid', 'antigravity_only', 'api_only'].includes(body.ocrPriorityMode)) {
         s.ocrPriorityMode = body.ocrPriorityMode;
       }
-      if (typeof body.ocrPipelineMode === 'string' && ['fast_two_stage', 'pro_only'].includes(body.ocrPipelineMode)) {
+      if (typeof body.ocrPipelineMode === 'string' && ['flash_only', 'fast_two_stage', 'pro_only'].includes(body.ocrPipelineMode)) {
         s.ocrPipelineMode = body.ocrPipelineMode;
       }
       if (typeof body.geminiModel === 'string' && /^[a-zA-Z0-9._-]{2,80}$/.test(body.geminiModel.trim())) {
@@ -5322,7 +5360,7 @@ const server = http.createServer(async (req, res) => {
     // API: Flatten / Straighten Slip Image via 8-point Coons Patch (or restore original)
     if (req.method === 'POST' && /^\/api\/slips\/[^/]+\/flatten$/.test(pathname)) {
       if (!requireTabPermission(req, res, 'tab-inspector')) return;
-      const slipId = decodeURIComponent(pathname.replace('/api/slips/', '').replace('/flatten', ''));
+      const slipId = safeDecodeUriParam(pathname.replace('/api/slips/', '').replace('/flatten', ''));
       const body = await parseJsonBody(req);
       const db = loadDb();
       const slip = (db.slips || []).find(s => s.id === slipId);
@@ -5441,7 +5479,11 @@ const server = http.createServer(async (req, res) => {
     // API: Stage 1 AI Auto-Scan Paper Edges & Mesh (or Recall Runner Layout Memory)
     if (req.method === 'POST' && /^\/api\/slips\/[^/]+\/auto-scan$/.test(pathname)) {
       if (!requireTabPermission(req, res, 'tab-inspector')) return;
-      const slipId = decodeURIComponent(pathname.replace('/api/slips/', '').replace('/auto-scan', ''));
+      const rlKey = `ai_ocr_${getFreshSessionUser(req)?.username || getClientIp(req)}`;
+      if (isAiCostActionRateLimited(rlKey, 60000, 15)) {
+        return sendJson(res, 429, { ok: false, error: 'เรียกสแกน AI ถี่เกินไป กรุณารอสักครู่แล้วลองใหม่' });
+      }
+      const slipId = safeDecodeUriParam(pathname.replace('/api/slips/', '').replace('/auto-scan', ''));
       const body = await parseJsonBody(req);
       const db = loadDb();
       const slip = (db.slips || []).find(s => s.id === slipId);
@@ -5517,7 +5559,11 @@ const server = http.createServer(async (req, res) => {
     // API: Re-run AI OCR on an Existing Slip Image (supports upright rotated image from client)
     if (req.method === 'POST' && /^\/api\/slips\/[^/]+\/reocr$/.test(pathname)) {
       if (!requireTabPermission(req, res, 'tab-inspector')) return;
-      const slipId = decodeURIComponent(pathname.replace('/api/slips/', '').replace('/reocr', ''));
+      const rlKey = `ai_ocr_${getFreshSessionUser(req)?.username || getClientIp(req)}`;
+      if (isAiCostActionRateLimited(rlKey, 60000, 15)) {
+        return sendJson(res, 429, { ok: false, error: 'เรียกสแกน AI ถี่เกินไป กรุณารอสักครู่แล้วลองใหม่' });
+      }
+      const slipId = safeDecodeUriParam(pathname.replace('/api/slips/', '').replace('/reocr', ''));
       const body = await parseJsonBody(req);
       const db = loadDb();
       const slip = (db.slips || []).find(s => s.id === slipId);
@@ -5548,9 +5594,13 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 400, { ok: false, error: 'ไม่พบไฟล์รูปภาพของบิลนี้สำหรับการอ่านใหม่' });
       }
 
+      const forceMode =
+        typeof body.forceMode === 'string' && ['flash_only', 'fast_two_stage', 'pro_only'].includes(body.forceMode)
+          ? body.forceMode
+          : '';
       const ocrResult = await analyzeSlipImage({
         base64Image: imgBase64,
-        settings: db.settings,
+        settings: forceMode ? { ...db.settings, ocrPipelineMode: forceMode } : db.settings,
         learnedRules: db.learnedRules || [],
         customerName: slip.customerName,
         runnerLayout: db.runnerLayouts?.[slip.customerName] || null,
@@ -5614,7 +5664,7 @@ const server = http.createServer(async (req, res) => {
     // API: Re-parse a LINE Free-Text Slip using Updated Parser Rules (e.g. ลบ / หท)
     if (req.method === 'POST' && /^\/api\/slips\/[^/]+\/reparse-text$/.test(pathname)) {
       if (!requireTabPermission(req, res, 'tab-inspector')) return;
-      const slipId = decodeURIComponent(pathname.replace('/api/slips/', '').replace('/reparse-text', ''));
+      const slipId = safeDecodeUriParam(pathname.replace('/api/slips/', '').replace('/reparse-text', ''));
       const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const slip = (db.slips || []).find(s => s.id === slipId);
@@ -5689,7 +5739,7 @@ const server = http.createServer(async (req, res) => {
     // API: Enter or Append Numbers Manually for a Slip (when AI OCR cannot read / times out)
     if (req.method === 'POST' && /^\/api\/slips\/[^/]+\/manual-text$/.test(pathname)) {
       if (!requireTabPermission(req, res, 'tab-inspector')) return;
-      const slipId = decodeURIComponent(pathname.replace('/api/slips/', '').replace('/manual-text', ''));
+      const slipId = safeDecodeUriParam(pathname.replace('/api/slips/', '').replace('/manual-text', ''));
       const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const rawText = typeof body.text === 'string' ? body.text.trim() : '';
       const mode = body.mode === 'replace' ? 'replace' : 'append';
@@ -5759,6 +5809,9 @@ const server = http.createServer(async (req, res) => {
     // API: Retry Backup-Waiting / Stalled Slips via Gemini OCR Queue
     if (req.method === 'POST' && pathname === '/api/ai-queue/retry-all') {
       if (!requireTabPermission(req, res, 'tab-inspector')) return;
+      if (isAiCostActionRateLimited('retry_all_global', 20000, 1)) {
+        return sendJson(res, 429, { ok: false, error: 'เพิ่งสั่งส่งคิวซ้ำไป กรุณารอ 20 วินาทีแล้วลองใหม่' });
+      }
       const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
       const db = loadDb();
       const hasApiKey = Boolean((db.settings?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim());
@@ -5824,7 +5877,7 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.ocrPriorityMode === 'string' && ['api_primary', 'auto_hybrid', 'antigravity_only', 'api_only'].includes(body.ocrPriorityMode)) {
         db.settings.ocrPriorityMode = body.ocrPriorityMode;
       }
-      if (typeof body.ocrPipelineMode === 'string' && ['fast_two_stage', 'pro_only'].includes(body.ocrPipelineMode)) {
+      if (typeof body.ocrPipelineMode === 'string' && ['flash_only', 'fast_two_stage', 'pro_only'].includes(body.ocrPipelineMode)) {
         db.settings.ocrPipelineMode = body.ocrPipelineMode;
       }
       if (typeof body.geminiModel === 'string' && /^[a-zA-Z0-9._-]{2,80}$/.test(body.geminiModel.trim())) {
@@ -5960,7 +6013,7 @@ const server = http.createServer(async (req, res) => {
     // API: Update / Verify a Slip & Auto-Learn Handwriting Corrections!
     if (req.method === 'PUT' && pathname.startsWith('/api/slips/')) {
       if (!requireTabPermission(req, res, 'tab-inspector')) return;
-      const slipId = decodeURIComponent(pathname.replace('/api/slips/', ''));
+      const slipId = safeDecodeUriParam(pathname.replace('/api/slips/', ''));
       const body = await parseJsonBody(req, MEDIUM_JSON_LIMIT);
       const db = loadDb();
       db.learnedRules = db.learnedRules || [];
@@ -6163,7 +6216,7 @@ const server = http.createServer(async (req, res) => {
     // API: Delete / Cancel a Slip
     if (req.method === 'DELETE' && pathname.startsWith('/api/slips/')) {
       if (!requireTabPermission(req, res, 'tab-inspector')) return;
-      const slipId = decodeURIComponent(pathname.replace('/api/slips/', ''));
+      const slipId = safeDecodeUriParam(pathname.replace('/api/slips/', ''));
       const db = loadDb();
       const target = (db.slips || []).find(s => s.id === slipId);
       if (!target) {
@@ -6910,7 +6963,7 @@ const server = http.createServer(async (req, res) => {
     // API: Delete / Undo a Layoff Round
     if (req.method === 'DELETE' && pathname.startsWith('/api/layoffs/')) {
       if (!requireTabPermission(req, res, 'tab-layoff')) return;
-      const layoffId = decodeURIComponent(pathname.replace('/api/layoffs/', ''));
+      const layoffId = safeDecodeUriParam(pathname.replace('/api/layoffs/', ''));
       const db = loadDb();
       const target = (db.layoffs || []).find(l => l.id === layoffId);
       if (!target) {
@@ -6964,21 +7017,13 @@ const server = http.createServer(async (req, res) => {
       return res.end('Forbidden');
     }
 
-    // Protect all internal app files and uploaded slips when unauthenticated (hide existence via 404)
-    const isProtectedAsset =
-      relPath === 'app.js' ||
-      relPath === 'styles.css' ||
-      relPath === 'mascot-logo.jpg' ||
-      relPath === 'favicon.svg' ||
-      relPath === 'index.html' ||
-      relPath === 'media' ||
-      relPath.startsWith('media/') ||
-      relPath === 'uploads' ||
-      relPath.startsWith('uploads/') ||
-      filePath === UPLOADS_DIR ||
-      filePath.startsWith(UPLOADS_DIR + path.sep);
+    // Strict allowlist: only login & quiz pages are reachable without authentication
+    const isPublicStaticAsset =
+      relPath === 'login.html' ||
+      relPath === 'rules-quiz.html' ||
+      relPath === 'rules-quiz-2.html';
 
-    if (isProtectedAsset && !sessionUser) {
+    if (!isPublicStaticAsset && !sessionUser) {
       res.writeHead(404, {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'no-store',

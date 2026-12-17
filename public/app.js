@@ -1526,7 +1526,12 @@ function renderAiQueueModalContent() {
           : ag.online
             ? 'Antigravity Agent'
             : 'ไม่มี AI ออนไลน์';
-    const pipelineLabel = ag.pipelineMode === 'pro_only' ? 'โหมด Pro ล้วน' : 'โหมดเร็ว 2 ด่าน';
+    const pipelineLabel =
+      ag.pipelineMode === 'pro_only'
+        ? 'โหมด Pro ล้วน'
+        : ag.pipelineMode === 'flash_only'
+          ? 'โหมด Flash ล้วน'
+          : 'โหมดเร็ว 2 ด่าน';
     subEl.textContent = `โหมดปัจจุบัน: ${engineLabel} (${pipelineLabel}) • รับอ่านพร้อมกันสูงสุด ${ag.concurrency || 6} ใบ • เหลือทั้งหมด ${totalRemain} คิว`;
   }
 
@@ -1621,7 +1626,7 @@ function renderAiQueueModalContent() {
           <div class="ai-queue-info">
             <div class="ai-queue-info-top">
               <strong class="ai-queue-customer">${escapeHtml(item.customerName)}</strong>
-              <span class="ai-queue-badge ${badge.cls}">${badge.text}</span>
+              <span class="ai-queue-badge ${badge.cls}">${escapeHtml(badge.text)}</span>
             </div>
             <div class="ai-queue-meta">
               <span>${escapeHtml(item.title || `รอบที่ ${item.roundNumber || 1}`)}</span>
@@ -5918,6 +5923,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
   const canvasWrapEl = document.getElementById('photoCanvasWrap');
   const rawViewerEl = document.getElementById('inspectorRawTextViewer');
   const btnReOcrEl = document.getElementById('btnReOcrSlip');
+  const btnReOcrProEl = document.getElementById('btnReOcrSlipPro');
   currentInspectorRotation = ((Number(slip.rotationDeg) || 0) % 360 + 360) % 360;
 
   if (slip.imageUrl) {
@@ -5931,6 +5937,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
       rawViewerEl.innerHTML = '';
     }
     if (btnReOcrEl) btnReOcrEl.classList.remove('hidden');
+    if (btnReOcrProEl) btnReOcrProEl.classList.remove('hidden');
 
     imgEl.style.transform = '';
     imgEl.style.display = '';
@@ -5956,6 +5963,7 @@ function selectSlipForInspection(slipId, highlightCol = null, highlightRow = nul
     if (photoViewportEl) photoViewportEl.classList.add('raw-text-mode');
     if (canvasWrapEl) canvasWrapEl.classList.add('hidden');
     if (btnReOcrEl) btnReOcrEl.classList.add('hidden');
+    if (btnReOcrProEl) btnReOcrProEl.classList.add('hidden');
 
     const exactRawText = findFallbackRawTextFromChats(slip);
     if (rawViewerEl) {
@@ -8540,21 +8548,23 @@ async function rotateInspectorImage(degrees) {
   showToast(`🔄 หมุนรูปโพยต้นฉบับ ${degrees > 0 ? 'ขวา 90°' : 'ซ้าย 90°'} และบันทึกมุมภาพเรียบร้อย`);
 }
 
-async function reOcrCurrentSlip() {
+async function reOcrCurrentSlip(forceMode = '') {
   if (!currentInspectedSlipId) {
     showToast('กรุณาเลือกบิลที่ต้องการอ่านใหม่ก่อนครับ');
     return;
   }
-  const btn = document.getElementById('btnReOcrSlip');
+  const isProForced = forceMode === 'pro_only';
+  const btn = document.getElementById(isProForced ? 'btnReOcrSlipPro' : 'btnReOcrSlip');
   const imgEl = document.getElementById('inspectorImage');
   const payload = { rotationDeg: currentInspectorRotation };
+  if (forceMode) payload.forceMode = forceMode;
   if (imgEl && imgEl.src && imgEl.src.startsWith('data:image/')) {
     payload.base64Image = imgEl.src;
   }
 
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '⏳ กำลังอ่านลายมือ...';
+    btn.textContent = isProForced ? '🎯 กำลังอ่านด้วย Pro...' : '⏳ กำลังอ่านลายมือ...';
   }
   try {
     const res = await fetch(`/api/slips/${encodeURIComponent(currentInspectedSlipId)}/reocr`, {
@@ -8568,13 +8578,15 @@ async function reOcrCurrentSlip() {
       return;
     }
     await fetchAppState(appState.currentDrawId);
-    showToast(`✅ อ่านโพยใหม่สำเร็จ! พบ ${data.slip?.totalItems || 0} รายการ (ยอดรวม ${(data.slip?.totalMoney || 0).toLocaleString()} บาท)`);
+    showToast(
+      `✅ ${isProForced ? 'อ่านใหม่ด้วย Pro สำเร็จ!' : 'อ่านโพยใหม่สำเร็จ!'} พบ ${data.slip?.totalItems || 0} รายการ (ยอดรวม ${(data.slip?.totalMoney || 0).toLocaleString()} บาท)`
+    );
   } catch (err) {
     showToast(`❌ เกิดข้อผิดพลาดในการอ่านโพยใหม่: ${err.message}`);
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '🤖 อ่านโพยนี้ใหม่';
+      btn.textContent = isProForced ? '🎯 อ่านใหม่ด้วย Pro' : '🤖 อ่านโพยนี้ใหม่';
     }
   }
 }
@@ -9616,7 +9628,9 @@ function populateSettingsForm() {
     document.getElementById('settingOcrPriorityMode').value = s.ocrPriorityMode || 'api_primary';
   }
   if (document.getElementById('settingOcrPipelineMode')) {
-    document.getElementById('settingOcrPipelineMode').value = s.ocrPipelineMode === 'pro_only' ? 'pro_only' : 'fast_two_stage';
+    document.getElementById('settingOcrPipelineMode').value = ['flash_only', 'fast_two_stage', 'pro_only'].includes(s.ocrPipelineMode)
+      ? s.ocrPipelineMode
+      : 'fast_two_stage';
   }
   const rawModel = s.geminiModel || 'gemini-3.1-pro-preview';
   document.getElementById('settingGeminiModel').value =
