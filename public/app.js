@@ -3608,22 +3608,27 @@ async function copyAndSaveLayoff(downloadFormat = 'pdf') {
   const confirmedRoundNumber = savedData?.layoff?.roundNumber || nextRound;
   const confirmedCreatedAt = savedData?.layoff?.createdAt || new Date().toISOString();
 
-  if (format === 'pdf') {
-    await generateDealerLayoffPdfFile({
-      roundNumber: confirmedRoundNumber,
-      dealerName,
-      drawTitle,
-      createdAt: confirmedCreatedAt,
-      rows: rowsForExport
-    });
-  } else if (format === 'jpeg') {
-    await generateDealerLayoffJpegFiles({
-      roundNumber: confirmedRoundNumber,
-      dealerName,
-      drawTitle,
-      createdAt: confirmedCreatedAt,
-      rows: rowsForExport
-    });
+  let jpegExportRes = null;
+  try {
+    if (format === 'pdf') {
+      await generateDealerLayoffPdfFile({
+        roundNumber: confirmedRoundNumber,
+        dealerName,
+        drawTitle,
+        createdAt: confirmedCreatedAt,
+        rows: rowsForExport
+      });
+    } else if (format === 'jpeg') {
+      jpegExportRes = await generateDealerLayoffJpegFiles({
+        roundNumber: confirmedRoundNumber,
+        dealerName,
+        drawTitle,
+        createdAt: confirmedCreatedAt,
+        rows: rowsForExport
+      });
+    }
+  } catch (err) {
+    showToast(`⚠️ บันทึกตัดยอดรอบที่ ${confirmedRoundNumber} สำเร็จ แต่สร้างไฟล์ไม่สำเร็จ: ${err?.message || 'Unknown error'}`);
   }
 
   selectedLayoffKeys.clear();
@@ -3633,10 +3638,35 @@ async function copyAndSaveLayoff(downloadFormat = 'pdf') {
   if (format === 'pdf') {
     showToast(`✅ ยืนยันตัดยอดรอบที่ ${confirmedRoundNumber} & ดาวน์โหลดไฟล์ PDF เรียบร้อย!`);
   } else if (format === 'jpeg') {
-    showToast(`✅ ยืนยันตัดยอดรอบที่ ${confirmedRoundNumber} & เซฟรูป JPG เรียบร้อย!`);
+    if (jpegExportRes?.openedModal) {
+      showToast(`✅ ยืนยันตัดยอดรอบที่ ${confirmedRoundNumber} แล้ว — เลือกรวมเป็นรูปยาว 1 ไฟล์ หรือโหลดครบ ${jpegExportRes.pageCount} หน้าได้เลย!`);
+    } else {
+      showToast(`✅ ยืนยันตัดยอดรอบที่ ${confirmedRoundNumber} & เซฟรูป JPG เรียบร้อย!`);
+    }
   } else {
     showToast(`✅ ยืนยันตัดยอดรอบที่ ${confirmedRoundNumber} & คัดลอกข้อความเรียบร้อย!`);
   }
+}
+
+function triggerReliableBlobDownload(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.style.display = 'none';
+  a.rel = 'noopener';
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    try {
+      document.body.removeChild(a);
+    } catch {}
+  }, 1000);
+  setTimeout(() => {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {}
+  }, 60000);
 }
 
 /**
@@ -3645,16 +3675,7 @@ async function copyAndSaveLayoff(downloadFormat = 'pdf') {
 function downloadBlobFile(content, fileName, mimeType) {
   const bom = '\uFEFF';
   const blob = new Blob([bom + content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => {
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }, 200);
+  triggerReliableBlobDownload(blob, fileName);
 }
 
 function buildCurrentRoundLayoffRows() {
@@ -3748,17 +3769,42 @@ function buildSavedLayoffExportPayload(layoffId) {
 }
 
 async function exportSavedLayoffRoundPdf(layoffId) {
-  const payload = buildSavedLayoffExportPayload(layoffId);
-  if (!payload) return;
-  await generateDealerLayoffPdfFile(payload);
+  try {
+    let payload = buildSavedLayoffExportPayload(layoffId);
+    if (!payload) {
+      await fetchAppState(appState?.currentDrawId || '');
+      payload = buildSavedLayoffExportPayload(layoffId);
+    }
+    if (!payload) {
+      showToast('⚠️ ไม่พบข้อมูลรอบตัดยอดนี้ (อาจถูกยกเลิกหรือสลับงวดไปแล้ว)');
+      return;
+    }
+    await generateDealerLayoffPdfFile(payload);
+    showToast(`📑 ดาวน์โหลดไฟล์ PDF รอบที่ ${payload.roundNumber} เรียบร้อย!`);
+  } catch (err) {
+    showToast(`❌ ดาวน์โหลด PDF ไม่สำเร็จ: ${err?.message || 'เกิดข้อผิดพลาด'}`);
+  }
 }
 
 async function exportSavedLayoffRoundJpeg(layoffId) {
-  const payload = buildSavedLayoffExportPayload(layoffId);
-  if (!payload) return;
-  const pageCount = await generateDealerLayoffJpegFiles(payload);
-  if (pageCount > 0) {
-    showToast(`🖼️ ดาวน์โหลดรูป JPG รอบที่ ${payload.roundNumber}${pageCount > 1 ? ` (${pageCount} หน้า)` : ''} เรียบร้อย!`);
+  try {
+    let payload = buildSavedLayoffExportPayload(layoffId);
+    if (!payload) {
+      await fetchAppState(appState?.currentDrawId || '');
+      payload = buildSavedLayoffExportPayload(layoffId);
+    }
+    if (!payload) {
+      showToast('⚠️ ไม่พบข้อมูลรอบตัดยอดนี้ (อาจถูกยกเลิกหรือสลับงวดไปแล้ว)');
+      return;
+    }
+    const res = await generateDealerLayoffJpegFiles(payload);
+    if (res?.openedModal) {
+      showToast(`🖼️ รอบที่ ${payload.roundNumber} มี ${res.pageCount} หน้า — เลือกรวมเป็น 1 รูปยาว หรือกดโหลดทีละหน้าได้เลย`);
+    } else if (res?.pageCount === 1) {
+      showToast(`🖼️ ดาวน์โหลดรูป JPG รอบที่ ${payload.roundNumber} เรียบร้อย!`);
+    }
+  } catch (err) {
+    showToast(`❌ ดาวน์โหลด JPG ไม่สำเร็จ: ${err?.message || 'เกิดข้อผิดพลาด'}`);
   }
 }
 
@@ -4525,6 +4571,17 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
   return pages.map(p => p.canvas);
 }
 
+let currentLayoffJpegExportState = null;
+
+async function ensureDocumentFontsReadyQuick() {
+  if (document.fonts && document.fonts.status !== 'loaded' && document.fonts.ready) {
+    await Promise.race([
+      document.fonts.ready.catch(() => {}),
+      new Promise(resolve => setTimeout(resolve, 800))
+    ]);
+  }
+}
+
 async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle, createdAt, rows }) {
   const validRows = (rows || []).filter(r => Number(r.sendTotal) > 0);
   if (validRows.length === 0) {
@@ -4532,12 +4589,9 @@ async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle,
     return;
   }
 
-  // Ensure loaded webfont (Sarabun / Noto Sans Thai) is ready for sharp Thai canvas text
-  if (document.fonts && document.fonts.ready) {
-    await Promise.race([
-      document.fonts.ready.catch(() => {}),
-      new Promise(resolve => setTimeout(resolve, 800))
-    ]);
+  // Only await font readiness if not already loaded so user-gesture click stays intact
+  if (document.fonts && document.fonts.status !== 'loaded') {
+    await ensureDocumentFontsReadyQuick();
   }
 
   const canvases = renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, createdAt, rows: validRows });
@@ -4558,30 +4612,18 @@ async function generateDealerLayoffPdfFile({ roundNumber, dealerName, drawTitle,
   const fileName = `ใบตัดยอดส่งเจ้ามือ_รอบที่${roundNumber}_${safeDealer}.pdf`;
 
   const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => {
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-  }, 400);
+  triggerReliableBlobDownload(blob, fileName);
 }
 
 async function generateDealerLayoffJpegFiles({ roundNumber, dealerName, drawTitle, createdAt, rows }) {
   const validRows = (rows || []).filter(r => Number(r.sendTotal) > 0);
   if (validRows.length === 0) {
     showToast('⚠️ ไม่มีรายการส่งเจ้ามือในรอบนี้สำหรับเซฟรูป JPG');
-    return 0;
+    return { pageCount: 0, openedModal: false };
   }
 
-  if (document.fonts && document.fonts.ready) {
-    await Promise.race([
-      document.fonts.ready.catch(() => {}),
-      new Promise(resolve => setTimeout(resolve, 800))
-    ]);
+  if (document.fonts && document.fonts.status !== 'loaded') {
+    await ensureDocumentFontsReadyQuick();
   }
 
   const canvases = renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, createdAt, rows: validRows });
@@ -4589,32 +4631,131 @@ async function generateDealerLayoffJpegFiles({ roundNumber, dealerName, drawTitl
     .replace(/[^\u0E00-\u0E7Fa-zA-Z0-9_-]/g, '_')
     .slice(0, 40);
 
-  for (let idx = 0; idx < canvases.length; idx++) {
-    const canvas = canvases[idx];
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+  if (canvases.length === 1) {
+    const dataUrl = canvases[0].toDataURL('image/jpeg', 0.92);
     const b64 = dataUrl.split(',')[1] || '';
     const bytes = base64ToUint8Array(b64);
     const blob = new Blob([bytes], { type: 'image/jpeg' });
-    const url = URL.createObjectURL(blob);
-    const fileName =
-      canvases.length === 1
-        ? `ใบตัดยอดส่งเจ้ามือ_รอบที่${roundNumber}_${safeDealer}.jpg`
-        : `ใบตัดยอดส่งเจ้ามือ_รอบที่${roundNumber}_${safeDealer}_หน้า${idx + 1}.jpg`;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    }, 600);
-    if (canvases.length > 1 && idx < canvases.length - 1) {
-      await new Promise(resolve => setTimeout(resolve, 180));
-    }
+    const fileName = `ใบตัดยอดส่งเจ้ามือ_รอบที่${roundNumber}_${safeDealer}.jpg`;
+    triggerReliableBlobDownload(blob, fileName);
+    return { pageCount: 1, openedModal: false };
   }
 
-  return canvases.length;
+  currentLayoffJpegExportState = {
+    roundNumber,
+    dealerName: dealerName || 'เจ้ามือ',
+    safeDealer,
+    itemCount: validRows.length,
+    pages: canvases.map((canvas, idx) => ({
+      pageNum: idx + 1,
+      canvas,
+      dataUrl: canvas.toDataURL('image/jpeg', 0.92),
+      fileName: `ใบตัดยอดส่งเจ้ามือ_รอบที่${roundNumber}_${safeDealer}_หน้า${idx + 1}.jpg`,
+      downloaded: false
+    }))
+  };
+  openLayoffJpegPagesModal();
+  return { pageCount: canvases.length, openedModal: true };
+}
+
+function openLayoffJpegPagesModal() {
+  const overlay = document.getElementById('layoffJpegPagesModalOverlay');
+  const st = currentLayoffJpegExportState;
+  if (!overlay || !st) return;
+  const subEl = document.getElementById('layoffJpegModalSubtitle');
+  if (subEl) {
+    subEl.textContent = `รอบที่ ${st.roundNumber} (${st.dealerName}) • ${st.itemCount} รายการ — แบ่งเป็น ${st.pages.length} หน้า`;
+  }
+  const gridEl = document.getElementById('layoffJpegPagesGrid');
+  if (gridEl) {
+    gridEl.innerHTML = st.pages
+      .map(
+        (p, idx) => `
+          <div class="layoff-jpeg-card">
+            <img src="${p.dataUrl}" alt="หน้า ${p.pageNum}" class="layoff-jpeg-preview" />
+            <div class="layoff-jpeg-card-foot">
+              <span class="layoff-jpeg-page-lbl">หน้า ${p.pageNum} / ${st.pages.length}</span>
+              <button type="button" class="btn ${p.downloaded ? 'btn-success' : 'btn-outline'} btn-sm" id="btnDownloadJpegPage-${idx}" onclick="downloadSingleLayoffJpegPage(${idx})">
+                ${p.downloaded ? `✅ โหลดหน้า ${p.pageNum} แล้ว` : `⬇️ โหลดหน้า ${p.pageNum}`}
+              </button>
+            </div>
+          </div>
+        `
+      )
+      .join('');
+  }
+  overlay.classList.remove('hidden');
+}
+
+function closeLayoffJpegPagesModal() {
+  const overlay = document.getElementById('layoffJpegPagesModalOverlay');
+  if (overlay) overlay.classList.add('hidden');
+}
+
+function downloadSingleLayoffJpegPage(idx) {
+  const st = currentLayoffJpegExportState;
+  const page = st?.pages?.[idx];
+  if (!page) return;
+  const bytes = base64ToUint8Array(page.dataUrl.split(',')[1] || '');
+  const blob = new Blob([bytes], { type: 'image/jpeg' });
+  triggerReliableBlobDownload(blob, page.fileName);
+  page.downloaded = true;
+  const btn = document.getElementById(`btnDownloadJpegPage-${idx}`);
+  if (btn) {
+    btn.className = 'btn btn-success btn-sm';
+    btn.textContent = `✅ โหลดหน้า ${page.pageNum} แล้ว`;
+  }
+}
+
+function downloadCombinedLayoffJpeg() {
+  const st = currentLayoffJpegExportState;
+  if (!st || !Array.isArray(st.pages) || st.pages.length === 0) return;
+  const totalRawW = Math.max(...st.pages.map(p => p.canvas.width));
+  const dividerH = 6;
+  const totalRawH = st.pages.reduce((s, p) => s + p.canvas.height, 0) + Math.max(0, st.pages.length - 1) * dividerH;
+  const scale = totalRawH > 15000 ? 15000 / totalRawH : 1;
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = Math.max(1, Math.round(totalRawW * scale));
+  outCanvas.height = Math.max(1, Math.round(totalRawH * scale));
+  const ctx = outCanvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+
+  let y = 0;
+  st.pages.forEach((p, idx) => {
+    const drawW = Math.round(p.canvas.width * scale);
+    const drawH = Math.round(p.canvas.height * scale);
+    ctx.drawImage(p.canvas, 0, y, drawW, drawH);
+    y += drawH;
+    if (idx < st.pages.length - 1) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillRect(0, y, outCanvas.width, Math.max(2, Math.round(dividerH * scale)));
+      y += Math.round(dividerH * scale);
+    }
+  });
+
+  const dataUrl = outCanvas.toDataURL('image/jpeg', 0.90);
+  const bytes = base64ToUint8Array(dataUrl.split(',')[1] || '');
+  const blob = new Blob([bytes], { type: 'image/jpeg' });
+  const fileName = `ใบตัดยอดส่งเจ้ามือ_รอบที่${st.roundNumber}_${st.safeDealer}_รวมทุกหน้า.jpg`;
+  triggerReliableBlobDownload(blob, fileName);
+  showToast(`🖼️ บันทึกรูปยาวรวมทุกหน้า (${st.pages.length} หน้าใน 1 รูป) เรียบร้อย!`);
+}
+
+function downloadModalLayoffPdf() {
+  const st = currentLayoffJpegExportState;
+  if (!st || !Array.isArray(st.pages) || st.pages.length === 0) return;
+  const jpegPages = st.pages.map(p => ({
+    width: p.canvas.width,
+    height: p.canvas.height,
+    bytes: base64ToUint8Array(p.dataUrl.split(',')[1] || '')
+  }));
+  const pdfBytes = buildJpegPagesPdfBytes(jpegPages);
+  const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+  const fileName = `ใบตัดยอดส่งเจ้ามือ_รอบที่${st.roundNumber}_${st.safeDealer}.pdf`;
+  triggerReliableBlobDownload(blob, fileName);
+  showToast(`📑 ดาวน์โหลด PDF รวมทุกหน้า (${st.pages.length} หน้า) เรียบร้อย!`);
 }
 
 function generateDealerLayoffExcelFile({ roundNumber, dealerName, drawTitle, createdAt, rows }) {

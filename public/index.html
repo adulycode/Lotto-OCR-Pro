@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261217_124" />
+  <link rel="stylesheet" href="/styles.css?v=20261217_125" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -2134,7 +2134,29 @@
     </div>
   </div>
 
+  <!-- หน้าต่างเลือกรูป JPG ใบตัดยอดหลายหน้า (ป้องกัน Chrome บล็อกการโหลดหลายไฟล์พร้อมกัน) -->
+  <div id="layoffJpegPagesModalOverlay" class="modal-overlay hidden no-print" onclick="closeLayoffJpegPagesModal()">
+    <div class="modal-card layoff-jpeg-modal" onclick="event.stopPropagation()">
+      <div class="card-header layoff-jpeg-modal-header">
+        <div>
+          <h3>🖼️ บันทึกรูปใบตัดยอด (หลายหน้า)</h3>
+          <p class="text-muted" id="layoffJpegModalSubtitle" style="font-size:12px;">เลือกรวมเป็นรูปยาว 1 ไฟล์ หรือดาวน์โหลดทีละหน้า</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeLayoffJpegPagesModal()">✕ ปิด</button>
+      </div>
+      <div class="layoff-jpeg-toolbar">
+        <button type="button" class="btn btn-primary btn-sm" id="btnDownloadCombinedLayoffJpeg" onclick="downloadCombinedLayoffJpeg()">
+          🖼️ รวมเป็นรูปยาว 1 ไฟล์เดียว (แนะนำ)
+        </button>
+        <button type="button" class="btn btn-outline btn-sm" id="btnDownloadModalLayoffPdf" onclick="downloadModalLayoffPdf()">
+          📑 ดาวน์โหลดเป็น PDF รวมทุกหน้า (1 ไฟล์)
+        </button>
+      </div>
+      <div id="layoffJpegPagesGrid" class="layoff-jpeg-grid"></div>
+    </div>
+  </div>
+
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261217_124"></script>
+  <script src="/app.js?v=20261217_125"></script>
 </body>
 </html>
