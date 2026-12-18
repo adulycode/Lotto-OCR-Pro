@@ -167,7 +167,7 @@ function parseAndValidateRow({ col = 1, row = 1, colHeader = '', numText = '', a
 
     if (isFourTimes) {
       patternType = '3_four_times';
-      patternLabel = '3 ตัว 4 ครั้ง (ตรง)';
+      patternLabel = '4 ครั้ง (ตรง)';
       straightAmt = amt2 !== null ? roundMoney(amt1 + amt2) : amt1;
       rowTotalMoney = straightAmt;
       if (permMult !== null) {
@@ -863,7 +863,7 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
             if (scope === 'four_times') {
               entry.threeFourTimesAmt = roundMoney(entry.threeFourTimesAmt + item.straightAmt);
               entry.totalAmt = roundMoney(entry.totalAmt + item.straightAmt);
-              addContribution(entry, slip, item, item.straightAmt, '3 ตัว 4 ครั้ง', '3 ตัว 4 ครั้ง', 'threeFourTimesAmt');
+              addContribution(entry, slip, item, item.straightAmt, '4 ครั้ง', '4 ครั้ง', 'threeFourTimesAmt');
             } else if (scope === 'head') {
               entry.threeHeadAmt = roundMoney(entry.threeHeadAmt + item.straightAmt);
               entry.totalAmt = roundMoney(entry.totalAmt + item.straightAmt);
@@ -1021,7 +1021,7 @@ function aggregateSlips(slips, settings = {}, restrictedList = [], layoffs = [])
         rawChannelDefs.push({
           betChannel: 'three_four_times',
           channelLabel: '4 ครั้ง',
-          channelFullLabel: '3 ตัว 4 ครั้ง',
+          channelFullLabel: '4 ครั้ง',
           receivedAmt: r.threeFourTimesAmt
         });
       }
@@ -1226,7 +1226,7 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
             for (const p of fourTimesPrizes) {
               if (p.num === item.baseNumber) {
                 hitsInRow.push({
-                  winType: `3 ตัว 4 ครั้ง (${p.label})`,
+                  winType: `4 ครั้ง (${p.label})`,
                   winNumber: p.num,
                   checkNums: [p.num],
                   betAmount: roundMoney(item.straightAmt),
@@ -1503,7 +1503,7 @@ function checkDrawWinners(slips = [], currentDraw = {}, settings = {}, layoffs =
         if (num.length === 3 && fourTimesPrizes.length > 0) {
           for (const p of fourTimesPrizes) {
             if (p.num === num) {
-              claimHits.push({ sentAmount: sendAmt, claimRate: rates.threeFourTimes, matchType: `3 ตัว 4 ครั้ง (${p.label})`, checkNums: [p.num] });
+              claimHits.push({ sentAmount: sendAmt, claimRate: rates.threeFourTimes, matchType: `4 ครั้ง (${p.label})`, checkNums: [p.num] });
             }
           }
         }
