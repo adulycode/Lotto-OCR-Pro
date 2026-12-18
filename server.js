@@ -231,6 +231,7 @@ function verifyPassword(plain, stored) {
 const ALL_MENU_TABS = [
   'tab-dashboard',
   'tab-line',
+  'tab-reports',
   'tab-inspector',
   'tab-layoff',
   'tab-winners',
@@ -3919,6 +3920,291 @@ const server = http.createServer(async (req, res) => {
       appendAuditLog(db, actor, actionType, detail);
       saveDb(db);
       return sendJson(res, 200, { ok: true });
+    }
+
+    // API: Reports & Analytics Summary (4 modules: Submissions, P&L Multi-Draw, Dealer & Category Mix, Cross-Draw Aging)
+    if (req.method === 'GET' && pathname === '/api/reports/summary') {
+      if (!requireTabPermission(req, res, 'tab-reports')) return;
+      const db = loadDb();
+      const draws = Array.isArray(db.draws) ? db.draws : [];
+      const reqDrawId = String(parsedUrl.searchParams.get('drawId') || '').trim();
+      const isAllDraws = reqDrawId === 'all';
+      const activeDraw =
+        (!isAllDraws && draws.find(d => d.id === reqDrawId)) ||
+        draws.find(d => d.id === db.currentDrawId) ||
+        draws[0] ||
+        null;
+      const targetDrawId = isAllDraws ? 'all' : (activeDraw?.id || '');
+      const drawMap = new Map(draws.map(d => [d.id, d]));
+
+      const allSlips = (db.slips || []).filter(s => !s.isTrainingOnly && s.status !== 'cancelled');
+      const allLayoffs = Array.isArray(db.layoffs) ? db.layoffs : [];
+      const allPayments = Array.isArray(db.payments) ? db.payments : [];
+      const round2 = v => Math.round((Number(v) || 0) * 100) / 100;
+
+      const scopedSlips = isAllDraws
+        ? allSlips
+        : allSlips.filter(s => (s.drawId || activeDraw?.id) === targetDrawId);
+      const scopedLayoffs = isAllDraws
+        ? allLayoffs
+        : allLayoffs.filter(l => (l.drawId || activeDraw?.id) === targetDrawId);
+
+      // Module 1: Submissions & Peak Time (Bangkok UTC+7)
+      const byCustMap = new Map();
+      const hourMap = new Map();
+      const slipRows = scopedSlips
+        .slice()
+        .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+        .map(s => {
+          const dObj = drawMap.get(s.drawId) || activeDraw || {};
+          const cname = String(s.customerName || 'ไม่ระบุชื่อ').trim();
+          const amt = round2(s.totalMoney || 0);
+          const isPending = isPendingOcrStatus(s.status);
+          const isVerified = Boolean(s.humanApproved) && !isPending;
+          const activeItemCount = (s.items || []).filter(it => !it.isEmpty && !it.excluded && it.baseNumber).length;
+          const tsMs = new Date(s.createdAt || 0).getTime();
+
+          if (!byCustMap.has(cname)) {
+            byCustMap.set(cname, {
+              customerName: cname,
+              slipCount: 0,
+              verifiedCount: 0,
+              pendingCount: 0,
+              totalMoney: 0,
+              firstSentAt: s.createdAt || null,
+              lastSentAt: s.createdAt || null,
+              firstMs: Number.isFinite(tsMs) ? tsMs : Infinity,
+              lastMs: Number.isFinite(tsMs) ? tsMs : 0
+            });
+          }
+          const cRec = byCustMap.get(cname);
+          cRec.slipCount += 1;
+          if (isVerified) cRec.verifiedCount += 1;
+          else cRec.pendingCount += 1;
+          cRec.totalMoney = round2(cRec.totalMoney + amt);
+          if (Number.isFinite(tsMs) && tsMs > 0) {
+            if (tsMs < cRec.firstMs) { cRec.firstMs = tsMs; cRec.firstSentAt = s.createdAt; }
+            if (tsMs > cRec.lastMs) { cRec.lastMs = tsMs; cRec.lastSentAt = s.createdAt; }
+            const bkkHour = new Date(tsMs + 7 * 3600 * 1000).getUTCHours();
+            const hKey = String(bkkHour).padStart(2, '0');
+            if (!hourMap.has(hKey)) hourMap.set(hKey, { hour: `${hKey}:00`, hourNum: bkkHour, count: 0, totalMoney: 0 });
+            const hRec = hourMap.get(hKey);
+            hRec.count += 1;
+            hRec.totalMoney = round2(hRec.totalMoney + amt);
+          }
+
+          return {
+            id: s.id,
+            drawId: s.drawId || dObj.id || '',
+            drawTitle: dObj.title || s.drawId || '',
+            drawDate: dObj.drawDate || '',
+            customerName: cname,
+            roundNumber: Number(s.roundNumber) || 1,
+            createdAt: s.createdAt || '',
+            status: isPending ? 'pending_ocr' : (isVerified ? 'verified' : 'needs_review'),
+            humanApproved: Boolean(s.humanApproved),
+            itemCount: activeItemCount,
+            totalMoney: amt,
+            source: s.lineUserId ? 'LINE' : 'อัปโหลด/คีย์เอง'
+          };
+        });
+
+      const byCustomer = Array.from(byCustMap.values())
+        .map(({ firstMs, lastMs, ...rest }) => rest)
+        .sort((a, b) => b.totalMoney - a.totalMoney);
+      const hourlyBuckets = Array.from(hourMap.values()).sort((a, b) => a.hourNum - b.hourNum);
+
+      // Module 2: P&L Multi-Draw + Module 4: Cross-Draw Aging
+      const pnlByDraw = [];
+      const pnlTotals = {
+        slipCount: 0,
+        totalSales: 0,
+        totalLayoffCost: 0,
+        totalCustomerPayout: 0,
+        totalDealerRecovery: 0,
+        totalSavedBy50Cutoff: 0,
+        netProfitOrLoss: 0
+      };
+      const agingMap = new Map();
+      const dealerClaimByDrawAndName = new Map();
+
+      for (const d of draws) {
+        const dSlips = allSlips.filter(s => (s.drawId || d.id) === d.id);
+        const dApproved = dSlips.filter(s => Boolean(s.humanApproved) && !isPendingOcrStatus(s.status));
+        const dLayoffs = allLayoffs.filter(l => (l.drawId || d.id) === d.id);
+        const dPayments = allPayments.filter(p => p.drawId === d.id && p.status === 'confirmed');
+        const wc = checkDrawWinners(dApproved.length > 0 ? dApproved : dSlips, d, db.settings, dLayoffs);
+        const fin = wc.financialSummary || {};
+        const hasWin = Boolean(wc.winningResult?.hasWinningResult);
+
+        const rowPnl = {
+          drawId: d.id,
+          title: d.title,
+          drawDate: d.drawDate || '',
+          slipCount: dSlips.length,
+          totalSales: round2(fin.totalSalesInDraw || 0),
+          totalLayoffCost: round2(fin.totalSentToDealerCost || 0),
+          totalCustomerPayout: round2(fin.totalCustomerPayout || 0),
+          totalDealerRecovery: round2(fin.totalDealerRecovery || 0),
+          totalSavedBy50Cutoff: round2(fin.totalSavedBy50Cutoff || 0),
+          netProfitOrLoss: round2(fin.netProfitOrLoss || 0),
+          hasWinningResult: hasWin
+        };
+        pnlByDraw.push(rowPnl);
+        pnlTotals.slipCount += rowPnl.slipCount;
+        pnlTotals.totalSales = round2(pnlTotals.totalSales + rowPnl.totalSales);
+        pnlTotals.totalLayoffCost = round2(pnlTotals.totalLayoffCost + rowPnl.totalLayoffCost);
+        pnlTotals.totalCustomerPayout = round2(pnlTotals.totalCustomerPayout + rowPnl.totalCustomerPayout);
+        pnlTotals.totalDealerRecovery = round2(pnlTotals.totalDealerRecovery + rowPnl.totalDealerRecovery);
+        pnlTotals.totalSavedBy50Cutoff = round2(pnlTotals.totalSavedBy50Cutoff + rowPnl.totalSavedBy50Cutoff);
+        pnlTotals.netProfitOrLoss = round2(pnlTotals.netProfitOrLoss + rowPnl.netProfitOrLoss);
+
+        for (const cl of wc.dealerClaims || []) {
+          const dk = `${d.id}::${String(cl.dealerName || 'เจ้ามือ').trim()}`;
+          dealerClaimByDrawAndName.set(dk, round2((dealerClaimByDrawAndName.get(dk) || 0) + (Number(cl.claimPrize) || 0)));
+        }
+
+        const custNamesInDraw = new Set();
+        for (const s of dSlips) custNamesInDraw.add(String(s.customerName || '').trim());
+        for (const p of dPayments) custNamesInDraw.add(String(p.customerName || '').trim());
+        const winByCust = new Map();
+        for (const rw of wc.winnersByRunner || []) {
+          winByCust.set(rw.customerName, round2((winByCust.get(rw.customerName) || 0) + (Number(rw.totalPrize) || 0)));
+        }
+        for (const cname of custNamesInDraw) {
+          if (!cname) continue;
+          const cSlips = dSlips.filter(s => s.customerName === cname);
+          const cApproved = cSlips.filter(s => Boolean(s.humanApproved) && !isPendingOcrStatus(s.status));
+          const cCalc = cApproved.length > 0 ? cApproved : cSlips;
+          const bet = round2(cCalc.reduce((sum, s) => sum + (Number(s.totalMoney) || 0), 0));
+          const win = hasWin ? (winByCust.get(cname) || 0) : 0;
+          const paid = round2(dPayments.filter(p => p.customerName === cname).reduce((sum, p) => sum + (Number(p.amount) || 0), 0));
+          const rem = round2(bet - win - paid);
+          if (bet === 0 && win === 0 && paid === 0) continue;
+
+          if (!agingMap.has(cname)) {
+            agingMap.set(cname, {
+              customerName: cname,
+              totalBetAll: 0,
+              totalWinAll: 0,
+              totalPaidAll: 0,
+              remainingDueAll: 0,
+              drawDetails: []
+            });
+          }
+          const ag = agingMap.get(cname);
+          ag.totalBetAll = round2(ag.totalBetAll + bet);
+          ag.totalWinAll = round2(ag.totalWinAll + win);
+          ag.totalPaidAll = round2(ag.totalPaidAll + paid);
+          ag.remainingDueAll = round2(ag.remainingDueAll + rem);
+          ag.drawDetails.push({
+            drawId: d.id,
+            drawTitle: d.title,
+            drawDate: d.drawDate || '',
+            bet,
+            win,
+            paid,
+            remainingDue: rem
+          });
+        }
+      }
+
+      // Module 3: Dealer Performance & Category Mix
+      const dealerMap = new Map();
+      for (const lf of scopedLayoffs) {
+        const dName = String(lf.dealerName || 'เจ้ามือ').trim();
+        if (!dealerMap.has(dName)) {
+          dealerMap.set(dName, { dealerName: dName, roundCount: 0, itemCount: 0, totalSent: 0, totalClaimRecovery: 0, netWithDealer: 0, seenDrawIds: new Set() });
+        }
+        const dr = dealerMap.get(dName);
+        dr.roundCount += 1;
+        dr.itemCount += Array.isArray(lf.items) ? lf.items.length : 0;
+        dr.totalSent = round2(dr.totalSent + (Number(lf.totalLayoffMoney) || 0));
+        const lfDrawId = lf.drawId || activeDraw?.id || '';
+        if (lfDrawId && !dr.seenDrawIds.has(lfDrawId)) {
+          dr.seenDrawIds.add(lfDrawId);
+          dr.totalClaimRecovery = round2(dr.totalClaimRecovery + (dealerClaimByDrawAndName.get(`${lfDrawId}::${dName}`) || 0));
+        }
+      }
+      const dealers = Array.from(dealerMap.values())
+        .map(({ seenDrawIds, ...rest }) => ({
+          ...rest,
+          netWithDealer: round2(rest.totalClaimRecovery - rest.totalSent)
+        }))
+        .sort((a, b) => b.totalSent - a.totalSent);
+
+      const catTotals = {
+        two_top: { key: 'two_top', label: '2 ตัวบน', amount: 0 },
+        two_bottom: { key: 'two_bottom', label: '2 ตัวล่าง', amount: 0 },
+        two_perm: { key: 'two_perm', label: '2 ตัวกลับ', amount: 0 },
+        three_straight: { key: 'three_straight', label: '3 ตัวเต็ง (หท)', amount: 0 },
+        three_toad: { key: 'three_toad', label: '3 ตัวโต๊ด', amount: 0 },
+        three_head: { key: 'three_head', label: '3 ตัวหัวที่ 1', amount: 0 },
+        three_tail: { key: 'three_tail', label: '3 ตัวท้ายที่ 1', amount: 0 },
+        three_perm: { key: 'three_perm', label: '3 ตัวชุดกลับ', amount: 0 },
+        three_four_times: { key: 'three_four_times', label: '4 ครั้ง', amount: 0 }
+      };
+      const aggForCat = aggregateSlips(scopedSlips, db.settings || {}, activeDraw?.restrictedNumbers || [], []);
+      for (const a of aggForCat) {
+        catTotals.two_top.amount = round2(catTotals.two_top.amount + (a.twoTopAmt || 0));
+        catTotals.two_bottom.amount = round2(catTotals.two_bottom.amount + (a.twoBottomAmt || 0));
+        if (a.digitCount === 2) {
+          catTotals.two_perm.amount = round2(catTotals.two_perm.amount + (a.threePermRawAmt || 0));
+        } else {
+          catTotals.three_straight.amount = round2(catTotals.three_straight.amount + (a.threeStraightAmt || 0));
+          catTotals.three_toad.amount = round2(catTotals.three_toad.amount + (a.threeToadAmt || 0) + (a.threeToadHeadAmt || 0) + (a.threeToadTailAmt || 0));
+          catTotals.three_head.amount = round2(catTotals.three_head.amount + (a.threeHeadAmt || 0));
+          catTotals.three_tail.amount = round2(catTotals.three_tail.amount + (a.threeTailAmt || 0));
+          catTotals.three_perm.amount = round2(catTotals.three_perm.amount + (a.threePermRawAmt || 0) + (a.threeHeadPermAmt || 0) + (a.threeTailPermAmt || 0));
+          catTotals.three_four_times.amount = round2(catTotals.three_four_times.amount + (a.threeFourTimesAmt || 0));
+        }
+      }
+      const catSum = Object.values(catTotals).reduce((s, c) => s + c.amount, 0);
+      const categories = Object.values(catTotals)
+        .filter(c => c.amount > 0)
+        .map(c => ({ ...c, pct: catSum > 0 ? Math.round((c.amount / catSum) * 1000) / 10 : 0 }))
+        .sort((a, b) => b.amount - a.amount);
+
+      const agingList = Array.from(agingMap.values()).sort((a, b) => b.remainingDueAll - a.remainingDueAll);
+      const totalNetCollectible = round2(agingList.reduce((s, a) => s + Math.max(0, a.totalBetAll - a.totalWinAll), 0));
+      const totalConfirmedPaid = round2(agingList.reduce((s, a) => s + a.totalPaidAll, 0));
+      const totalRemainingDue = round2(agingList.reduce((s, a) => s + Math.max(0, a.remainingDueAll), 0));
+      const collectionRatePct = totalNetCollectible > 0
+        ? Math.min(100, Math.round((totalConfirmedPaid / totalNetCollectible) * 1000) / 10)
+        : 0;
+
+      return sendJson(res, 200, {
+        ok: true,
+        selectedDrawId: targetDrawId,
+        selectedDrawTitle: isAllDraws ? 'รวมทุกงวด' : (activeDraw?.title || ''),
+        draws: draws.map(d => ({ id: d.id, title: d.title, drawDate: d.drawDate || '' })),
+        submissions: {
+          slipCount: slipRows.length,
+          totalMoney: round2(slipRows.reduce((s, r) => s + r.totalMoney, 0)),
+          customerCount: byCustomer.length,
+          slips: slipRows,
+          byCustomer,
+          hourlyBuckets
+        },
+        pnl: {
+          draws: pnlByDraw,
+          totals: pnlTotals
+        },
+        dealerAndCategory: {
+          dealers,
+          categories,
+          categoryTotal: round2(catSum)
+        },
+        aging: {
+          customers: agingList,
+          summary: {
+            totalNetCollectible,
+            totalConfirmedPaid,
+            totalRemainingDue,
+            collectionRatePct
+          }
+        }
+      });
     }
 
     // API: Create or Switch Draw Period (Admin only)

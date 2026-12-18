@@ -194,6 +194,7 @@ function toggleFontFamily() {
 const ALL_MENU_TABS = [
   'tab-dashboard',
   'tab-line',
+  'tab-reports',
   'tab-inspector',
   'tab-layoff',
   'tab-winners',
@@ -205,6 +206,7 @@ const STAFF_ASSIGNABLE_TABS = ALL_MENU_TABS.filter(t => t !== 'tab-template');
 const MENU_TAB_LABELS = {
   'tab-dashboard': '📊 ภาพรวม',
   'tab-line': '💬 แชท LINE',
+  'tab-reports': '📊 รายงาน & สถิติ',
   'tab-inspector': '① ตรวจบิล OCR',
   'tab-layoff': '② ตัดยอดส่งเจ้ามือ',
   'tab-winners': '③ ตรวจผลกองสลาก',
@@ -214,7 +216,7 @@ const MENU_TAB_LABELS = {
 };
 const STAFF_PERM_PRESETS = {
   ocr_staff: ['tab-line', 'tab-inspector'],
-  settlement: ['tab-dashboard', 'tab-layoff', 'tab-winners', 'tab-payments'],
+  settlement: ['tab-dashboard', 'tab-reports', 'tab-layoff', 'tab-winners', 'tab-payments'],
   all_staff: [...STAFF_ASSIGNABLE_TABS]
 };
 
@@ -245,7 +247,7 @@ function applyRolePermissionsUi() {
   });
 
   const groupTabsMap = {
-    overview: ['tab-dashboard', 'tab-line'],
+    overview: ['tab-dashboard', 'tab-line', 'tab-reports'],
     steps: ['tab-inspector', 'tab-layoff', 'tab-winners', 'tab-payments'],
     system: ['tab-restricted', 'tab-template', 'tab-guide']
   };
@@ -281,6 +283,7 @@ function applyRolePermissionsUi() {
           activeTabId === 'tab-layoff' ||
           activeTabId === 'tab-winners' ||
           activeTabId === 'tab-payments' ||
+          activeTabId === 'tab-reports' ||
           activeTabId === 'tab-guide'
       );
     }
@@ -593,6 +596,9 @@ function renderActiveTabOnly(tabId) {
     case 'tab-payments':
       renderPaymentsTab();
       break;
+    case 'tab-reports':
+      loadReportsDashboard(false);
+      break;
     case 'tab-template':
       renderLearnedRules();
       populateSettingsForm();
@@ -632,6 +638,7 @@ function switchTab(tabId) {
         tabId === 'tab-layoff' ||
         tabId === 'tab-winners' ||
         tabId === 'tab-payments' ||
+        tabId === 'tab-reports' ||
         tabId === 'tab-guide'
     );
   }
@@ -653,6 +660,10 @@ function switchTab(tabId) {
       fsBtn.classList.remove('btn-primary');
       fsBtn.classList.add('btn-outline');
     }
+  }
+
+  if (tabId === 'tab-reports') {
+    loadReportsDashboard(false);
   }
 
   if (dirtyTabs.has(tabId)) {
@@ -815,7 +826,7 @@ async function fetchAppState(drawIdParam = '') {
 
   renderHeaderAndKpis();
   updateLineUnreadSidebarBadge();
-  for (const tid of ['tab-dashboard', 'tab-inspector', 'tab-restricted', 'tab-layoff', 'tab-line', 'tab-winners', 'tab-payments', 'tab-template']) {
+  for (const tid of ['tab-dashboard', 'tab-reports', 'tab-inspector', 'tab-restricted', 'tab-layoff', 'tab-line', 'tab-winners', 'tab-payments', 'tab-template']) {
     dirtyTabs.add(tid);
   }
   renderActiveTabOnly(activeTabId);
@@ -10963,4 +10974,631 @@ function syncUserGuideActiveChapter() {
   if (labelEl && activeItem?.dataset?.label) {
     labelEl.textContent = activeItem.dataset.label;
   }
+}
+
+// ============================================================================
+// Reports Dashboard (#tab-reports) + Excel Exporters
+// ============================================================================
+let reportsSummaryData = null;
+let reportsActiveSubTab = 'submissions';
+let reportsDrawScope = '';
+
+function downloadHtmlExcelFile(htmlContent, fileName) {
+  const blob = new Blob(['\ufeff', htmlContent], { type: 'application/vnd.ms-excel;charset=utf-8' });
+  triggerReliableBlobDownload(blob, fileName);
+}
+
+function buildSubmissionsExcelHtml({ title, slips, byCustomer }) {
+  const safeCell = v => escapeHtml(sanitizeSpreadsheetCell(v));
+  const custRows = (byCustomer || [])
+    .map(
+      (c, i) => `
+      <tr>
+        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${i + 1}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${safeCell(c.customerName)}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${Number(c.slipCount) || 0}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${Number(c.verifiedCount) || 0}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${Number(c.pendingCount) || 0}</td>
+        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${safeCell(c.firstSentAt ? formatThaiDateTime(c.firstSentAt) : '-')}</td>
+        <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${safeCell(c.lastSentAt ? formatThaiDateTime(c.lastSentAt) : '-')}</td>
+        <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${Number(c.totalMoney) || 0}</td>
+      </tr>`
+    )
+    .join('');
+
+  const detailRows = (slips || [])
+    .map(
+      (s, i) => {
+        const stLabel = s.status === 'verified' ? 'ตรวจเสร็จแล้ว' : s.status === 'pending_ocr' ? 'รอ AI อ่าน' : 'รอตรวจ/ยืนยัน';
+        return `
+        <tr>
+          <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${i + 1}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;">${safeCell(s.drawTitle || '')}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${safeCell(s.customerName)}</td>
+          <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">รอบ ${Number(s.roundNumber) || 1}</td>
+          <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${safeCell(s.createdAt ? formatThaiDateTime(s.createdAt) : '-')}</td>
+          <td style="text-align:center;border:1px solid #cbd5e1;padding:6px;">${safeCell(stLabel)}</td>
+          <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;">${Number(s.itemCount) || 0}</td>
+          <td style="text-align:right;border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${Number(s.totalMoney) || 0}</td>
+        </tr>`;
+      }
+    )
+    .join('');
+
+  const grandTotal = Math.round((slips || []).reduce((sum, s) => sum + (Number(s.totalMoney) || 0), 0) * 100) / 100;
+
+  return `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+    <head><meta charset="UTF-8"></head>
+    <body style="font-family:'Tahoma',sans-serif;">
+      <table style="border-collapse:collapse;width:100%;margin-bottom:18px;">
+        <tr><td colspan="8" style="font-size:14pt;font-weight:bold;background:#1e293b;color:#fff;padding:10px;text-align:center;">${safeCell(title)} — สรุปรวมตามชื่อคนส่ง</td></tr>
+        <tr style="background:#334155;color:#fff;font-weight:bold;">
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">ลำดับ</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;">ชื่อคนส่ง</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">จำนวนบิล</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">ตรวจแล้ว</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">รอตรวจ</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">ส่งใบแรก</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">ส่งใบล่าสุด</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">ยอดรวม (บาท)</td>
+        </tr>
+        ${custRows}
+        <tr style="background:#fef3c7;font-weight:bold;">
+          <td colspan="7" style="border:1px solid #cbd5e1;padding:7px;text-align:right;">รวมทั้งหมด (${(slips || []).length} บิล)</td>
+          <td style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${grandTotal}</td>
+        </tr>
+      </table>
+
+      <table style="border-collapse:collapse;width:100%;">
+        <tr><td colspan="8" style="font-size:14pt;font-weight:bold;background:#0f172a;color:#fff;padding:10px;text-align:center;">รายละเอียดการส่งรายบิลทั้งหมด</td></tr>
+        <tr style="background:#334155;color:#fff;font-weight:bold;">
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">ลำดับ</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;">งวดหวย</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;">ชื่อคนส่ง</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">รอบที่</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">วัน-เวลาที่ส่ง</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">สถานะ</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">จำนวนแถว</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">ยอดเงิน (บาท)</td>
+        </tr>
+        ${detailRows}
+      </table>
+    </body></html>`;
+}
+
+function exportInspectorSlipsExcel() {
+  const drawTitle = appState.currentDraw?.title || 'งวดปัจจุบัน';
+  const filterCust = String(inspectorCustomerFilter || '').trim();
+  const rawSlips = (appState.slips || []).filter(s => !s.isTrainingOnly && s.status !== 'cancelled');
+  const filtered = filterCust ? rawSlips.filter(s => s.customerName === filterCust) : rawSlips;
+  if (filtered.length === 0) {
+    showToast('⚠️ ไม่มีบิลในงวดนี้สำหรับส่งออก');
+    return;
+  }
+
+  const byCustMap = new Map();
+  const slipRows = filtered
+    .slice()
+    .sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime())
+    .map(s => {
+      const isPending = isPendingOcrSlip(s);
+      const isVerified = Boolean(s.humanApproved) && !isPending;
+      const amt = Math.round((Number(s.totalMoney) || 0) * 100) / 100;
+      const cname = String(s.customerName || 'ไม่ระบุชื่อ').trim();
+      const ts = new Date(s.createdAt || 0).getTime();
+      if (!byCustMap.has(cname)) {
+        byCustMap.set(cname, { customerName: cname, slipCount: 0, verifiedCount: 0, pendingCount: 0, totalMoney: 0, firstSentAt: s.createdAt, lastSentAt: s.createdAt, firstMs: ts || Infinity, lastMs: ts || 0 });
+      }
+      const rec = byCustMap.get(cname);
+      rec.slipCount += 1;
+      if (isVerified) rec.verifiedCount += 1;
+      else rec.pendingCount += 1;
+      rec.totalMoney = Math.round((rec.totalMoney + amt) * 100) / 100;
+      if (ts > 0 && ts < rec.firstMs) { rec.firstMs = ts; rec.firstSentAt = s.createdAt; }
+      if (ts > 0 && ts > rec.lastMs) { rec.lastMs = ts; rec.lastSentAt = s.createdAt; }
+      return {
+        drawTitle,
+        customerName: cname,
+        roundNumber: Number(s.roundNumber) || 1,
+        createdAt: s.createdAt || '',
+        status: isPending ? 'pending_ocr' : (isVerified ? 'verified' : 'needs_review'),
+        itemCount: (s.items || []).filter(it => !it.isEmpty && !it.excluded && it.baseNumber).length,
+        totalMoney: amt
+      };
+    });
+
+  const byCustomer = Array.from(byCustMap.values()).sort((a, b) => b.totalMoney - a.totalMoney);
+  const label = filterCust ? `${drawTitle} (${filterCust})` : drawTitle;
+  const html = buildSubmissionsExcelHtml({ title: `สรุปการส่งบิล — ${label}`, slips: slipRows, byCustomer });
+  const safeName = label.replace(/[^\u0E00-\u0E7Fa-zA-Z0-9_-]/g, '_').slice(0, 50);
+  downloadHtmlExcelFile(html, `สรุปส่งบิล_${safeName}.xls`);
+  showToast(`📥 ส่งออกสรุปการส่งบิล (${slipRows.length} บิล) เรียบร้อย!`);
+}
+
+function switchReportsSubTab(subTab) {
+  reportsActiveSubTab = subTab || 'submissions';
+  document.getElementById('btnRepTabSubmissions')?.classList.toggle('active', reportsActiveSubTab === 'submissions');
+  document.getElementById('btnRepTabPnl')?.classList.toggle('active', reportsActiveSubTab === 'pnl');
+  document.getElementById('btnRepTabDealer')?.classList.toggle('active', reportsActiveSubTab === 'dealer');
+  document.getElementById('btnRepTabAging')?.classList.toggle('active', reportsActiveSubTab === 'aging');
+
+  document.getElementById('repPanelSubmissions')?.classList.toggle('hidden', reportsActiveSubTab !== 'submissions');
+  document.getElementById('repPanelPnl')?.classList.toggle('hidden', reportsActiveSubTab !== 'pnl');
+  document.getElementById('repPanelDealer')?.classList.toggle('hidden', reportsActiveSubTab !== 'dealer');
+  document.getElementById('repPanelAging')?.classList.toggle('hidden', reportsActiveSubTab !== 'aging');
+}
+
+function onChangeReportsDrawScope(val) {
+  reportsDrawScope = String(val || '').trim();
+  loadReportsDashboard(true);
+}
+
+async function loadReportsDashboard(force = false) {
+  if (!canAccessTab('tab-reports')) return;
+  const targetScope = reportsDrawScope || appState.currentDrawId || '';
+  if (!force && reportsSummaryData && reportsSummaryData.selectedDrawId === targetScope) {
+    renderReportsDashboard();
+    return;
+  }
+  const btn = document.getElementById('btnRefreshReports');
+  if (btn) btn.disabled = true;
+  try {
+    const qs = targetScope ? `?drawId=${encodeURIComponent(targetScope)}` : '';
+    const res = await fetch(`/api/reports/summary${qs}`);
+    if (!res.ok) {
+      showToast(`❌ ${await readApiError(res, 'โหลดข้อมูลรายงานไม่สำเร็จ')}`);
+      return;
+    }
+    reportsSummaryData = await res.json();
+    renderReportsDashboard();
+  } catch (err) {
+    showToast(`❌ โหลดรายงานไม่สำเร็จ: ${err?.message || 'เครือข่ายขัดข้อง'}`);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderReportsDashboard() {
+  const data = reportsSummaryData;
+  if (!data) return;
+
+  const scopeSel = document.getElementById('reportsDrawScopeSelect');
+  if (scopeSel) {
+    const opts = [
+      `<option value="all" ${data.selectedDrawId === 'all' ? 'selected' : ''}>📚 รวมทุกงวดทั้งหมด</option>`,
+      ...(data.draws || []).map(
+        d => `<option value="${escapeHtml(d.id)}" ${data.selectedDrawId === d.id ? 'selected' : ''}>📅 ${escapeHtml(d.title)}</option>`
+      )
+    ];
+    scopeSel.innerHTML = opts.join('');
+  }
+
+  const subEl = document.getElementById('reportsSubtitleText');
+  if (subEl) {
+    subEl.textContent = `ขอบเขตข้อมูล: ${data.selectedDrawTitle || 'งวดปัจจุบัน'} • กด Export Excel ได้ทุกหมวด`;
+  }
+
+  const custFilterSel = document.getElementById('repSubmissionCustomerFilter');
+  if (custFilterSel) {
+    const prevVal = custFilterSel.value;
+    const custs = (data.submissions?.byCustomer || []).map(c => c.customerName);
+    custFilterSel.innerHTML = [
+      `<option value="">ทุกคนทั้งหมด (${custs.length} คน)</option>`,
+      ...custs.map(c => `<option value="${escapeHtml(c)}" ${c === prevVal ? 'selected' : ''}>👤 ${escapeHtml(c)}</option>`)
+    ].join('');
+  }
+
+  renderReportsSubmissionsPanel();
+  renderReportsPnlPanel();
+  renderReportsDealerPanel();
+  renderReportsAgingPanel();
+  switchReportsSubTab(reportsActiveSubTab);
+}
+
+function renderReportsSubmissionsPanel() {
+  const data = reportsSummaryData;
+  if (!data?.submissions) return;
+  const sub = data.submissions;
+  const custFilter = document.getElementById('repSubmissionCustomerFilter')?.value || '';
+
+  const filteredSlips = custFilter ? (sub.slips || []).filter(s => s.customerName === custFilter) : (sub.slips || []);
+  const filteredByCust = custFilter ? (sub.byCustomer || []).filter(c => c.customerName === custFilter) : (sub.byCustomer || []);
+  const totalAmt = Math.round(filteredSlips.reduce((s, r) => s + (Number(r.totalMoney) || 0), 0) * 100) / 100;
+
+  const elSlips = document.getElementById('repSubKpiSlips');
+  if (elSlips) elSlips.textContent = `${filteredSlips.length.toLocaleString()} บิล`;
+  const elCusts = document.getElementById('repSubKpiCustomers');
+  if (elCusts) elCusts.textContent = `จาก ${filteredByCust.length.toLocaleString()} คนส่ง`;
+  const elTotal = document.getElementById('repSubKpiTotal');
+  if (elTotal) elTotal.textContent = `${totalAmt.toLocaleString()} ฿`;
+  const elScope = document.getElementById('repSubKpiScope');
+  if (elScope) elScope.textContent = data.selectedDrawTitle || 'งวดปัจจุบัน';
+
+  const buckets = sub.hourlyBuckets || [];
+  let peakBucket = null;
+  for (const b of buckets) {
+    if (!peakBucket || b.count > peakBucket.count) peakBucket = b;
+  }
+  const elPeak = document.getElementById('repSubKpiPeak');
+  if (elPeak) elPeak.textContent = peakBucket ? `${peakBucket.hour} น.` : '-';
+  const elPeakSub = document.getElementById('repSubKpiPeakSub');
+  if (elPeakSub) elPeakSub.textContent = peakBucket ? `${peakBucket.count} บิล (${peakBucket.totalMoney.toLocaleString()} ฿)` : 'ยังไม่มีข้อมูล';
+
+  const topCust = filteredByCust[0] || null;
+  const elTop = document.getElementById('repSubKpiTopCust');
+  if (elTop) elTop.textContent = topCust ? topCust.customerName : '-';
+  const elTopSub = document.getElementById('repSubKpiTopCustSub');
+  if (elTopSub) elTopSub.textContent = topCust ? `${topCust.totalMoney.toLocaleString()} ฿ (${topCust.slipCount} บิล)` : '0 ฿';
+
+  const chartEl = document.getElementById('repPeakTimeChart');
+  if (chartEl) {
+    if (buckets.length === 0) {
+      chartEl.innerHTML = '<div class="text-muted" style="padding:18px;width:100%;text-align:center;">ยังไม่มีข้อมูลบิลในช่วงเวลานี้</div>';
+    } else {
+      const maxCount = Math.max(1, ...buckets.map(b => b.count));
+      chartEl.innerHTML = buckets
+        .map(b => {
+          const hPct = Math.max(8, Math.round((b.count / maxCount) * 100));
+          const isPeak = peakBucket && b.hour === peakBucket.hour;
+          return `
+            <div class="reports-bar-col" title="${escapeHtml(b.hour)} น. • ${b.count} บิล • ${b.totalMoney.toLocaleString()} ฿">
+              <div class="reports-bar-val">${b.count}</div>
+              <div class="reports-bar-track">
+                <div class="reports-bar-fill ${isPeak ? 'is-peak' : ''}" style="height:${hPct}%;"></div>
+              </div>
+              <div class="reports-bar-lbl">${escapeHtml(b.hour)}</div>
+            </div>`;
+        })
+        .join('');
+    }
+  }
+
+  const custBody = document.getElementById('repSubByCustomerBody');
+  if (custBody) {
+    custBody.innerHTML = filteredByCust.length === 0
+      ? '<tr><td colspan="7" class="text-muted" style="text-align:center;padding:18px;">ไม่มีข้อมูลการส่งโพย</td></tr>'
+      : filteredByCust
+          .map(
+            c => `
+            <tr>
+              <td><strong>${escapeHtml(c.customerName)}</strong></td>
+              <td class="num-col">${c.slipCount.toLocaleString()}</td>
+              <td class="num-col" style="color:var(--success);">${c.verifiedCount.toLocaleString()}</td>
+              <td class="num-col" style="color:${c.pendingCount > 0 ? 'var(--warning)' : 'var(--text-muted)'};">${c.pendingCount.toLocaleString()}</td>
+              <td style="font-size:12px;">${escapeHtml(c.firstSentAt ? formatThaiDateTime(c.firstSentAt) : '-')}</td>
+              <td style="font-size:12px;">${escapeHtml(c.lastSentAt ? formatThaiDateTime(c.lastSentAt) : '-')}</td>
+              <td class="num-col" style="font-weight:700;color:var(--gold);">${c.totalMoney.toLocaleString()} ฿</td>
+            </tr>`
+          )
+          .join('');
+  }
+
+  const cntTxt = document.getElementById('repSubDetailCountText');
+  if (cntTxt) cntTxt.textContent = `แสดง ${filteredSlips.length.toLocaleString()} บิล • ยอดรวม ${totalAmt.toLocaleString()} ฿`;
+
+  const detBody = document.getElementById('repSubDetailBody');
+  if (detBody) {
+    detBody.innerHTML = filteredSlips.length === 0
+      ? '<tr><td colspan="7" class="text-muted" style="text-align:center;padding:18px;">ไม่มีรายการบิล</td></tr>'
+      : filteredSlips
+          .map(s => {
+            const stBadge =
+              s.status === 'verified'
+                ? '<span class="badge-100">✅ ตรวจแล้ว</span>'
+                : s.status === 'pending_ocr'
+                  ? '<span class="badge-ai">🤖 รอ AI</span>'
+                  : '<span class="badge-50">⏳ รอตรวจ</span>';
+            return `
+              <tr>
+                <td style="font-size:12px;">${escapeHtml(s.drawTitle || '-')}</td>
+                <td><strong>${escapeHtml(s.customerName)}</strong></td>
+                <td class="num-col">รอบ ${s.roundNumber}</td>
+                <td style="font-size:12px;">${escapeHtml(s.createdAt ? formatThaiDateTime(s.createdAt) : '-')}</td>
+                <td>${stBadge}</td>
+                <td class="num-col">${s.itemCount}</td>
+                <td class="num-col" style="font-weight:700;">${s.totalMoney.toLocaleString()} ฿</td>
+              </tr>`;
+          })
+          .join('');
+  }
+}
+
+function renderReportsPnlPanel() {
+  const pnl = reportsSummaryData?.pnl;
+  if (!pnl) return;
+  const t = pnl.totals || {};
+  const list = pnl.draws || [];
+
+  const setText = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  setText('repPnlKpiSales', `${(t.totalSales || 0).toLocaleString()} ฿`);
+  setText('repPnlKpiDraws', `จาก ${list.length} งวด (${(t.slipCount || 0).toLocaleString()} บิล)`);
+  setText('repPnlKpiLayoff', `${(t.totalLayoffCost || 0).toLocaleString()} ฿`);
+  setText('repPnlKpiRecovery', `เคลมคืน ${(t.totalDealerRecovery || 0).toLocaleString()} ฿`);
+  setText('repPnlKpiPayout', `${(t.totalCustomerPayout || 0).toLocaleString()} ฿`);
+  setText('repPnlKpiSaved50', `ประหยัดจากอั้น 50% ไป ${(t.totalSavedBy50Cutoff || 0).toLocaleString()} ฿`);
+
+  const netEl = document.getElementById('repPnlKpiNet');
+  if (netEl) {
+    const nv = Number(t.netProfitOrLoss) || 0;
+    netEl.textContent = `${nv >= 0 ? '+' : ''}${nv.toLocaleString()} ฿`;
+    netEl.style.color = nv >= 0 ? 'var(--success)' : 'var(--danger)';
+  }
+
+  const tbody = document.getElementById('repPnlTableBody');
+  if (tbody) {
+    tbody.innerHTML = list.length === 0
+      ? '<tr><td colspan="8" class="text-muted" style="text-align:center;padding:18px;">ยังไม่มีข้อมูลงวด</td></tr>'
+      : list
+          .map(d => {
+            const netCls = d.netProfitOrLoss >= 0 ? 'color:var(--success);' : 'color:var(--danger);';
+            return `
+              <tr>
+                <td><strong>${escapeHtml(d.title)}</strong> ${d.hasWinningResult ? '<span class="badge-100" style="font-size:10px;margin-left:4px;">ออกผลแล้ว</span>' : '<span class="badge-50" style="font-size:10px;margin-left:4px;">รอผล</span>'}</td>
+                <td class="num-col">${d.slipCount.toLocaleString()}</td>
+                <td class="num-col">${d.totalSales.toLocaleString()}</td>
+                <td class="num-col">${d.totalLayoffCost.toLocaleString()}</td>
+                <td class="num-col" style="color:var(--danger);">${d.totalCustomerPayout.toLocaleString()}</td>
+                <td class="num-col" style="color:var(--info);">${d.totalDealerRecovery.toLocaleString()}</td>
+                <td class="num-col" style="color:var(--success);">${d.totalSavedBy50Cutoff.toLocaleString()}</td>
+                <td class="num-col" style="font-weight:700;${netCls}">${d.netProfitOrLoss >= 0 ? '+' : ''}${d.netProfitOrLoss.toLocaleString()} ฿</td>
+              </tr>`;
+          })
+          .join('');
+  }
+}
+
+function renderReportsDealerPanel() {
+  const dc = reportsSummaryData?.dealerAndCategory;
+  if (!dc) return;
+
+  const dBody = document.getElementById('repDealerTableBody');
+  if (dBody) {
+    const dealers = dc.dealers || [];
+    dBody.innerHTML = dealers.length === 0
+      ? '<tr><td colspan="6" class="text-muted" style="text-align:center;padding:18px;">ยังไม่มีรายการตัดยอดส่งเจ้ามือในช่วงที่เลือก</td></tr>'
+      : dealers
+          .map(d => {
+            const netStyle = d.netWithDealer >= 0 ? 'color:var(--success);' : 'color:var(--danger);';
+            return `
+              <tr>
+                <td><strong>${escapeHtml(d.dealerName)}</strong></td>
+                <td class="num-col">${d.roundCount}</td>
+                <td class="num-col">${d.itemCount.toLocaleString()}</td>
+                <td class="num-col">${d.totalSent.toLocaleString()} ฿</td>
+                <td class="num-col" style="color:var(--info);">${d.totalClaimRecovery.toLocaleString()} ฿</td>
+                <td class="num-col" style="font-weight:700;${netStyle}">${d.netWithDealer >= 0 ? '+' : ''}${d.netWithDealer.toLocaleString()} ฿</td>
+              </tr>`;
+          })
+          .join('');
+  }
+
+  const catSub = document.getElementById('repCategoryTotalSub');
+  if (catSub) catSub.textContent = `รวมยอดรับทั้งหมด ${(dc.categoryTotal || 0).toLocaleString()} ฿`;
+
+  const catEl = document.getElementById('repCategoryBars');
+  if (catEl) {
+    const cats = dc.categories || [];
+    catEl.innerHTML = cats.length === 0
+      ? '<div class="text-muted" style="padding:18px;text-align:center;">ยังไม่มีข้อมูลยอดรับในช่วงที่เลือก</div>'
+      : cats
+          .map(
+            c => `
+            <div class="reports-cat-item">
+              <div class="reports-cat-head">
+                <strong>${escapeHtml(c.label)}</strong>
+                <span style="font-family:var(--font-mono);font-size:12.5px;">${c.amount.toLocaleString()} ฿ <span class="text-muted">(${c.pct}%)</span></span>
+              </div>
+              <div class="reports-cat-track">
+                <div class="reports-cat-fill" style="width:${Math.max(2, Math.min(100, c.pct))}%;"></div>
+              </div>
+            </div>`
+          )
+          .join('');
+  }
+}
+
+function renderReportsAgingPanel() {
+  const ag = reportsSummaryData?.aging;
+  if (!ag) return;
+  const s = ag.summary || {};
+  const list = ag.customers || [];
+
+  const setText = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  setText('repAgingKpiCollectible', `${(s.totalNetCollectible || 0).toLocaleString()} ฿`);
+  setText('repAgingKpiPaid', `${(s.totalConfirmedPaid || 0).toLocaleString()} ฿`);
+  setText('repAgingKpiRate', `เก็บเงินได้แล้ว ${s.collectionRatePct || 0}%`);
+  setText('repAgingKpiRemaining', `${(s.totalRemainingDue || 0).toLocaleString()} ฿`);
+
+  const tbody = document.getElementById('repAgingTableBody');
+  if (tbody) {
+    tbody.innerHTML = list.length === 0
+      ? '<tr><td colspan="6" class="text-muted" style="text-align:center;padding:18px;">ไม่พบข้อมูลยอดค้างชำระ</td></tr>'
+      : list
+          .map(c => {
+            const unpaidDraws = (c.drawDetails || []).filter(d => d.remainingDue > 0.01);
+            const drawChips = unpaidDraws.length === 0
+              ? '<span class="badge-100">✅ เคลียร์ครบแล้ว</span>'
+              : unpaidDraws
+                  .map(d => `<span class="badge-50" style="font-size:11px;margin:2px;">${escapeHtml(d.drawTitle)}: ${d.remainingDue.toLocaleString()}฿</span>`)
+                  .join(' ');
+            const remColor = c.remainingDueAll > 0.01 ? 'color:var(--danger);' : 'color:var(--success);';
+            return `
+              <tr>
+                <td><strong>${escapeHtml(c.customerName)}</strong></td>
+                <td class="num-col">${c.totalBetAll.toLocaleString()} ฿</td>
+                <td class="num-col" style="color:var(--info);">${c.totalWinAll.toLocaleString()} ฿</td>
+                <td class="num-col" style="color:var(--success);">${c.totalPaidAll.toLocaleString()} ฿</td>
+                <td class="num-col" style="font-weight:700;${remColor}">${c.remainingDueAll.toLocaleString()} ฿</td>
+                <td>${drawChips}</td>
+              </tr>`;
+          })
+          .join('');
+  }
+}
+
+function exportReportsSubmissionsExcel() {
+  const data = reportsSummaryData;
+  if (!data?.submissions) return showToast('⚠️ ยังไม่มีข้อมูลรายงาน');
+  const custFilter = document.getElementById('repSubmissionCustomerFilter')?.value || '';
+  const slips = custFilter ? data.submissions.slips.filter(s => s.customerName === custFilter) : data.submissions.slips;
+  const byCustomer = custFilter ? data.submissions.byCustomer.filter(c => c.customerName === custFilter) : data.submissions.byCustomer;
+  if (!slips.length) return showToast('⚠️ ไม่มีบิลสำหรับส่งออก');
+  const label = custFilter ? `${data.selectedDrawTitle} (${custFilter})` : data.selectedDrawTitle;
+  const html = buildSubmissionsExcelHtml({ title: `สรุปการส่งบิล — ${label}`, slips, byCustomer });
+  const safeName = String(label || 'รายงาน').replace(/[^\u0E00-\u0E7Fa-zA-Z0-9_-]/g, '_').slice(0, 50);
+  downloadHtmlExcelFile(html, `รายงานส่งบิล_${safeName}.xls`);
+  showToast(`📥 ส่งออกรายงานการส่งบิล (${slips.length} บิล) เรียบร้อย!`);
+}
+
+function exportReportsPnlExcel() {
+  const pnl = reportsSummaryData?.pnl;
+  if (!pnl?.draws?.length) return showToast('⚠️ ไม่มีข้อมูลกำไร-ขาดทุนสำหรับส่งออก');
+  const safeCell = v => escapeHtml(sanitizeSpreadsheetCell(v));
+  const rowsHtml = pnl.draws
+    .map(
+      d => `
+      <tr>
+        <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${safeCell(d.title)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${d.slipCount}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${d.totalSales}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${d.totalLayoffCost}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${d.totalCustomerPayout}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${d.totalDealerRecovery}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${d.totalSavedBy50Cutoff}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;font-weight:bold;">${d.netProfitOrLoss}</td>
+      </tr>`
+    )
+    .join('');
+  const t = pnl.totals || {};
+  const html = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+    <head><meta charset="UTF-8"></head>
+    <body style="font-family:'Tahoma',sans-serif;">
+      <table style="border-collapse:collapse;width:100%;">
+        <tr><td colspan="8" style="font-size:14pt;font-weight:bold;background:#1e293b;color:#fff;padding:10px;text-align:center;">รายงานสรุปกำไร-ขาดทุนรายงวด</td></tr>
+        <tr style="background:#334155;color:#fff;font-weight:bold;">
+          <td style="border:1px solid #cbd5e1;padding:6px;">งวดหวย</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">จำนวนบิล</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">ยอดรับ</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">ส่งเจ้ามือ</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">จ่ายถูก</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">เคลมคืน</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">ประหยัดอั้น 50%</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">กำไร/ขาดทุนสุทธิ</td>
+        </tr>
+        ${rowsHtml}
+        <tr style="background:#fef3c7;font-weight:bold;">
+          <td style="border:1px solid #cbd5e1;padding:7px;">รวมสะสมทุกงวด</td>
+          <td style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${t.slipCount || 0}</td>
+          <td style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${t.totalSales || 0}</td>
+          <td style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${t.totalLayoffCost || 0}</td>
+          <td style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${t.totalCustomerPayout || 0}</td>
+          <td style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${t.totalDealerRecovery || 0}</td>
+          <td style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${t.totalSavedBy50Cutoff || 0}</td>
+          <td style="border:1px solid #cbd5e1;padding:7px;text-align:right;">${t.netProfitOrLoss || 0}</td>
+        </tr>
+      </table>
+    </body></html>`;
+  downloadHtmlExcelFile(html, 'รายงานกำไรขาดทุน_ทุกงวด.xls');
+  showToast('📥 ส่งออกรายงานกำไร-ขาดทุนเรียบร้อย!');
+}
+
+function exportReportsDealerCategoryExcel() {
+  const dc = reportsSummaryData?.dealerAndCategory;
+  if (!dc) return showToast('⚠️ ยังไม่มีข้อมูลสำหรับส่งออก');
+  const safeCell = v => escapeHtml(sanitizeSpreadsheetCell(v));
+  const dRows = (dc.dealers || [])
+    .map(
+      d => `
+      <tr>
+        <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${safeCell(d.dealerName)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${d.roundCount}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${d.itemCount}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${d.totalSent}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${d.totalClaimRecovery}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;font-weight:bold;">${d.netWithDealer}</td>
+      </tr>`
+    )
+    .join('');
+  const cRows = (dc.categories || [])
+    .map(
+      c => `
+      <tr>
+        <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${safeCell(c.label)}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${c.amount}</td>
+        <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${c.pct}%</td>
+      </tr>`
+    )
+    .join('');
+  const html = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+    <head><meta charset="UTF-8"></head>
+    <body style="font-family:'Tahoma',sans-serif;">
+      <table style="border-collapse:collapse;width:100%;margin-bottom:18px;">
+        <tr><td colspan="6" style="font-size:14pt;font-weight:bold;background:#1e293b;color:#fff;padding:10px;text-align:center;">รายงานเจ้ามือใหญ่ — ${safeCell(reportsSummaryData?.selectedDrawTitle || '')}</td></tr>
+        <tr style="background:#334155;color:#fff;font-weight:bold;">
+          <td style="border:1px solid #cbd5e1;padding:6px;">ชื่อเจ้ามือ</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">จำนวนรอบ</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">รายการ</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">ยอดส่ง (บาท)</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">เคลมคืน (บาท)</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">สุทธิ (เคลม−ส่ง)</td>
+        </tr>
+        ${dRows}
+      </table>
+      <table style="border-collapse:collapse;width:100%;">
+        <tr><td colspan="3" style="font-size:14pt;font-weight:bold;background:#0f172a;color:#fff;padding:10px;text-align:center;">สัดส่วนยอดรับตามประเภทเลข</td></tr>
+        <tr style="background:#334155;color:#fff;font-weight:bold;">
+          <td style="border:1px solid #cbd5e1;padding:6px;">ประเภทเลข</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">ยอดรับ (บาท)</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">สัดส่วน</td>
+        </tr>
+        ${cRows}
+      </table>
+    </body></html>`;
+  downloadHtmlExcelFile(html, 'รายงานเจ้ามือ_และประเภทเลข.xls');
+  showToast('📥 ส่งออกรายงานเจ้ามือ & ประเภทเลขเรียบร้อย!');
+}
+
+function exportReportsAgingExcel() {
+  const ag = reportsSummaryData?.aging;
+  if (!ag?.customers?.length) return showToast('⚠️ ไม่มีข้อมูลค้างชำระสำหรับส่งออก');
+  const safeCell = v => escapeHtml(sanitizeSpreadsheetCell(v));
+  const rowsHtml = ag.customers
+    .map(c => {
+      const detailTxt = (c.drawDetails || [])
+        .filter(d => d.remainingDue > 0.01)
+        .map(d => `${d.drawTitle}: ${d.remainingDue}`)
+        .join(', ');
+      return `
+        <tr>
+          <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${safeCell(c.customerName)}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${c.totalBetAll}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${c.totalWinAll}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">${c.totalPaidAll}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;font-weight:bold;">${c.remainingDueAll}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;">${safeCell(detailTxt || 'เคลียร์ครบแล้ว')}</td>
+        </tr>`;
+    })
+    .join('');
+  const html = `
+    <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+    <head><meta charset="UTF-8"></head>
+    <body style="font-family:'Tahoma',sans-serif;">
+      <table style="border-collapse:collapse;width:100%;">
+        <tr><td colspan="6" style="font-size:14pt;font-weight:bold;background:#1e293b;color:#fff;padding:10px;text-align:center;">รายงานยอดค้างชำระรวมทุกงวด</td></tr>
+        <tr style="background:#334155;color:#fff;font-weight:bold;">
+          <td style="border:1px solid #cbd5e1;padding:6px;">ชื่อคนส่ง</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">ยอดซื้อรวม</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">ยอดถูกรวม</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">โอนยืนยันแล้ว</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;text-align:right;">คงค้างสุทธิ</td>
+          <td style="border:1px solid #cbd5e1;padding:6px;">งวดที่ยังค้าง</td>
+        </tr>
+        ${rowsHtml}
+      </table>
+    </body></html>`;
+  downloadHtmlExcelFile(html, 'รายงานค้างชำระ_รวมทุกงวด.xls');
+  showToast('📥 ส่งออกรายงานค้างชำระเรียบร้อย!');
 }

@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261217_135" />
+  <link rel="stylesheet" href="/styles.css?v=20261217_136" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -106,6 +106,17 @@
           </span>
           <span class="nav-text">แชท LINE / เพิ่มโพย</span>
           <span class="tab-badge warn" id="badgeLineUnread" style="display:none;background:#16a34a;color:#fff;">0</span>
+        </button>
+        <button class="nav-tab" data-tab="tab-reports" onclick="switchTab('tab-reports')"
+          title="รายงาน & สถิติ — สรุปการส่งโพยรายคน ช่วงเวลา กำไร-ขาดทุนหลายงวด เจ้ามือใหญ่ และยอดค้างชำระ">
+          <span class="nav-icon-badge nav-icon-sky" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <rect x="4" y="12" width="3.5" height="8" rx="1.2" fill="currentColor" fill-opacity="0.32" stroke="currentColor" stroke-width="1.8" />
+              <rect x="10.25" y="7.5" width="3.5" height="12.5" rx="1.2" fill="currentColor" fill-opacity="0.32" stroke="currentColor" stroke-width="1.8" />
+              <rect x="16.5" y="4" width="3.5" height="16" rx="1.2" fill="currentColor" fill-opacity="0.32" stroke="currentColor" stroke-width="1.8" />
+            </svg>
+          </span>
+          <span class="nav-text">รายงาน &amp; สถิติ</span>
         </button>
 
         <div class="sidebar-section-label sidebar-step-heading sidebar-hide-on-collapse" data-sidebar-group="steps">
@@ -689,6 +700,9 @@
               <option value="customer">👤 เรียงตามชื่อคน (ก-ฮ)</option>
               <option value="newest">🕒 เรียงตามเวลาล่าสุด</option>
             </select>
+            <button type="button" class="btn btn-outline btn-sm" id="btnExportInspectorSlips" onclick="exportInspectorSlipsExcel()" title="ส่งออกสรุปยอดการส่งบิลของงวดนี้เป็นไฟล์ Excel">
+              📥 Export สรุปส่งบิล
+            </button>
           </div>
         </div>
       </div>
@@ -1539,6 +1553,275 @@
     </section>
 
     <!-- ================================================================= -->
+    <!-- หน้ารายงาน & สถิติ (Reports Dashboard 4 หมวด + Export Excel) -->
+    <!-- ================================================================= -->
+    <section id="tab-reports" class="tab-panel no-print">
+      <div class="card" style="margin-bottom:14px;">
+        <div class="card-header" style="margin-bottom:12px;gap:12px;flex-wrap:wrap;">
+          <div>
+            <h2>📊 รายงาน &amp; สถิติ (Reports Dashboard)</h2>
+            <p class="text-muted" id="reportsSubtitleText">สรุปการส่งโพย ช่วงเวลา กำไร-ขาดทุนหลายงวด เจ้ามือใหญ่ และยอดค้างชำระรวมทุกงวด</p>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <select id="reportsDrawScopeSelect" class="input" style="width:auto;min-width:190px;height:36px;padding:4px 10px;" onchange="onChangeReportsDrawScope(this.value)" title="เลือกงวดสำหรับรายงานการส่งโพยและเจ้ามือ">
+              <option value="">งวดที่กำลังดู</option>
+              <option value="all">📚 รวมทุกงวดทั้งหมด</option>
+            </select>
+            <button type="button" class="btn btn-outline btn-sm" id="btnRefreshReports" onclick="loadReportsDashboard(true)">
+              🔄 รีเฟรชรายงาน
+            </button>
+          </div>
+        </div>
+
+        <div class="filter-chips reports-subnav" style="flex-wrap:wrap;gap:6px;">
+          <button type="button" class="chip active" id="btnRepTabSubmissions" onclick="switchReportsSubTab('submissions')">📋 1. การส่งโพย &amp; ช่วงเวลา</button>
+          <button type="button" class="chip" id="btnRepTabPnl" onclick="switchReportsSubTab('pnl')">💰 2. กำไร-ขาดทุนหลายงวด</button>
+          <button type="button" class="chip" id="btnRepTabDealer" onclick="switchReportsSubTab('dealer')">📤 3. เจ้ามือใหญ่ &amp; ประเภทเลข</button>
+          <button type="button" class="chip" id="btnRepTabAging" onclick="switchReportsSubTab('aging')">💳 4. ค้างชำระรวมทุกงวด</button>
+        </div>
+      </div>
+
+      <!-- หมวด 1: การส่งโพย & ช่วงเวลา -->
+      <div id="repPanelSubmissions" class="reports-subpanel">
+        <div class="kpi-strip" style="padding:0 0 14px 0;">
+          <div class="kpi-card">
+            <div class="kpi-title">🧾 จำนวนบิลที่ส่งทั้งหมด</div>
+            <div class="kpi-value" id="repSubKpiSlips">0 บิล</div>
+            <div class="kpi-sub" id="repSubKpiCustomers">จาก 0 คนส่ง</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">💵 ยอดส่งรวม</div>
+            <div class="kpi-value highlight-gold" id="repSubKpiTotal">0 ฿</div>
+            <div class="kpi-sub" id="repSubKpiScope">งวดปัจจุบัน</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">⏰ ช่วงเวลาโพยเข้าสูงสุด</div>
+            <div class="kpi-value" style="color:var(--info);" id="repSubKpiPeak">-</div>
+            <div class="kpi-sub" id="repSubKpiPeakSub">จำนวนบิลในช่วงเวลานี้</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">👑 คนส่งยอดสูงสุด</div>
+            <div class="kpi-value" style="color:var(--success);font-size:19px;" id="repSubKpiTopCust">-</div>
+            <div class="kpi-sub" id="repSubKpiTopCustSub">0 ฿</div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px;">
+          <div class="card-header" style="margin-bottom:10px;">
+            <div>
+              <h3>⏰ กราฟช่วงเวลาที่โพยไหลเข้า (Peak Time • เวลาไทย)</h3>
+              <p class="text-muted">ดูว่าช่วงชั่วโมงไหนลูกค้าส่งบิลหนาแน่นที่สุด</p>
+            </div>
+          </div>
+          <div id="repPeakTimeChart" class="reports-bar-chart"></div>
+        </div>
+
+        <div class="card" style="margin-bottom:14px;">
+          <div class="card-header" style="margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+            <div>
+              <h3>👥 สรุปการส่งโพยแยกตามชื่อคนส่ง</h3>
+              <p class="text-muted">ดูจำนวนบิล เวลาส่งใบแรก–ใบล่าสุด และยอดรวมของแต่ละคน</p>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <select id="repSubmissionCustomerFilter" class="input" style="width:auto;min-width:170px;height:34px;padding:4px 10px;" onchange="renderReportsSubmissionsPanel()">
+                <option value="">ทุกคนทั้งหมด</option>
+              </select>
+              <button type="button" class="btn btn-success btn-sm" id="btnExportRepSubmissions" onclick="exportReportsSubmissionsExcel()">
+                📥 Export Excel สรุปส่งบิล
+              </button>
+            </div>
+          </div>
+          <div class="table-scroll" style="max-height:320px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ชื่อคนส่ง</th>
+                  <th class="num-col">จำนวนบิล</th>
+                  <th class="num-col">ตรวจแล้ว</th>
+                  <th class="num-col">รอตรวจ</th>
+                  <th>ส่งใบแรก</th>
+                  <th>ส่งใบล่าสุด</th>
+                  <th class="num-col">ยอดรวม (฿)</th>
+                </tr>
+              </thead>
+              <tbody id="repSubByCustomerBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header" style="margin-bottom:10px;">
+            <div>
+              <h3>📑 รายละเอียดรายบิล (ใครส่งงวดไหน เวลาไหน ยอดกี่บาท)</h3>
+              <p class="text-muted" id="repSubDetailCountText">แสดง 0 รายการ</p>
+            </div>
+          </div>
+          <div class="table-scroll" style="max-height:420px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>งวดหวย</th>
+                  <th>ชื่อคนส่ง</th>
+                  <th class="num-col">รอบที่</th>
+                  <th>วัน-เวลาที่ส่ง</th>
+                  <th>สถานะ</th>
+                  <th class="num-col">จำนวนแถว</th>
+                  <th class="num-col">ยอดเงิน (฿)</th>
+                </tr>
+              </thead>
+              <tbody id="repSubDetailBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- หมวด 2: กำไร-ขาดทุน เทียบหลายงวด -->
+      <div id="repPanelPnl" class="reports-subpanel hidden">
+        <div class="kpi-strip" style="padding:0 0 14px 0;">
+          <div class="kpi-card">
+            <div class="kpi-title">💵 ยอดรับสะสมทุกงวด</div>
+            <div class="kpi-value highlight-gold" id="repPnlKpiSales">0 ฿</div>
+            <div class="kpi-sub" id="repPnlKpiDraws">จาก 0 งวด</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">📤 ส่งเจ้ามือใหญ่สะสม</div>
+            <div class="kpi-value" style="color:var(--info);" id="repPnlKpiLayoff">0 ฿</div>
+            <div class="kpi-sub" id="repPnlKpiRecovery">เคลมคืน 0 ฿</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">💸 จ่ายลูกค้าถูกสะสม</div>
+            <div class="kpi-value" style="color:var(--danger);" id="repPnlKpiPayout">0 ฿</div>
+            <div class="kpi-sub" id="repPnlKpiSaved50">ประหยัดจากอั้น 50% ไป 0 ฿</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">📈 กำไร / ขาดทุนสุทธิสะสม</div>
+            <div class="kpi-value" id="repPnlKpiNet">0 ฿</div>
+            <div class="kpi-sub">ยอดรับ − ส่งเจ้ามือ − จ่ายถูก + เคลมคืน</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header" style="margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+            <div>
+              <h3>💰 ตารางเปรียบเทียบกำไร-ขาดทุนรายงวด</h3>
+              <p class="text-muted">เปรียบเทียบยอดรับ ส่งเจ้ามือ ยอดจ่ายคนถูก เคลมคืน และกำไรสุทธิทุกงวดในหน้าเดียว</p>
+            </div>
+            <button type="button" class="btn btn-success btn-sm" id="btnExportRepPnl" onclick="exportReportsPnlExcel()">
+              📥 Export Excel กำไร-ขาดทุน
+            </button>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>งวดหวย</th>
+                  <th class="num-col">จำนวนบิล</th>
+                  <th class="num-col">ยอดรับ (฿)</th>
+                  <th class="num-col">ส่งเจ้ามือ (฿)</th>
+                  <th class="num-col">จ่ายถูก (฿)</th>
+                  <th class="num-col">เคลมคืน (฿)</th>
+                  <th class="num-col">ประหยัด 50%</th>
+                  <th class="num-col">กำไร/ขาดทุนสุทธิ</th>
+                </tr>
+              </thead>
+              <tbody id="repPnlTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- หมวด 3: เจ้ามือใหญ่ & ประเภทเลข -->
+      <div id="repPanelDealer" class="reports-subpanel hidden">
+        <div class="reports-two-col">
+          <div class="card">
+            <div class="card-header" style="margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+              <div>
+                <h3>📤 รายงานแยกตามเจ้ามือใหญ่</h3>
+                <p class="text-muted">ยอดตัดส่ง เคลมคืน และยอดสุทธิแต่ละเจ้ามือ</p>
+              </div>
+              <button type="button" class="btn btn-success btn-sm" id="btnExportRepDealer" onclick="exportReportsDealerCategoryExcel()">
+                📥 Export Excel เจ้ามือ &amp; ประเภทเลข
+              </button>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ชื่อเจ้ามือ</th>
+                    <th class="num-col">รอบส่ง</th>
+                    <th class="num-col">รายการ</th>
+                    <th class="num-col">ยอดส่ง (฿)</th>
+                    <th class="num-col">เคลมคืน (฿)</th>
+                    <th class="num-col">สุทธิ (เคลม−ส่ง)</th>
+                  </tr>
+                </thead>
+                <tbody id="repDealerTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header" style="margin-bottom:10px;">
+              <div>
+                <h3>🎯 สัดส่วนยอดรับตามประเภทเลข</h3>
+                <p class="text-muted" id="repCategoryTotalSub">รวมยอดรับทั้งหมด 0 ฿</p>
+              </div>
+            </div>
+            <div id="repCategoryBars" class="reports-cat-list"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- หมวด 4: ค้างชำระรวมทุกงวด -->
+      <div id="repPanelAging" class="reports-subpanel hidden">
+        <div class="kpi-strip" style="padding:0 0 14px 0;">
+          <div class="kpi-card">
+            <div class="kpi-title">📋 ยอดสุทธิต้องเก็บ (ทุกงวด)</div>
+            <div class="kpi-value highlight-gold" id="repAgingKpiCollectible">0 ฿</div>
+            <div class="kpi-sub">ยอดซื้อหักรางวัลถูกแล้ว</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">✅ ยอดโอนยืนยันแล้ว</div>
+            <div class="kpi-value" style="color:var(--success);" id="repAgingKpiPaid">0 ฿</div>
+            <div class="kpi-sub" id="repAgingKpiRate">เก็บเงินได้แล้ว 0%</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-title">⏳ ยอดค้างชำระรวม</div>
+            <div class="kpi-value" style="color:var(--danger);" id="repAgingKpiRemaining">0 ฿</div>
+            <div class="kpi-sub">ยอดที่ยังเก็บไม่ครบทุกงวด</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header" style="margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+            <div>
+              <h3>💳 รายงานค้างชำระรวมทุกงวด (แยกตามคนส่ง)</h3>
+              <p class="text-muted">รวมยอดซื้อ ยอดถูก ยอดโอนแล้ว และงวดที่ยังค้างของแต่ละคน</p>
+            </div>
+            <button type="button" class="btn btn-success btn-sm" id="btnExportRepAging" onclick="exportReportsAgingExcel()">
+              📥 Export Excel ค้างชำระ
+            </button>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>ชื่อคนส่ง</th>
+                  <th class="num-col">ยอดซื้อรวม</th>
+                  <th class="num-col">ยอดถูกรวม</th>
+                  <th class="num-col">โอนแล้ว</th>
+                  <th class="num-col">คงค้างสุทธิ</th>
+                  <th>งวดที่ยังค้าง</th>
+                </tr>
+              </thead>
+              <tbody id="repAgingTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================= -->
     <!-- หน้าคู่มือการใช้งานระบบ (Video User Guide & Chapter Index) -->
     <!-- ================================================================= -->
     <section id="tab-guide" class="tab-panel no-print">
@@ -1798,6 +2081,7 @@
           <div class="perm-grid">
             <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-dashboard" /> <span>📊 ภาพรวมงวดนี้</span></label>
             <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-line" /> <span>💬 แชท LINE / เพิ่มโพย</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-reports" /> <span>📊 รายงาน &amp; สถิติ</span></label>
             <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-inspector" /> <span>① ตรวจบิล OCR</span></label>
             <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-layoff" /> <span>② ตัดยอดส่งเจ้ามือ</span></label>
             <label class="perm-check-item"><input type="checkbox" data-perm-group="edit" data-tab="tab-winners" /> <span>③ ตรวจผลกองสลาก</span></label>
@@ -1894,6 +2178,7 @@
           <div class="perm-grid">
             <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-dashboard" /> <span>📊 ภาพรวมงวดนี้</span></label>
             <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-line" /> <span>💬 แชท LINE / เพิ่มโพย</span></label>
+            <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-reports" /> <span>📊 รายงาน &amp; สถิติ</span></label>
             <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-inspector" /> <span>① ตรวจบิล OCR</span></label>
             <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-layoff" /> <span>② ตัดยอดส่งเจ้ามือ</span></label>
             <label class="perm-check-item"><input type="checkbox" data-perm-group="create" data-tab="tab-winners" /> <span>③ ตรวจผลกองสลาก</span></label>
@@ -2184,6 +2469,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261217_135"></script>
+  <script src="/app.js?v=20261217_136"></script>
 </body>
 </html>
