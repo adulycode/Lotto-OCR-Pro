@@ -3469,8 +3469,7 @@ function renderLayoffHistoryOnly() {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap;">
             <span class="text-muted" style="font-size:11px;">${formatThaiDateTime(l.createdAt)} • ${itemCount} รายการ</span>
             <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
-              <button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:11px;" onclick="exportSavedLayoffRoundPdf('${escapeJsArg(l.id)}')">📑 PDF</button>
-              <button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:11px;" onclick="exportSavedLayoffRoundJpeg('${escapeJsArg(l.id)}')">🖼️ JPG</button>
+              <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:11px;" onclick="exportSavedLayoffRoundJpeg('${escapeJsArg(l.id)}')">🖼️ JPG</button>
               <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px;font-size:11px;" onclick="toggleLayoffRoundDetails('${escapeJsArg(l.id)}')">${isExpanded ? 'ซ่อน' : `ดู (${itemCount})`} ${isExpanded ? '▴' : '▾'}</button>
               <button type="button" class="btn btn-ghost btn-sm" style="padding:2px 6px;font-size:11px;color:var(--danger);" onclick="undoLayoffRound('${escapeJsArg(l.id)}')">ยกเลิก</button>
             </div>
@@ -3620,7 +3619,7 @@ function renderLayoffBuilder() {
   renderLayoffHistoryOnly();
 }
 
-async function copyAndSaveLayoff(downloadFormat = 'pdf') {
+async function copyAndSaveLayoff(downloadFormat = 'jpeg') {
   const format =
     downloadFormat === 'text_only'
       ? 'text_only'
@@ -4192,14 +4191,15 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
 
   const W = 1240;
   const H = 1754;
-  const M = 56;
-  const CW = W - M * 2; // 1128
-  const rowH = 38;
-  const bannerH = 36;
-  const thH = 38;
-  const footH = 42;
-  const grandH = 44;
-  const safeBottom = H - 62;
+  const M = 48;
+  const CW = W - M * 2; // 1144
+  const MAX_ROWS_PER_PAGE = 25;
+  const rowH = 56;
+  const bannerH = 42;
+  const thH = 42;
+  const footH = 46;
+  const grandH = 48;
+  const safeBottom = H - 56;
 
   const thaiFont = '"Sarabun", "Noto Sans Thai", "Tahoma", sans-serif';
   const monoFont = '"JetBrains Mono", "Consolas", monospace';
@@ -4225,25 +4225,25 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
 
     let y = M;
     ctx.fillStyle = '#0f172a';
-    ctx.font = `700 24px ${thaiFont}`;
+    ctx.font = `700 26px ${thaiFont}`;
     ctx.textBaseline = 'top';
     ctx.textAlign = 'left';
     ctx.fillText(isContinuation ? `รอบที่ ${roundNumber} (ต่อ)` : `รอบที่ ${roundNumber}`, M, y);
 
     ctx.fillStyle = '#334155';
-    ctx.font = `600 18px ${thaiFont}`;
+    ctx.font = `600 19px ${thaiFont}`;
     ctx.textAlign = 'right';
     ctx.fillText(`วันที่: ${tsText}`, W - M, y + 4);
     ctx.textAlign = 'left';
 
-    y += 36;
+    y += 34;
     ctx.strokeStyle = '#cbd5e1';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(M, y);
     ctx.lineTo(W - M, y);
     ctx.stroke();
-    y += 14;
+    y += 10;
 
     pages.push({ canvas, ctx });
     return { canvas, ctx, y };
@@ -4257,10 +4257,10 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
     ctx.strokeRect(baseX, bannerY, boxW, bannerH);
 
     ctx.fillStyle = fg;
-    ctx.font = `700 16px ${thaiFont}`;
+    ctx.font = `700 19px ${thaiFont}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, baseX + 12, bannerY + bannerH / 2);
+    ctx.fillText(text, baseX + 14, bannerY + bannerH / 2);
     return bannerY + bannerH;
   }
 
@@ -4280,7 +4280,7 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
       ctx.stroke();
     }
 
-    ctx.font = `700 16px ${thaiFont}`;
+    ctx.font = `700 18px ${thaiFont}`;
     ctx.textBaseline = 'middle';
     for (let c = 0; c < headers.length; c++) {
       const h = headers[c];
@@ -4314,16 +4314,16 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
   function drawDescWithHalfTag(ctx, colX, colW, ry, item, badgeW, fontStart) {
     const midY = ry + rowH / 2;
     const isHalf = (item.payoutPercent || 100) < 100;
-    const tagReserve = isHalf ? badgeW + 6 : 10;
+    const tagReserve = isHalf ? badgeW + 8 : 10;
     const maxDescW = colW - 18 - tagReserve;
 
     if (isHalf) {
       const tagX = colX + colW - badgeW - 8;
-      drawRoundedRectPath(ctx, tagX, ry + 7, badgeW, rowH - 14, 6);
+      drawRoundedRectPath(ctx, tagX, ry + 11, badgeW, rowH - 22, 7);
       ctx.fillStyle = '#fef3c7';
       ctx.fill();
       ctx.fillStyle = '#92400e';
-      ctx.font = `700 12.5px ${thaiFont}`;
+      ctx.font = `700 14px ${thaiFont}`;
       ctx.textAlign = 'center';
       ctx.fillText(`อั้น ${item.payoutPercent}%`, tagX + badgeW / 2, midY);
     }
@@ -4336,7 +4336,7 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
     ctx.textAlign = 'left';
     let fontSize = fontStart;
     ctx.font = `600 ${fontSize}px ${thaiFont}`;
-    while (fontSize > 11.5 && ctx.measureText(item.desc).width > maxDescW) {
+    while (fontSize > 13.5 && ctx.measureText(item.desc).width > maxDescW) {
       fontSize -= 1;
       ctx.font = `600 ${fontSize}px ${thaiFont}`;
     }
@@ -4352,25 +4352,24 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
     ctx.textBaseline = 'middle';
 
     ctx.fillStyle = '#64748b';
-    ctx.font = `500 15px ${thaiFont}`;
+    ctx.font = `600 18px ${thaiFont}`;
     ctx.textAlign = 'center';
     ctx.fillText(String(rowNum), cx[0] + cols[0] / 2, midY);
 
-    const numPad = Math.min(12, Math.floor(cols[1] * 0.14));
     ctx.fillStyle = '#0f172a';
-    ctx.font = `700 19px ${monoFont}`;
-    ctx.textAlign = 'left';
-    ctx.fillText(String(item.number), cx[1] + numPad, midY);
+    ctx.font = `800 26px ${monoFont}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(String(item.number), cx[1] + cols[1] / 2, midY);
 
-    drawDescWithHalfTag(ctx, cx[2], cols[2], ry, item, 64, 15.5);
+    drawDescWithHalfTag(ctx, cx[2], cols[2], ry, item, 72, 20);
 
     const drawSplitCell = (colIdx, text, activeColor) => {
       const val = String(text || '-');
       const hasVal = val !== '-';
       const maxW = cols[colIdx] - 10;
-      let fs = 15;
+      let fs = 20;
       ctx.font = `700 ${fs}px ${monoFont}`;
-      while (fs > 11.5 && ctx.measureText(val).width > maxW) {
+      while (fs > 13.5 && ctx.measureText(val).width > maxW) {
         fs -= 1;
         ctx.font = `700 ${fs}px ${monoFont}`;
       }
@@ -4391,17 +4390,16 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
     ctx.textBaseline = 'middle';
 
     ctx.fillStyle = '#64748b';
-    ctx.font = `500 15px ${thaiFont}`;
+    ctx.font = `600 18px ${thaiFont}`;
     ctx.textAlign = 'center';
     ctx.fillText(String(rowNum), cx[0] + cols[0] / 2, midY);
 
-    const numPad = Math.min(12, Math.floor(cols[1] * 0.14));
     ctx.fillStyle = '#0f172a';
-    ctx.font = `700 19px ${monoFont}`;
-    ctx.textAlign = 'left';
-    ctx.fillText(String(item.number), cx[1] + numPad, midY);
+    ctx.font = `800 26px ${monoFont}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(String(item.number), cx[1] + cols[1] / 2, midY);
 
-    drawDescWithHalfTag(ctx, cx[2], cols[2], ry, item, 62, 15.5);
+    drawDescWithHalfTag(ctx, cx[2], cols[2], ry, item, 74, 21);
   }
 
   function drawGrandTotalBar(ctx, grandY) {
@@ -4414,7 +4412,7 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
 
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#9a3412';
-    ctx.font = `700 19px ${thaiFont}`;
+    ctx.font = `700 21px ${thaiFont}`;
     ctx.textAlign = 'center';
     ctx.fillText(
       `รวมยอดส่งเจ้ามือรอบที่ ${roundNumber} ทั้งสิ้น: ${formatDealerPdfAmount(totalSend)} บาท`,
@@ -4425,14 +4423,14 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
 
   const leftHeaders = [
     { label: 'ลำดับ', align: 'center' },
-    { label: 'เลข', align: 'left' },
+    { label: 'เลข', align: 'center' },
     { label: 'ประเภท', align: 'left' },
     { label: 'หัว', align: 'center', color: '#b45309' },
     { label: 'ท้าย', align: 'center', color: '#0369a1' }
   ];
   const rightHeaders = [
     { label: 'ลำดับ', align: 'center' },
-    { label: 'เลข', align: 'left' },
+    { label: 'เลข', align: 'center' },
     { label: 'ประเภท', align: 'left' }
   ];
 
@@ -4441,53 +4439,18 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
 
   function renderSection({ items, bannerTitle, bannerBg, bannerFg, headers, numCols, colGap, cols, drawRow, drawFooter, isFinalSection }) {
     const panelW = cols.reduce((a, b) => a + b, 0);
-    const subGap = numCols > 1 ? 6 : 0;
-    const footGap = numCols > 1 ? 6 : 0;
-    const grandReserve = isFinalSection ? (grandH + 12) : 0;
-    const totalRowsNeeded = Math.ceil(items.length / numCols);
-    const fullSectionH = bannerH + subGap + thH + totalRowsNeeded * rowH + footGap + footH + grandReserve;
-
-    if (!curPage) {
-      curPage = startNewPage(pages, false);
-    } else {
-      const nextY = curPage.y + 18;
-      const remH = safeBottom - nextY;
-      const canStartHere =
-        fullSectionH <= remH ||
-        (totalRowsNeeded >= 8 && remH - bannerH - subGap - thH >= 4 * rowH);
-      if (canStartHere) {
-        curPage.y = nextY;
-      } else {
-        curPage = startNewPage(pages, true);
-      }
-    }
+    const subGap = 6;
+    const footGap = 8;
+    const pageCapacity = MAX_ROWS_PER_PAGE * numCols; // 25 * 2 = 50 items per page
 
     let cursor = 0;
     while (cursor < items.length) {
-      if (cursor > 0) {
-        curPage = startNewPage(pages, true);
-      }
-
+      curPage = startNewPage(pages, pages.length > 0);
       const ctx = curPage.ctx;
       const remaining = items.length - cursor;
-      const availLast = safeBottom - curPage.y - bannerH - subGap - thH - footGap - footH - grandReserve;
-      const rowsCapLast = Math.max(0, Math.floor(availLast / rowH));
-      const availMid = safeBottom - curPage.y - bannerH - subGap - thH;
-      const rowsCapMid = Math.max(1, Math.floor(availMid / rowH));
-
-      let isSectionLastPage;
-      let takeCount;
-      let rowsThisPage;
-
-      if (remaining <= rowsCapLast * numCols) {
-        isSectionLastPage = true;
-        takeCount = remaining;
-        rowsThisPage = Math.ceil(remaining / numCols);
-      } else {
-        isSectionLastPage = false;
-        rowsThisPage = Math.max(1, Math.min(rowsCapMid, Math.floor((remaining - 1) / numCols)));
-        takeCount = Math.min(remaining - 1, rowsThisPage * numCols);
-      }
+      const takeCount = Math.min(remaining, pageCapacity);
+      const isSectionLastPage = cursor + takeCount >= items.length;
+      const rowsThisPage = MAX_ROWS_PER_PAGE;
 
       const afterBannerY = drawBannerBox(
         ctx,
@@ -4519,7 +4482,7 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
         drawFooter(ctx, footY, cols, numCols);
         curPage.y = footY + footH;
         if (isFinalSection) {
-          drawGrandTotalBar(ctx, curPage.y + 12);
+          drawGrandTotalBar(ctx, curPage.y + 10);
         }
       }
 
@@ -4530,9 +4493,9 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
   const sections = [];
 
   if (threeGroups.length > 0) {
-    const numCols = threeGroups.length > 20 ? 2 : 1;
-    const colGap = numCols === 2 ? 16 : 0;
-    const cols = numCols === 2 ? [44, 68, 260, 92, 92] : [66, 110, 628, 162, 162];
+    const numCols = 2;
+    const colGap = 16;
+    const cols = [48, 76, 256, 92, 92]; // sum = 564; 564*2 + 16 = 1144 = CW
     sections.push({
       items: threeGroups,
       bannerTitle: `ชุดเลข 3 ตัว แยกหัว-ท้าย (${threeGroups.length} แถว • รวม ${formatDealerPdfAmount(threeTotal)} บาท)`,
@@ -4543,7 +4506,7 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
       colGap,
       cols,
       drawRow: drawThreeCells,
-      drawFooter: (ctx, footY, footerCols, footerNumCols) => {
+      drawFooter: (ctx, footY) => {
         ctx.fillStyle = '#f1f5f9';
         ctx.fillRect(M, footY, CW, footH);
         ctx.strokeStyle = '#94a3b8';
@@ -4551,55 +4514,32 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
         ctx.strokeRect(M, footY, CW, footH);
         ctx.textBaseline = 'middle';
 
-        if (footerNumCols === 1) {
-          const cx = getColOffsets(M, footerCols);
-          [3, 4].forEach(cIdx => {
-            ctx.beginPath();
-            ctx.moveTo(cx[cIdx], footY);
-            ctx.lineTo(cx[cIdx], footY + footH);
-            ctx.stroke();
-          });
+        ctx.fillStyle = '#065f46';
+        ctx.font = `700 18px ${thaiFont}`;
+        ctx.textAlign = 'left';
+        ctx.fillText(
+          `รวมชุด 3 ตัว (${threeGroups.length} แถว): ${formatDealerPdfAmount(threeTotal)} บาท`,
+          M + 16,
+          footY + footH / 2
+        );
 
-          ctx.fillStyle = '#065f46';
-          ctx.font = `700 16px ${thaiFont}`;
-          ctx.textAlign = 'right';
-          ctx.fillText(`รวม 3 ตัว: ${formatDealerPdfAmount(threeTotal)} บ.`, cx[3] - 12, footY + footH / 2);
-
-          ctx.fillStyle = '#b45309';
-          ctx.font = `700 16px ${monoFont}`;
-          ctx.textAlign = 'center';
-          ctx.fillText(formatDealerPdfAmount(threeHeadTotal), cx[3] + footerCols[3] / 2, footY + footH / 2);
-
-          ctx.fillStyle = '#0369a1';
-          ctx.fillText(formatDealerPdfAmount(threeTailTotal), cx[4] + footerCols[4] / 2, footY + footH / 2);
-        } else {
-          ctx.fillStyle = '#065f46';
-          ctx.font = `700 16px ${thaiFont}`;
-          ctx.textAlign = 'left';
-          ctx.fillText(
-            `รวมชุด 3 ตัว (${threeGroups.length} แถว): ${formatDealerPdfAmount(threeTotal)} บาท`,
-            M + 16,
-            footY + footH / 2
-          );
-
-          ctx.textAlign = 'right';
-          ctx.fillStyle = '#0369a1';
-          ctx.fillText(`รวมท้าย: ${formatDealerPdfAmount(threeTailTotal)} บ.`, M + CW - 16, footY + footH / 2);
-          const tailW = ctx.measureText(`รวมท้าย: ${formatDealerPdfAmount(threeTailTotal)} บ.`).width;
-          ctx.fillStyle = '#94a3b8';
-          ctx.fillText('  |  ', M + CW - 16 - tailW, footY + footH / 2);
-          const sepW = ctx.measureText('  |  ').width;
-          ctx.fillStyle = '#b45309';
-          ctx.fillText(`รวมหัว: ${formatDealerPdfAmount(threeHeadTotal)} บ.`, M + CW - 16 - tailW - sepW, footY + footH / 2);
-        }
+        ctx.textAlign = 'right';
+        ctx.fillStyle = '#0369a1';
+        ctx.fillText(`รวมท้าย: ${formatDealerPdfAmount(threeTailTotal)} บ.`, M + CW - 16, footY + footH / 2);
+        const tailW = ctx.measureText(`รวมท้าย: ${formatDealerPdfAmount(threeTailTotal)} บ.`).width;
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillText('  |  ', M + CW - 16 - tailW, footY + footH / 2);
+        const sepW = ctx.measureText('  |  ').width;
+        ctx.fillStyle = '#b45309';
+        ctx.fillText(`รวมหัว: ${formatDealerPdfAmount(threeHeadTotal)} บ.`, M + CW - 16 - tailW - sepW, footY + footH / 2);
       }
     });
   }
 
   if (twoGroups.length > 0) {
-    const numCols = twoGroups.length >= 15 ? 3 : twoGroups.length >= 7 ? 2 : 1;
-    const colGap = numCols === 3 ? 12 : numCols === 2 ? 16 : 0;
-    const cols = numCols === 3 ? [48, 68, 252] : numCols === 2 ? [56, 84, 416] : [70, 120, 938];
+    const numCols = 2;
+    const colGap = 16;
+    const cols = [54, 86, 424]; // sum = 564; 564*2 + 16 = 1144 = CW
     sections.push({
       items: twoGroups,
       bannerTitle: `ชุดเลข 2 ตัว ล่าง-บน (${twoGroups.length} แถว • รวม ${formatDealerPdfAmount(twoTotal)} บาท)`,
@@ -4619,7 +4559,7 @@ function renderDealerLayoffPdfCanvases({ roundNumber, dealerName, drawTitle, cre
 
         ctx.textBaseline = 'middle';
         ctx.fillStyle = '#1e40af';
-        ctx.font = `700 16px ${thaiFont}`;
+        ctx.font = `700 18px ${thaiFont}`;
         ctx.textAlign = 'right';
         ctx.fillText(
           `รวมชุด 2 ตัว (${twoGroups.length} แถว): ${formatDealerPdfAmount(twoTotal)} บาท`,

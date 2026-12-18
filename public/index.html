@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261217_132" />
+  <link rel="stylesheet" href="/styles.css?v=20261217_133" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -592,7 +592,7 @@
           <div class="card-header" style="margin-bottom:10px;">
             <div>
               <h3>📋 2. ใบตัดยอดส่งเจ้ามือ (<span id="rightLayoffRoundBadge" style="color:var(--primary);">รอบที่ 2</span>)</h3>
-              <p class="text-muted" style="font-size:12px;">กรอกยอดส่งที่ตารางด้านซ้าย แล้วกดยืนยันเพื่อดาวน์โหลด PDF ทันที</p>
+              <p class="text-muted" style="font-size:12px;">กรอกยอดส่งที่ตารางด้านซ้าย แล้วกดยืนยันเพื่อเซฟรูป JPG ทันที</p>
             </div>
           </div>
 
@@ -642,20 +642,14 @@
           </div>
 
           <div class="btn-group-full" style="flex-direction:column;gap:8px;">
-            <button class="btn btn-primary btn-lg" onclick="copyAndSaveLayoff('pdf')"
-              title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ และดาวน์โหลดไฟล์ PDF อัตโนมัติทันที">
-              📑 ยืนยันตัดยอด &amp; ดาวน์โหลด PDF ทันที
+            <button class="btn btn-primary btn-lg" onclick="copyAndSaveLayoff('jpeg')"
+              title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ และเซฟไฟล์รูปภาพ JPG ทันที">
+              🖼️ ยืนยันตัดยอด &amp; เซฟรูป JPG ทันที
             </button>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%;">
-              <button class="btn btn-outline" style="width:100%;font-size:12px;padding:8px 6px;" onclick="copyAndSaveLayoff('jpeg')"
-                title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ และเซฟไฟล์รูปภาพ JPG ทันที">
-                🖼️ ยืนยัน &amp; เซฟรูป JPG
-              </button>
-              <button class="btn btn-outline" style="width:100%;font-size:12px;padding:8px 6px;" onclick="copyAndSaveLayoff('text_only')"
-                title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ และคัดลอกข้อความลงคลิปบอร์ด">
-                📋 ยืนยัน &amp; คัดลอกข้อความ
-              </button>
-            </div>
+            <button class="btn btn-outline" style="width:100%;font-size:12.5px;padding:8px 10px;" onclick="copyAndSaveLayoff('text_only')"
+              title="บันทึกการส่งเจ้ามือรอบนี้ ล็อกยอดไม่ให้ส่งซ้ำ และคัดลอกข้อความลงคลิปบอร์ด">
+              📋 ยืนยัน &amp; คัดลอกข้อความ
+            </button>
           </div>
 
           <div style="margin-top:14px;border-top:1px solid var(--border);padding-top:10px;">
@@ -1635,7 +1629,7 @@
               <span class="guide-chapter-time">1:07</span>
               <span class="guide-chapter-meta">
                 <strong>5. ขั้น ② ตัดยอดส่งเจ้ามือ</strong>
-                <small>เลือกเลขส่งเป็นรอบ • โหลด PDF • แยกยอดเก็บเอง</small>
+                <small>เลือกเลขส่งเป็นรอบ • เซฟรูป JPG • แยกยอดเก็บเอง</small>
               </span>
             </button>
             <button type="button" class="guide-chapter-item" data-start="85.53" data-label="ช่วงที่ 6: ขั้น ③ ตรวจผลกองสลาก (1:26)" onclick="seekUserGuideChapter(85.53)">
@@ -1680,7 +1674,7 @@
             <span class="guide-step-pill">2</span>
             <span class="guide-quickflow-text">
               <strong>ตัดยอดส่งเจ้ามือ</strong>
-              <small>ส่งเป็นรอบ &amp; โหลดใบ PDF</small>
+              <small>ส่งเป็นรอบ &amp; เซฟรูปใบ JPG</small>
             </span>
           </button>
           <button type="button" class="guide-quickflow-btn" onclick="switchTab('tab-winners')">
@@ -2188,15 +2182,12 @@
         <button type="button" class="btn btn-primary btn-sm" id="btnDownloadCombinedLayoffJpeg" onclick="downloadCombinedLayoffJpeg()">
           🖼️ รวมเป็นรูปยาว 1 ไฟล์เดียว (แนะนำ)
         </button>
-        <button type="button" class="btn btn-outline btn-sm" id="btnDownloadModalLayoffPdf" onclick="downloadModalLayoffPdf()">
-          📑 ดาวน์โหลดเป็น PDF รวมทุกหน้า (1 ไฟล์)
-        </button>
       </div>
       <div id="layoffJpegPagesGrid" class="layoff-jpeg-grid"></div>
     </div>
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261217_132"></script>
+  <script src="/app.js?v=20261217_133"></script>
 </body>
 </html>
