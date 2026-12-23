@@ -1059,6 +1059,66 @@ function resolveActiveAiEngine(db) {
   return 'offline';
 }
 
+let deepseekBalanceCache = { fetchedAt: 0, data: null };
+
+async function fetchDeepSeekBalanceCached(db, forceRefresh = false) {
+  const dsKey = String(db?.settings?.deepseekApiKey || process.env.DEEPSEEK_API_KEY || '').trim();
+  if (!dsKey) {
+    return { configured: false, isAvailable: false, totalUsd: 0, toppedUpUsd: 0, refUsd: 20, pct: 0, level: 'unconfigured', estimatedThb: 0 };
+  }
+  const now = Date.now();
+  if (!forceRefresh && deepseekBalanceCache.data && now - deepseekBalanceCache.fetchedAt < 120000) {
+    return deepseekBalanceCache.data;
+  }
+  try {
+    const r = await fetch('https://api.deepseek.com/user/balance', {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${dsKey}` },
+      signal: AbortSignal.timeout(6000)
+    });
+    if (!r.ok) {
+      throw new Error(`HTTP ${r.status}`);
+    }
+    const j = await r.json();
+    const info = (Array.isArray(j?.balance_infos) ? j.balance_infos : []).find(b => b.currency === 'USD') || j?.balance_infos?.[0] || {};
+    const totalUsd = Math.max(0, Number(info.total_balance) || 0);
+    const toppedUpUsd = Math.max(0, Number(info.topped_up_balance) || 0);
+    const isAvailable = Boolean(j?.is_available) && totalUsd > 0;
+
+    let refUsd = Number(db?.settings?.deepseekBalanceRefUsd) || 0;
+    if (totalUsd > refUsd) {
+      refUsd = Math.max(5, Math.ceil(totalUsd / 5) * 5);
+      if (db?.settings) {
+        db.settings.deepseekBalanceRefUsd = refUsd;
+        saveDb(db);
+      }
+    }
+    if (refUsd <= 0) refUsd = Math.max(20, Math.ceil(totalUsd / 5) * 5 || 20);
+
+    const pct = isAvailable ? Math.min(100, Math.max(1, Math.round((totalUsd / refUsd) * 100))) : 0;
+    const level = !isAvailable ? 'empty' : (pct <= 15 || totalUsd < 2 ? 'low' : pct <= 45 ? 'mid' : 'high');
+    const out = {
+      configured: true,
+      isAvailable,
+      currency: info.currency || 'USD',
+      totalUsd: Math.round(totalUsd * 100) / 100,
+      toppedUpUsd: Math.round(toppedUpUsd * 100) / 100,
+      refUsd,
+      pct,
+      level,
+      estimatedThb: Math.round(totalUsd * 34.5),
+      fetchedAt: new Date().toISOString()
+    };
+    deepseekBalanceCache = { fetchedAt: now, data: out };
+    return out;
+  } catch (err) {
+    if (deepseekBalanceCache.data) {
+      return { ...deepseekBalanceCache.data, stale: true };
+    }
+    return { configured: true, isAvailable: false, totalUsd: 0, toppedUpUsd: 0, refUsd: 20, pct: 0, level: 'error', error: err.message, estimatedThb: 0 };
+  }
+}
+
+// API: Live AI Credit Battery & Usage Stats (Admin only)
 // Real-Time Server-Sent Events (SSE) Clients + 25s Nginx Keepalive Heartbeat
 const sseClients = new Set();
 
@@ -3934,6 +3994,57 @@ const server = http.createServer(async (req, res) => {
       appendAuditLog(db, actor, actionType, detail);
       saveDb(db);
       return sendJson(res, 200, { ok: true });
+    }
+
+    // API: AI Credit Battery & Usage Stats (Admin only)
+    if (req.method === 'GET' && pathname === '/api/ai/usage') {
+      if (!requireAdmin(req, res)) return;
+      const db = loadDb();
+      const forceRefresh = parsedUrl.searchParams.get('refresh') === '1';
+      const drawId = String(parsedUrl.searchParams.get('drawId') || db.currentDrawId || '').trim();
+      const deepseekBalance = await fetchDeepSeekBalanceCached(db, forceRefresh);
+
+      const summarizeSlips = list => {
+        const out = {
+          deepseek: { slips: 0, tokens: 0, costThb: 0 },
+          gemini: { slips: 0, tokens: 0, costThb: 0 },
+          totalSlips: 0,
+          totalTokens: 0,
+          totalCostThb: 0
+        };
+        for (const s of list) {
+          if (s.isTrainingOnly || s.status === 'cancelled') continue;
+          const m = String(s.modelUsed || '').toLowerCase();
+          const u = s.usage || {};
+          const tok = (Number(u.inputTokens) || 0) + (Number(u.outputTokens) || 0);
+          const cost = Number(u.estimatedCostTHB) || 0;
+          if (/deepseek/.test(m)) {
+            out.deepseek.slips += 1;
+            out.deepseek.tokens += tok;
+            out.deepseek.costThb = Math.round((out.deepseek.costThb + cost) * 10000) / 10000;
+          } else if (/gemini/.test(m)) {
+            out.gemini.slips += 1;
+            out.gemini.tokens += tok;
+            out.gemini.costThb = Math.round((out.gemini.costThb + cost) * 10000) / 10000;
+          } else {
+            continue;
+          }
+          out.totalSlips += 1;
+          out.totalTokens += tok;
+          out.totalCostThb = Math.round((out.totalCostThb + cost) * 10000) / 10000;
+        }
+        return out;
+      };
+
+      const allSlips = Array.isArray(db.slips) ? db.slips : [];
+      const drawSlips = drawId ? allSlips.filter(s => (s.drawId || db.currentDrawId) === drawId) : allSlips;
+
+      return sendJson(res, 200, {
+        ok: true,
+        deepseek: deepseekBalance,
+        currentDrawUsage: summarizeSlips(drawSlips),
+        allTimeUsage: summarizeSlips(allSlips)
+      });
     }
 
     // API: Reports & Analytics Summary (4 modules: Submissions, P&L Multi-Draw, Dealer & Category Mix, Cross-Draw Aging)

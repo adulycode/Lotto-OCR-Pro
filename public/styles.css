@@ -7446,3 +7446,189 @@ body.inspector-fs .workspace-topbar {
     grid-template-columns: 1fr;
   }
 }
+
+/* DeepSeek Credit Battery & Circular Gauge */
+.ds-battery-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.ds-battery-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+  min-width: 24px;
+}
+
+.ds-battery-shell {
+  width: 44px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1.5px solid var(--border-light);
+  background: var(--bg-input);
+  padding: 1.5px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+
+.ds-battery-cap {
+  width: 2.5px;
+  height: 6px;
+  border-radius: 0 2px 2px 0;
+  background: var(--border-light);
+  margin-left: -3px;
+}
+
+.ds-battery-fill {
+  height: 100%;
+  border-radius: 1.5px;
+  transition: width 0.3s ease, background 0.25s ease;
+}
+
+.ds-battery-fill.level-high {
+  background: linear-gradient(90deg, #16a34a, #4ade80);
+}
+
+.ds-battery-fill.level-mid {
+  background: linear-gradient(90deg, #d97706, #facc15);
+}
+
+.ds-battery-fill.level-low {
+  background: linear-gradient(90deg, #dc2626, #f97316);
+}
+
+.ds-battery-fill.level-empty {
+  width: 0% !important;
+  background: #dc2626;
+}
+
+.ds-battery-pct {
+  font-size: 10px;
+  font-weight: 800;
+  font-family: var(--font-mono);
+  color: var(--text-main);
+}
+
+.ds-battery-mini.is-empty .ds-battery-shell {
+  border-color: var(--danger);
+  animation: dsBatteryPulse 1.4s infinite;
+}
+
+.ds-battery-mini.is-empty .ds-battery-pct {
+  color: var(--danger);
+}
+
+@keyframes dsBatteryPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.45); }
+  50% { box-shadow: 0 0 0 4px rgba(225, 29, 72, 0); }
+}
+
+.ds-usage-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-wrap: wrap;
+}
+
+.ds-usage-card.is-compact {
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  gap: 12px;
+}
+
+.ds-ring-wrap {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ds-usage-card.is-compact .ds-ring-wrap {
+  width: 56px;
+  height: 56px;
+}
+
+.ds-ring-svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.ds-ring-bg {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 6;
+}
+
+.ds-ring-fg {
+  fill: none;
+  stroke-width: 6;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.35s ease, stroke 0.25s ease;
+}
+
+.ds-ring-fg.level-high { stroke: #22c55e; }
+.ds-ring-fg.level-mid { stroke: #f59e0b; }
+.ds-ring-fg.level-low { stroke: #f97316; }
+.ds-ring-fg.level-empty { stroke: #ef4444; }
+
+.ds-ring-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-size: 13px;
+  color: var(--text-main);
+  line-height: 1.1;
+}
+
+.ds-ring-text.is-empty {
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.ds-usage-info {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.ds-usage-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-weight: 700;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+.ds-usage-stats {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ds-usage-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}

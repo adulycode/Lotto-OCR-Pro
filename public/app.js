@@ -603,6 +603,7 @@ function renderActiveTabOnly(tabId) {
       renderLearnedRules();
       populateSettingsForm();
       renderUsersAndAuditLogs();
+      fetchAiUsageStats(false);
       break;
     case 'tab-guide':
       initUserGuidePlayer();
@@ -1464,6 +1465,9 @@ function renderAntigravityStatusUi() {
   }
 
   const quotaWrapEl = document.getElementById('lineQuotaGaugeWrap');
+  if (typeof fetchAiUsageStats === 'function') {
+    fetchAiUsageStats(false);
+  }
   const quotaTrackEl = document.getElementById('lineQuotaTrack');
   const quotaFillEl = document.getElementById('lineQuotaFill');
   if (quotaWrapEl && quotaTrackEl && quotaFillEl) {
@@ -1556,6 +1560,9 @@ function openAiQueueModal() {
   if (!overlay) return;
   overlay.classList.remove('hidden');
   renderAiQueueModalContent();
+  if (typeof fetchAiUsageStats === 'function') {
+    fetchAiUsageStats(false);
+  }
   if (typeof fetchAppState === 'function') {
     fetchAppState(appState?.currentDrawId || '').catch(() => {});
   }
@@ -11637,4 +11644,130 @@ function exportReportsAgingExcel() {
     </body></html>`;
   downloadHtmlExcelFile(html, 'รายงานค้างชำระ_รวมทุกงวด.xls');
   showToast('📥 ส่งออกรายงานค้างชำระเรียบร้อย!');
+}
+
+// ============================================================================
+// DeepSeek Credit Battery & AI Usage Widget (Admin-only)
+// ============================================================================
+let aiUsageStatsCache = null;
+let aiUsageLastFetchAt = 0;
+
+async function fetchAiUsageStats(forceRefresh = false) {
+  if (!currentUser || currentUser.role !== 'admin') {
+    document.getElementById('dsQuotaGaugeWrap')?.classList.add('hidden');
+    document.getElementById('aiQueueDsUsageCard')?.classList.add('hidden');
+    document.getElementById('settingsDsUsageCard')?.classList.add('hidden');
+    return;
+  }
+  const now = Date.now();
+  if (!forceRefresh && aiUsageStatsCache && now - aiUsageLastFetchAt < 60000) {
+    renderAiUsageWidgets();
+    return;
+  }
+  aiUsageLastFetchAt = now;
+  try {
+    const qs = new URLSearchParams();
+    if (appState?.currentDrawId) qs.set('drawId', appState.currentDrawId);
+    if (forceRefresh) qs.set('refresh', '1');
+    const res = await fetch(`/api/ai/usage?${qs.toString()}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data?.ok) return;
+    aiUsageStatsCache = data;
+    renderAiUsageWidgets();
+  } catch {}
+}
+
+function buildDeepSeekUsageCardHtml(data, compact = false) {
+  const ds = data?.deepseek || {};
+  const drawU = data?.currentDrawUsage || {};
+  const allU = data?.allTimeUsage || {};
+  if (!ds.configured) return '';
+
+  const isEmpty = ds.level === 'empty' || !ds.isAvailable || ds.totalUsd <= 0;
+  const pct = isEmpty ? 0 : Math.max(1, Math.min(100, Number(ds.pct) || 0));
+  const level = isEmpty ? 'empty' : (ds.level || 'high');
+  const radius = 26;
+  const circ = +(2 * Math.PI * radius).toFixed(2);
+  const dashOffset = +(circ * (1 - pct / 100)).toFixed(2);
+
+  const statusBadge = isEmpty
+    ? '<span class="badge-50" style="background:var(--danger-soft);color:var(--danger);">🪫 หมดแล้ว — กรุณาเติมเครดิต</span>'
+    : level === 'low'
+      ? '<span class="badge-50">⚠️ ใกล้หมด</span>'
+      : '<span class="badge-100">🔋 พร้อมใช้งาน</span>';
+
+  const balText = isEmpty
+    ? '$0.00 (หมด)'
+    : `$${Number(ds.totalUsd || 0).toFixed(2)} USD (~${Number(ds.estimatedThb || 0).toLocaleString()} ฿)`;
+
+  return `
+    <div class="ds-ring-wrap" title="DeepSeek คงเหลือ ${balText} (เทียบฐาน $${ds.refUsd || 20})">
+      <svg class="ds-ring-svg" viewBox="0 0 64 64" aria-hidden="true">
+        <circle class="ds-ring-bg" cx="32" cy="32" r="${radius}"></circle>
+        <circle class="ds-ring-fg level-${level}" cx="32" cy="32" r="${radius}" stroke-dasharray="${circ}" stroke-dashoffset="${dashOffset}"></circle>
+      </svg>
+      <div class="ds-ring-text ${isEmpty ? 'is-empty' : ''}">
+        <span>${isEmpty ? 'หมด' : `${pct}%`}</span>
+      </div>
+    </div>
+    <div class="ds-usage-info">
+      <div class="ds-usage-title">
+        <span>🐋 DeepSeek เครดิตคงเหลือ: <strong style="font-family:var(--font-mono);color:${isEmpty ? 'var(--danger)' : 'var(--gold)'};">${escapeHtml(balText)}</strong></span>
+        ${statusBadge}
+      </div>
+      <div class="ds-usage-stats">
+        <span>งวดนี้: DeepSeek <strong>${drawU.deepseek?.slips || 0}</strong> ใบ (~${(drawU.deepseek?.costThb || 0).toFixed(2)}฿) • Gemini <strong>${drawU.gemini?.slips || 0}</strong> ใบ (~${(drawU.gemini?.costThb || 0).toFixed(2)}฿)</span>
+        ${!compact ? `<span>• สะสมทั้งหมด: DeepSeek <strong>${allU.deepseek?.slips || 0}</strong> ใบ (${(allU.deepseek?.tokens || 0).toLocaleString()} tok)</span>` : ''}
+      </div>
+    </div>
+    <div class="ds-usage-actions">
+      <button type="button" class="btn btn-outline btn-sm" onclick="event.stopPropagation(); fetchAiUsageStats(true)" title="ดึงยอดเงินคงเหลือล่าสุดจาก DeepSeek">🔄 รีเฟรชยอด</button>
+    </div>
+  `;
+}
+
+function renderAiUsageWidgets() {
+  const data = aiUsageStatsCache;
+  const ds = data?.deepseek;
+  const miniWrap = document.getElementById('dsQuotaGaugeWrap');
+  const queueCard = document.getElementById('aiQueueDsUsageCard');
+  const settingsCard = document.getElementById('settingsDsUsageCard');
+
+  if (!data || !ds?.configured || currentUser?.role !== 'admin') {
+    miniWrap?.classList.add('hidden');
+    queueCard?.classList.add('hidden');
+    settingsCard?.classList.add('hidden');
+    return;
+  }
+
+  const isEmpty = ds.level === 'empty' || !ds.isAvailable || ds.totalUsd <= 0;
+  const pct = isEmpty ? 0 : Math.max(1, Math.min(100, Number(ds.pct) || 0));
+  const level = isEmpty ? 'empty' : (ds.level || 'high');
+
+  if (miniWrap) {
+    miniWrap.classList.remove('hidden');
+    miniWrap.classList.toggle('is-empty', isEmpty);
+    miniWrap.title = isEmpty
+      ? 'DeepSeek เครดิตหมดแล้ว ($0.00) — กรุณาเติมเงิน'
+      : `DeepSeek เครดิตคงเหลือ $${Number(ds.totalUsd || 0).toFixed(2)} (~${Number(ds.estimatedThb || 0).toLocaleString()} ฿ • ${pct}%)`;
+    const fillEl = document.getElementById('dsMiniBatteryFill');
+    const pctEl = document.getElementById('dsMiniBatteryPct');
+    if (fillEl) {
+      fillEl.className = `ds-battery-fill level-${level}`;
+      fillEl.style.width = `${pct}%`;
+    }
+    if (pctEl) {
+      pctEl.textContent = isEmpty ? 'หมด' : `${pct}%`;
+    }
+  }
+
+  if (queueCard) {
+    queueCard.classList.remove('hidden');
+    queueCard.innerHTML = buildDeepSeekUsageCardHtml(data, true);
+  }
+  if (settingsCard) {
+    settingsCard.classList.remove('hidden');
+    settingsCard.innerHTML = buildDeepSeekUsageCardHtml(data, false);
+  }
 }
