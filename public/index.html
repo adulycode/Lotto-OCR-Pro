@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261217_136" />
+  <link rel="stylesheet" href="/styles.css?v=20261223_137" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -801,6 +801,9 @@
               <button class="btn btn-outline btn-sm" id="btnReOcrSlipPro" onclick="reOcrCurrentSlip('pro_only')" title="สั่งรุ่น Pro อ่านลายมือใบนี้ใหม่แบบละเอียด (ใช้เฉพาะใบที่ลายมืออ่านยากจริงๆ)">
                 🎯 อ่านใหม่ด้วย Pro
               </button>
+              <button class="btn btn-outline btn-sm" id="btnReOcrSlipDeepSeek" onclick="reOcrCurrentSlip('', 'deepseek')" title="ส่งรูปโพยใบนี้ให้ DeepSeek V4.1 Flash Vision อ่านเพื่อเปรียบเทียบหรือใช้แทน Gemini">
+                🐋 อ่านด้วย DeepSeek
+              </button>
               <button class="btn btn-outline btn-sm" id="btnToggleManualEntry" onclick="toggleInspectorManualDrawer()" title="พิมพ์เลขชุดแบบข้อความ LINE หรือคีย์ต่อท้ายตารางด้วยมือ เมื่อ AI อ่านไม่ออก">
                 ⌨️ คีย์มือเอง
               </button>
@@ -1374,6 +1377,39 @@
                 <label>รหัสเชื่อมต่อ Gemini API Key (จาก Google AI Studio สำหรับโหมด 24 ชม. ตอน Antigravity ออฟไลน์): <span id="badgeGeminiKeyStatus" class="hidden" style="margin-left:6px;"></span></label>
                 <input type="password" id="settingGeminiKey" class="input" placeholder="วางรหัส AIzaSy... ที่นี่" onfocus="clearMaskedSecretOnFocus(this)" onblur="restoreMaskedSecretOnBlur(this)" />
                 <small class="text-muted">หากใช้งานไม่เกิน 100 ใบ/เดือน สามารถใช้โควต้าฟรีจาก aistudio.google.com หรือมีค่าใช้จ่ายเพียง ~15–25 บาท/เดือน</small>
+              </div>
+
+              <hr class="divider" style="margin:16px 0;border-color:var(--border);" />
+              <h4 style="margin-bottom:10px;color:var(--info);">🐋 DeepSeek Vision API (ร่วมงาน / สำรอง / แบ่งคิวกับ Gemini)</h4>
+
+              <div class="form-group">
+                <label>โหมดการทำงานร่วมกันระหว่าง Gemini และ DeepSeek (Multi-AI Provider Mode):</label>
+                <select id="settingAiProviderMode" class="input">
+                  <option value="gemini_primary">✨ Gemini เป็นหลัก ➔ ถ้า Gemini เต็ม/ขัดข้อง สลับใช้ DeepSeek อัตโนมัติ (แนะนำ)</option>
+                  <option value="deepseek_primary">🐋 DeepSeek เป็นหลัก (ประหยัดค่า API สูงสุด) ➔ ถ้าขัดข้องสลับใช้ Gemini</option>
+                  <option value="balanced">⚡ ช่วยกันแบ่งคิวอ่านพร้อมกัน (Gemini + DeepSeek สลับ 50/50)</option>
+                </select>
+                <small class="text-muted">เมื่อใส่ทั้ง 2 คีย์ ระบบจะช่วยกันสำรองอัตโนมัติก่อนตกมาคิว Antigravity บนเครื่อง</small>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label>DeepSeek API Model:</label>
+                  <select id="settingDeepseekModel" class="input">
+                    <option value="deepseek-flash">deepseek-flash (DeepSeek V4.1 Flash Vision — เร็วและประหยัด แนะนำ)</option>
+                    <option value="deepseek-v4-pro">deepseek-v4-pro (DeepSeek V4 Pro — แม่นยำสูง)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label>DeepSeek API Base URL:</label>
+                  <input type="text" id="settingDeepseekBaseUrl" class="input" value="https://api.deepseek.com/v1" placeholder="https://api.deepseek.com/v1" />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label>รหัสเชื่อมต่อ DeepSeek API Key: <span id="badgeDeepseekKeyStatus" class="hidden" style="margin-left:6px;"></span></label>
+                <input type="password" id="settingDeepseekKey" class="input" placeholder="วางรหัส sk-... จาก platform.deepseek.com ที่นี่" onfocus="clearMaskedSecretOnFocus(this)" onblur="restoreMaskedSecretOnBlur(this)" />
+                <small class="text-muted">คีย์จะถูกเก็บเฉพาะหลังบ้านบนเซิร์ฟเวอร์และไม่ถูกส่งกลับมาที่เบราว์เซอร์ (เห็นเฉพาะค่าซ่อน)</small>
               </div>
             </div>
           </div>
@@ -2469,6 +2505,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261217_136"></script>
+  <script src="/app.js?v=20261223_137"></script>
 </body>
 </html>

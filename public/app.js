@@ -8579,23 +8579,31 @@ async function rotateInspectorImage(degrees) {
   showToast(`🔄 หมุนรูปโพยต้นฉบับ ${degrees > 0 ? 'ขวา 90°' : 'ซ้าย 90°'} และบันทึกมุมภาพเรียบร้อย`);
 }
 
-async function reOcrCurrentSlip(forceMode = '') {
+async function reOcrCurrentSlip(forceMode = '', forceProvider = '') {
   if (!currentInspectedSlipId) {
     showToast('กรุณาเลือกบิลที่ต้องการอ่านใหม่ก่อนครับ');
     return;
   }
   const isProForced = forceMode === 'pro_only';
-  const btn = document.getElementById(isProForced ? 'btnReOcrSlipPro' : 'btnReOcrSlip');
+  const isDeepSeekForced = forceProvider === 'deepseek';
+  const btn = document.getElementById(
+    isDeepSeekForced ? 'btnReOcrSlipDeepSeek' : isProForced ? 'btnReOcrSlipPro' : 'btnReOcrSlip'
+  );
   const imgEl = document.getElementById('inspectorImage');
   const payload = { rotationDeg: currentInspectorRotation };
   if (forceMode) payload.forceMode = forceMode;
+  if (forceProvider) payload.forceProvider = forceProvider;
   if (imgEl && imgEl.src && imgEl.src.startsWith('data:image/')) {
     payload.base64Image = imgEl.src;
   }
 
   if (btn) {
     btn.disabled = true;
-    btn.textContent = isProForced ? '🎯 กำลังอ่านด้วย Pro...' : '⏳ กำลังอ่านลายมือ...';
+    btn.textContent = isDeepSeekForced
+      ? '🐋 กำลังอ่านด้วย DeepSeek...'
+      : isProForced
+        ? '🎯 กำลังอ่านด้วย Pro...'
+        : '⏳ กำลังอ่านลายมือ...';
   }
   try {
     const res = await fetch(`/api/slips/${encodeURIComponent(currentInspectedSlipId)}/reocr`, {
@@ -8610,14 +8618,18 @@ async function reOcrCurrentSlip(forceMode = '') {
     }
     await fetchAppState(appState.currentDrawId);
     showToast(
-      `✅ ${isProForced ? 'อ่านใหม่ด้วย Pro สำเร็จ!' : 'อ่านโพยใหม่สำเร็จ!'} พบ ${data.slip?.totalItems || 0} รายการ (ยอดรวม ${(data.slip?.totalMoney || 0).toLocaleString()} บาท)`
+      `✅ ${isDeepSeekForced ? 'อ่านด้วย DeepSeek สำเร็จ!' : isProForced ? 'อ่านใหม่ด้วย Pro สำเร็จ!' : 'อ่านโพยใหม่สำเร็จ!'} พบ ${data.slip?.totalItems || 0} รายการ (ยอดรวม ${(data.slip?.totalMoney || 0).toLocaleString()} บาท)`
     );
   } catch (err) {
     showToast(`❌ เกิดข้อผิดพลาดในการอ่านโพยใหม่: ${err.message}`);
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = isProForced ? '🎯 อ่านใหม่ด้วย Pro' : '🤖 อ่านโพยนี้ใหม่';
+      btn.textContent = isDeepSeekForced
+        ? '🐋 อ่านด้วย DeepSeek'
+        : isProForced
+          ? '🎯 อ่านใหม่ด้วย Pro'
+          : '🤖 อ่านโพยนี้ใหม่';
     }
   }
 }
@@ -9687,6 +9699,17 @@ function populateSettingsForm() {
       ? s.ocrPipelineMode
       : 'fast_two_stage';
   }
+  if (document.getElementById('settingAiProviderMode')) {
+    document.getElementById('settingAiProviderMode').value = ['gemini_primary', 'deepseek_primary', 'balanced'].includes(s.aiProviderMode)
+      ? s.aiProviderMode
+      : 'gemini_primary';
+  }
+  if (document.getElementById('settingDeepseekModel')) {
+    document.getElementById('settingDeepseekModel').value = s.deepseekModel || 'deepseek-flash';
+  }
+  if (document.getElementById('settingDeepseekBaseUrl')) {
+    document.getElementById('settingDeepseekBaseUrl').value = s.deepseekBaseUrl || 'https://api.deepseek.com/v1';
+  }
   const rawModel = s.geminiModel || 'gemini-3.1-pro-preview';
   document.getElementById('settingGeminiModel').value =
     rawModel === 'gemini-2.5-pro'
@@ -9729,6 +9752,13 @@ function populateSettingsForm() {
       isSaved: Boolean(s.hasGeminiApiKey),
       savedPlaceholder: `บันทึกคีย์ไว้แล้ว (${s.geminiApiKeyMasked}) — พิมพ์ทับเพื่อเปลี่ยนคีย์ใหม่`,
       emptyPlaceholder: 'วางรหัส AIzaSy... ที่นี่'
+    },
+    {
+      inputId: 'settingDeepseekKey',
+      badgeId: 'badgeDeepseekKeyStatus',
+      isSaved: Boolean(s.hasDeepseekApiKey),
+      savedPlaceholder: `บันทึกคีย์ไว้แล้ว (${s.deepseekApiKeyMasked}) — พิมพ์ทับเพื่อเปลี่ยนคีย์ใหม่`,
+      emptyPlaceholder: 'วางรหัส sk-... จาก platform.deepseek.com ที่นี่'
     },
     {
       inputId: 'settingLineToken',
@@ -9774,6 +9804,9 @@ async function saveSettingsFromForm() {
   const payload = {
     ocrPriorityMode: document.getElementById('settingOcrPriorityMode')?.value || 'api_primary',
     ocrPipelineMode: document.getElementById('settingOcrPipelineMode')?.value || 'fast_two_stage',
+    aiProviderMode: document.getElementById('settingAiProviderMode')?.value || 'gemini_primary',
+    deepseekModel: document.getElementById('settingDeepseekModel')?.value || 'deepseek-flash',
+    deepseekBaseUrl: (document.getElementById('settingDeepseekBaseUrl')?.value || 'https://api.deepseek.com/v1').trim(),
     geminiModel: document.getElementById('settingGeminiModel').value,
     permutationMode: document.getElementById('settingPermMode').value,
     checkMultiplesOf11: document.getElementById('settingCheck11').checked,
@@ -9799,6 +9832,9 @@ async function saveSettingsFromForm() {
 
   const newGeminiKey = document.getElementById('settingGeminiKey').value.trim();
   if (isSubmittedRealSecret(newGeminiKey)) payload.geminiApiKey = newGeminiKey;
+
+  const newDeepseekKey = document.getElementById('settingDeepseekKey')?.value?.trim() || '';
+  if (isSubmittedRealSecret(newDeepseekKey)) payload.deepseekApiKey = newDeepseekKey;
 
   const newLineToken = document.getElementById('settingLineToken').value.trim();
   if (isSubmittedRealSecret(newLineToken)) payload.lineChannelAccessToken = newLineToken;

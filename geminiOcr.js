@@ -533,6 +533,93 @@ async function callGeminiVisionWithFallback({ candidates, ...opts }) {
   throw lastErr || new Error('Gemini API call failed');
 }
 
+function sanitizeOpenAiBaseUrl(rawUrl) {
+  const cleaned = String(rawUrl || 'https://api.deepseek.com/v1').trim().replace(/\/+$/, '');
+  if (!/^https:\/\/[a-zA-Z0-9.-]+(?::\d+)?(?:\/[^\s]*)?$/.test(cleaned)) {
+    return 'https://api.deepseek.com/v1';
+  }
+  return cleaned;
+}
+
+async function callDeepSeekVisionAPI({
+  base64Image,
+  mimeType = 'image/jpeg',
+  apiKey,
+  baseUrl = 'https://api.deepseek.com/v1',
+  model = 'deepseek-flash',
+  learnedMemoryPrompt = '',
+  timeoutMs = 50000,
+  hasSavedGeometry = false
+}) {
+  const safeBaseUrl = sanitizeOpenAiBaseUrl(baseUrl);
+  const safeModel = String(model || 'deepseek-flash').trim() || 'deepseek-flash';
+  const safeMime = sanitizeImageMimeType(mimeType);
+  const cleanBase64 = String(base64Image || '').replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
+
+  const userPromptText =
+    'กรุณาตรวจสอบภาพนี้ก่อนว่าเป็นโพยหวยจริง, สลิปโอนเงิน, หรือรูปทั่วไป ' +
+    'หากเป็นโพยหวยให้อ่านทุกคอลัมน์และทุกแถว ส่งหัวคอลัมน์ไว้ใน columns[] ครั้งเดียว (ไม่ต้องซ้ำใน items[]) ' +
+    'แถวปกติไม่ต้องส่ง needsReview/note/box2d/confidence ให้ส่งเฉพาะแถวที่ขีดฆ่าหรือก้ำกึ่ง' +
+    (hasSavedGeometry ? ' (ข้ามพิกัดกรอบตาราง tableQuad/tableMids/colSplits เพราะมีพิกัดเดิมแล้ว)' : '');
+
+  const systemText =
+    LOTTERY_OCR_SYSTEM_PROMPT +
+    learnedMemoryPrompt +
+    '\n\nตอบกลับเป็น JSON object เท่านั้น (ห้ามใส่ข้อความอื่นหรือ markdown) โดยมีโครงสร้างคีย์: ' +
+    '{"isLotterySlip": true/false, "imageCategory": "lottery_slip|bank_transfer_slip|food_or_product|chat_screenshot|other_non_lottery", ' +
+    '"nonLotteryReason": "", "transferSlip": {"amount": 0, "bankName": "", "transferDate": "", "transferTime": "", "refNo": "", "senderName": "", "receiverName": "", "note": ""}, ' +
+    '"rotationNeededDeg": 0, "sheetDate": "", "sheetPage": "1", "rowsPerCol": 30, ' +
+    '"columns": [{"col": 1, "colHeader": "ห.ท.1", "categoryHint": "3_top"}], ' +
+    '"columnSubtotals": [{"col": 1, "writtenTotal": 0}], ' +
+    '"items": [{"col": 1, "row": 1, "numText": "581", "amtText": "11×10"}]}';
+
+  const res = await fetch(`${safeBaseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model: safeModel,
+      temperature: 0.1,
+      max_tokens: 8192,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemText },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: userPromptText },
+            { type: 'image_url', image_url: { url: `data:${safeMime};base64,${cleanBase64}` } }
+          ]
+        }
+      ]
+    }),
+    signal: AbortSignal.timeout(timeoutMs)
+  });
+
+  if (!res.ok) {
+    const errTxt = await res.text().catch(() => '');
+    throw new Error(`DeepSeek API HTTP ${res.status}: ${errTxt.slice(0, 220)}`);
+  }
+
+  const data = await res.json();
+  let rawText = String(data?.choices?.[0]?.message?.content || '').trim();
+  if (!rawText) {
+    throw new Error('DeepSeek API returned empty content');
+  }
+  rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const parsed = JSON.parse(rawText);
+  const rawUsage = data?.usage || {};
+  const usage = {
+    promptTokenCount: Number(rawUsage.prompt_tokens) || 0,
+    candidatesTokenCount: Number(rawUsage.completion_tokens) || 0
+  };
+  return { parsed, usage, modelUsed: safeModel };
+}
+
+let balancedProviderCounter = 0;
+
 function buildValidatedOcrPayload({ parsed, usage = {}, modelUsed, settings, learnedRules, customerName, runnerLayout }) {
   let sheetDate = parsed.sheetDate || '16/11';
   const sheetPage = parsed.sheetPage || '1';
@@ -647,9 +734,10 @@ function buildValidatedOcrPayload({ parsed, usage = {}, modelUsed, settings, lea
 
   const totalInputTokens = usage.promptTokenCount || 0;
   const totalOutputTokens = usage.candidatesTokenCount || 0;
+  const isDeepSeek = /deepseek/i.test(String(modelUsed || ''));
   const isFlash = /flash/i.test(String(modelUsed || ''));
-  const inputCostUSD = (totalInputTokens / 1_000_000) * (isFlash ? 0.3 : 1.25);
-  const outputCostUSD = (totalOutputTokens / 1_000_000) * (isFlash ? 2.5 : 10.0);
+  const inputCostUSD = (totalInputTokens / 1_000_000) * (isDeepSeek ? 0.07 : (isFlash ? 0.3 : 1.25));
+  const outputCostUSD = (totalOutputTokens / 1_000_000) * (isDeepSeek ? 0.28 : (isFlash ? 2.5 : 10.0));
   const estimatedCostTHB = +((inputCostUSD + outputCostUSD) * 34.5).toFixed(4);
 
   if (!isLotterySlip || (imageCategory && imageCategory !== 'lottery_slip')) {
@@ -715,9 +803,17 @@ async function analyzeSlipImage({
   customerName = '',
   runnerLayout = null,
   allowDemoFallback = false,
-  onStageChange = null
+  onStageChange = null,
+  forceProvider = ''
 }) {
   const apiKey = (settings.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
+  const deepseekApiKey = (settings.deepseekApiKey || process.env.DEEPSEEK_API_KEY || '').trim();
+  const deepseekBaseUrl = sanitizeOpenAiBaseUrl(settings.deepseekBaseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com/v1');
+  const deepseekModel = String(settings.deepseekModel || 'deepseek-flash').trim() || 'deepseek-flash';
+  const aiProviderMode = ['gemini_primary', 'deepseek_primary', 'balanced'].includes(settings.aiProviderMode)
+    ? settings.aiProviderMode
+    : 'gemini_primary';
+
   const model = resolveGeminiModel(settings.geminiModel);
   const pipelineMode = ['flash_only', 'fast_two_stage', 'pro_only'].includes(settings.ocrPipelineMode)
     ? settings.ocrPipelineMode
@@ -725,7 +821,60 @@ async function analyzeSlipImage({
   const hasSavedGeometry = Boolean(Array.isArray(runnerLayout?.tableQuad) && runnerLayout.tableQuad.length === 4);
   const learnedMemoryPrompt = buildLearnedMemoryPrompt(learnedRules, customerName) + buildRunnerLayoutPrompt(runnerLayout, customerName);
 
+  const runDeepSeekPass = async (tagLabel = '🐋 DeepSeek Vision') => {
+    if (typeof onStageChange === 'function') {
+      onStageChange({ stage: 'deepseek_reader', label: `${tagLabel} (${deepseekModel})` });
+    }
+    const dsRes = await callDeepSeekVisionAPI({
+      base64Image,
+      mimeType,
+      apiKey: deepseekApiKey,
+      baseUrl: deepseekBaseUrl,
+      model: deepseekModel,
+      learnedMemoryPrompt,
+      timeoutMs: 50000,
+      hasSavedGeometry
+    });
+    const dsPayload = buildValidatedOcrPayload({
+      parsed: dsRes.parsed,
+      usage: dsRes.usage,
+      modelUsed: dsRes.modelUsed,
+      settings,
+      learnedRules,
+      customerName,
+      runnerLayout
+    });
+    return { ...dsPayload, modelUsed: `${dsPayload.rawModelUsed} ${tagLabel}` };
+  };
+
+  if (forceProvider === 'deepseek') {
+    if (!deepseekApiKey) {
+      throw new Error('ยังไม่ได้ตั้งค่า DeepSeek API Key ในหน้าตั้งค่า');
+    }
+    return await runDeepSeekPass('🐋 (DeepSeek)');
+  }
+
+  let pickDeepSeekFirst = false;
+  if (forceProvider !== 'gemini' && deepseekApiKey) {
+    if (!apiKey || aiProviderMode === 'deepseek_primary') {
+      pickDeepSeekFirst = true;
+    } else if (aiProviderMode === 'balanced') {
+      balancedProviderCounter = (balancedProviderCounter + 1) % 2;
+      pickDeepSeekFirst = balancedProviderCounter === 1;
+    }
+  }
+
+  if (pickDeepSeekFirst) {
+    try {
+      return await runDeepSeekPass(aiProviderMode === 'balanced' ? '🐋 (แบ่งคิว DeepSeek)' : '🐋 (DeepSeek หลัก)');
+    } catch (dsErr) {
+      if (!apiKey) throw dsErr;
+      console.warn('DeepSeek OCR failed, falling back to Gemini:', dsErr?.message || dsErr);
+    }
+  }
+
   if (apiKey) {
+    try {
     if (!useFullImage && Array.isArray(columnSlices) && columnSlices.length === 4) {
       let rawItems = [];
       let totalInputTokens = 0;
@@ -876,6 +1025,13 @@ async function analyzeSlipImage({
       customerName,
       runnerLayout
     });
+    } catch (geminiErr) {
+      if (!pickDeepSeekFirst && forceProvider !== 'gemini' && deepseekApiKey) {
+        console.warn('Gemini OCR failed, falling back to DeepSeek:', geminiErr?.message || geminiErr);
+        return await runDeepSeekPass('🐋 (DeepSeek สำรอง)');
+      }
+      throw geminiErr;
+    }
   }
 
   if (!allowDemoFallback) {

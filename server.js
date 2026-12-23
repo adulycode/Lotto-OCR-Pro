@@ -324,6 +324,9 @@ function sanitizeSettings(s = {}) {
   const geminiKey = String(s.geminiApiKey || '').trim();
   const envGeminiKey = String(process.env.GEMINI_API_KEY || '').trim();
   const effectiveGeminiKey = geminiKey || envGeminiKey;
+  const deepseekKey = String(s.deepseekApiKey || '').trim();
+  const envDeepseekKey = String(process.env.DEEPSEEK_API_KEY || '').trim();
+  const effectiveDeepseekKey = deepseekKey || envDeepseekKey;
   const lineToken = String(s.lineChannelAccessToken || '').trim();
   const lineSecret = String(s.lineChannelSecret || '').trim();
 
@@ -332,6 +335,11 @@ function sanitizeSettings(s = {}) {
     ocrPipelineMode: ['flash_only', 'fast_two_stage', 'pro_only'].includes(s.ocrPipelineMode)
       ? s.ocrPipelineMode
       : 'fast_two_stage',
+    aiProviderMode: ['gemini_primary', 'deepseek_primary', 'balanced'].includes(s.aiProviderMode)
+      ? s.aiProviderMode
+      : 'gemini_primary',
+    deepseekBaseUrl: String(s.deepseekBaseUrl || 'https://api.deepseek.com/v1').trim() || 'https://api.deepseek.com/v1',
+    deepseekModel: String(s.deepseekModel || 'deepseek-flash').trim() || 'deepseek-flash',
     geminiModel:
       s.geminiModel === 'gemini-2.5-pro'
         ? 'gemini-3.1-pro-preview'
@@ -354,6 +362,10 @@ function sanitizeSettings(s = {}) {
     hasGeminiApiKey: Boolean(effectiveGeminiKey),
     geminiApiKeyMasked: effectiveGeminiKey
       ? `${effectiveGeminiKey.slice(0, 6)}••••••${effectiveGeminiKey.slice(-4)}`
+      : '',
+    hasDeepseekApiKey: Boolean(effectiveDeepseekKey),
+    deepseekApiKeyMasked: effectiveDeepseekKey
+      ? `${effectiveDeepseekKey.slice(0, 6)}••••••${effectiveDeepseekKey.slice(-4)}`
       : '',
     hasLineToken: Boolean(lineToken),
     hasLineSecret: Boolean(lineSecret)
@@ -1024,24 +1036,26 @@ function isPendingOcrStatus(status) {
 
 function resolveActiveAiEngine(db) {
   const mode = db?.settings?.ocrPriorityMode || 'api_primary';
-  const hasKey = Boolean((db?.settings?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim());
+  const hasGeminiKey = Boolean((db?.settings?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim());
+  const hasDeepseekKey = Boolean((db?.settings?.deepseekApiKey || process.env.DEEPSEEK_API_KEY || '').trim());
   const agOnline = isAntigravityOnline();
   const apiCooling = isGeminiApiQuotaCoolingDown();
+  const hasCloudApi = (hasGeminiKey && !apiCooling) || hasDeepseekKey;
 
   if (mode === 'antigravity_only') {
     return agOnline ? 'antigravity_primary' : 'offline';
   }
   if (mode === 'api_only') {
-    return hasKey && !apiCooling ? 'gemini_api' : 'offline';
+    return hasCloudApi ? 'gemini_api' : 'offline';
   }
   if (mode === 'api_primary') {
-    if (hasKey && !apiCooling) return 'gemini_api';
+    if (hasCloudApi) return 'gemini_api';
     if (agOnline) return 'antigravity_backup';
     return 'offline';
   }
   // auto_hybrid
   if (agOnline) return 'antigravity_primary';
-  if (hasKey && !apiCooling) return 'gemini_api';
+  if (hasCloudApi) return 'gemini_api';
   return 'offline';
 }
 
@@ -5232,6 +5246,16 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.ocrPipelineMode === 'string' && ['flash_only', 'fast_two_stage', 'pro_only'].includes(body.ocrPipelineMode)) {
         s.ocrPipelineMode = body.ocrPipelineMode;
       }
+      if (typeof body.aiProviderMode === 'string' && ['gemini_primary', 'deepseek_primary', 'balanced'].includes(body.aiProviderMode)) {
+        s.aiProviderMode = body.aiProviderMode;
+      }
+      if (typeof body.deepseekBaseUrl === 'string') {
+        const u = body.deepseekBaseUrl.trim().replace(/\/+$/, '');
+        if (/^https:\/\/[a-zA-Z0-9.-]+(?::\d+)?(?:\/[^\s]*)?$/.test(u)) s.deepseekBaseUrl = u;
+      }
+      if (typeof body.deepseekModel === 'string' && /^[a-zA-Z0-9._\/-]{2,80}$/.test(body.deepseekModel.trim())) {
+        s.deepseekModel = body.deepseekModel.trim();
+      }
       if (typeof body.geminiModel === 'string' && /^[a-zA-Z0-9._-]{2,80}$/.test(body.geminiModel.trim())) {
         s.geminiModel = body.geminiModel.trim();
       }
@@ -5276,6 +5300,10 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.geminiApiKey === 'string') {
         const k = body.geminiApiKey.trim();
         if (k && !k.includes('••') && !/^\*+$/.test(k)) s.geminiApiKey = k;
+      }
+      if (typeof body.deepseekApiKey === 'string') {
+        const dk = body.deepseekApiKey.trim();
+        if (dk && !dk.includes('••') && !/^\*+$/.test(dk)) s.deepseekApiKey = dk;
       }
       if (typeof body.lineChannelAccessToken === 'string') {
         const t = body.lineChannelAccessToken.trim();
@@ -5950,13 +5978,18 @@ const server = http.createServer(async (req, res) => {
         typeof body.forceMode === 'string' && ['flash_only', 'fast_two_stage', 'pro_only'].includes(body.forceMode)
           ? body.forceMode
           : '';
+      const forceProvider =
+        typeof body.forceProvider === 'string' && ['deepseek', 'gemini'].includes(body.forceProvider)
+          ? body.forceProvider
+          : '';
       const ocrResult = await analyzeSlipImage({
         base64Image: imgBase64,
         settings: forceMode ? { ...db.settings, ocrPipelineMode: forceMode } : db.settings,
         learnedRules: db.learnedRules || [],
         customerName: slip.customerName,
         runnerLayout: db.runnerLayouts?.[slip.customerName] || null,
-        allowDemoFallback: false
+        allowDemoFallback: false,
+        forceProvider
       });
 
       const items = (ocrResult.items || []).map(it => ({
