@@ -11692,17 +11692,15 @@ function buildDeepSeekUsageCardHtml(data, compact = false) {
   const dashOffset = +(circ * (1 - pct / 100)).toFixed(2);
 
   const statusBadge = isEmpty
-    ? '<span class="badge-50" style="background:var(--danger-soft);color:var(--danger);">🪫 หมดแล้ว — กรุณาเติมเครดิต</span>'
+    ? '<span class="badge-50" style="background:var(--danger-soft);color:var(--danger);">🪫 หมดแล้ว</span>'
     : level === 'low'
       ? '<span class="badge-50">⚠️ ใกล้หมด</span>'
       : '<span class="badge-100">🔋 พร้อมใช้งาน</span>';
 
-  const balText = isEmpty
-    ? '$0.00 (หมด)'
-    : `$${Number(ds.totalUsd || 0).toFixed(2)} USD (~${Number(ds.estimatedThb || 0).toLocaleString()} ฿)`;
+  const pctLabel = isEmpty ? 'หมด (0%)' : `${pct}%`;
 
   return `
-    <div class="ds-ring-wrap" title="DeepSeek คงเหลือ ${balText} (เทียบฐาน $${ds.refUsd || 20})">
+    <div class="ds-ring-wrap" title="ระดับเครดิต DeepSeek คงเหลือ ${pctLabel}">
       <svg class="ds-ring-svg" viewBox="0 0 64 64" aria-hidden="true">
         <circle class="ds-ring-bg" cx="32" cy="32" r="${radius}"></circle>
         <circle class="ds-ring-fg level-${level}" cx="32" cy="32" r="${radius}" stroke-dasharray="${circ}" stroke-dashoffset="${dashOffset}"></circle>
@@ -11713,16 +11711,16 @@ function buildDeepSeekUsageCardHtml(data, compact = false) {
     </div>
     <div class="ds-usage-info">
       <div class="ds-usage-title">
-        <span>🐋 DeepSeek เครดิตคงเหลือ: <strong style="font-family:var(--font-mono);color:${isEmpty ? 'var(--danger)' : 'var(--gold)'};">${escapeHtml(balText)}</strong></span>
+        <span>🐋 DeepSeek เครดิตคงเหลือ: <strong style="font-family:var(--font-mono);color:${isEmpty ? 'var(--danger)' : 'var(--gold)'};">${escapeHtml(pctLabel)}</strong></span>
         ${statusBadge}
       </div>
       <div class="ds-usage-stats">
-        <span>งวดนี้: DeepSeek <strong>${drawU.deepseek?.slips || 0}</strong> ใบ (~${(drawU.deepseek?.costThb || 0).toFixed(2)}฿) • Gemini <strong>${drawU.gemini?.slips || 0}</strong> ใบ (~${(drawU.gemini?.costThb || 0).toFixed(2)}฿)</span>
-        ${!compact ? `<span>• สะสมทั้งหมด: DeepSeek <strong>${allU.deepseek?.slips || 0}</strong> ใบ (${(allU.deepseek?.tokens || 0).toLocaleString()} tok)</span>` : ''}
+        <span>งวดนี้: DeepSeek <strong>${drawU.deepseek?.slips || 0}</strong> ใบ • Gemini <strong>${drawU.gemini?.slips || 0}</strong> ใบ</span>
+        ${!compact ? `<span>• สะสมทั้งหมด: DeepSeek <strong>${allU.deepseek?.slips || 0}</strong> ใบ • Gemini <strong>${allU.gemini?.slips || 0}</strong> ใบ</span>` : ''}
       </div>
     </div>
     <div class="ds-usage-actions">
-      <button type="button" class="btn btn-outline btn-sm" onclick="event.stopPropagation(); fetchAiUsageStats(true)" title="ดึงยอดเงินคงเหลือล่าสุดจาก DeepSeek">🔄 รีเฟรชยอด</button>
+      <button type="button" class="btn btn-outline btn-sm" onclick="event.stopPropagation(); fetchAiUsageStats(true)" title="รีเฟรชสถานะเครดิตล่าสุด">🔄 รีเฟรช</button>
     </div>
   `;
 }
@@ -11749,8 +11747,8 @@ function renderAiUsageWidgets() {
     miniWrap.classList.remove('hidden');
     miniWrap.classList.toggle('is-empty', isEmpty);
     miniWrap.title = isEmpty
-      ? 'DeepSeek เครดิตหมดแล้ว ($0.00) — กรุณาเติมเงิน'
-      : `DeepSeek เครดิตคงเหลือ $${Number(ds.totalUsd || 0).toFixed(2)} (~${Number(ds.estimatedThb || 0).toLocaleString()} ฿ • ${pct}%)`;
+      ? 'DeepSeek เครดิตหมดแล้ว (0%)'
+      : `DeepSeek เครดิตคงเหลือ ${pct}%`;
     const fillEl = document.getElementById('dsMiniBatteryFill');
     const pctEl = document.getElementById('dsMiniBatteryPct');
     if (fillEl) {
