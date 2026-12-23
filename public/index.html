@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261223_140" />
+  <link rel="stylesheet" href="/styles.css?v=20261223_141" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -212,13 +212,21 @@
                   <div id="lineQuotaFill" class="line-quota-fill level-ok" style="width:100%;"></div>
                 </div>
               </div>
-              <div id="dsQuotaGaugeWrap" class="ds-battery-mini hidden" title="แบตเตอรี่เครดิต DeepSeek API คงเหลือ (คลิกดูรายละเอียด)">
+              <div id="dsQuotaGaugeWrap" class="ds-battery-mini hidden" title="แบตเตอรี่เครดิต DeepSeek คงเหลือ (คลิกดูรายละเอียด)">
                 <span class="ds-battery-tag">DS</span>
                 <div class="ds-battery-shell">
                   <div id="dsMiniBatteryFill" class="ds-battery-fill level-high" style="width:100%;"></div>
                 </div>
                 <span class="ds-battery-cap" aria-hidden="true"></span>
                 <span id="dsMiniBatteryPct" class="ds-battery-pct">100%</span>
+              </div>
+              <div id="gmQuotaGaugeWrap" class="ds-battery-mini hidden" title="แบตเตอรี่เครดิต Gemini คงเหลือ (คลิกดูรายละเอียด)">
+                <span class="ds-battery-tag">GM</span>
+                <div class="ds-battery-shell">
+                  <div id="gmMiniBatteryFill" class="ds-battery-fill level-mid" style="width:100%;"></div>
+                </div>
+                <span class="ds-battery-cap" aria-hidden="true"></span>
+                <span id="gmMiniBatteryPct" class="ds-battery-pct">100%</span>
               </div>
             </div>
           </div>
@@ -1389,6 +1397,17 @@
                 <small class="text-muted">หากใช้งานไม่เกิน 100 ใบ/เดือน สามารถใช้โควต้าฟรีจาก aistudio.google.com หรือมีค่าใช้จ่ายเพียง ~15–25 บาท/เดือน</small>
               </div>
 
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label>🔋 เครดิต Gemini คงเหลือล่าสุด (สำหรับคำนวณ % แบตเตอรี่ GM):</label>
+                  <input type="number" id="settingGeminiCreditBaseline" class="input" min="0" step="0.01" placeholder="เช่น 365.35" />
+                </div>
+                <div class="form-group">
+                  <label>ฐานเครดิตเต็ม 100% ของ Gemini:</label>
+                  <input type="number" id="settingGeminiCreditRef" class="input" min="1" step="1" value="1000" placeholder="เช่น 1000" />
+                </div>
+              </div>
+
               <hr class="divider" style="margin:16px 0;border-color:var(--border);" />
               <h4 style="margin-bottom:10px;color:var(--info);">🐋 DeepSeek Vision API (ร่วมงาน / สำรอง / แบ่งคิวกับ Gemini)</h4>
 
@@ -2517,6 +2536,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261223_140"></script>
+  <script src="/app.js?v=20261223_141"></script>
 </body>
 </html>

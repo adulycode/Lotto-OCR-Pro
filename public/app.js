@@ -9717,6 +9717,12 @@ function populateSettingsForm() {
   if (document.getElementById('settingDeepseekBaseUrl')) {
     document.getElementById('settingDeepseekBaseUrl').value = s.deepseekBaseUrl || 'https://api.deepseek.com/v1';
   }
+  if (document.getElementById('settingGeminiCreditBaseline')) {
+    document.getElementById('settingGeminiCreditBaseline').value = s.geminiCreditBaselineThb > 0 ? s.geminiCreditBaselineThb : '';
+  }
+  if (document.getElementById('settingGeminiCreditRef')) {
+    document.getElementById('settingGeminiCreditRef').value = s.geminiCreditRefThb || 1000;
+  }
   const rawModel = s.geminiModel || 'gemini-3.1-pro-preview';
   document.getElementById('settingGeminiModel').value =
     rawModel === 'gemini-2.5-pro'
@@ -9814,6 +9820,7 @@ async function saveSettingsFromForm() {
     aiProviderMode: document.getElementById('settingAiProviderMode')?.value || 'gemini_primary',
     deepseekModel: document.getElementById('settingDeepseekModel')?.value || 'deepseek-flash',
     deepseekBaseUrl: (document.getElementById('settingDeepseekBaseUrl')?.value || 'https://api.deepseek.com/v1').trim(),
+    geminiCreditRefThb: Number(document.getElementById('settingGeminiCreditRef')?.value) || 1000,
     geminiModel: document.getElementById('settingGeminiModel').value,
     permutationMode: document.getElementById('settingPermMode').value,
     checkMultiplesOf11: document.getElementById('settingCheck11').checked,
@@ -9842,6 +9849,9 @@ async function saveSettingsFromForm() {
 
   const newDeepseekKey = document.getElementById('settingDeepseekKey')?.value?.trim() || '';
   if (isSubmittedRealSecret(newDeepseekKey)) payload.deepseekApiKey = newDeepseekKey;
+
+  const gmBaseStr = document.getElementById('settingGeminiCreditBaseline')?.value?.trim() || '';
+  if (gmBaseStr !== '') payload.geminiCreditBaselineThb = Number(gmBaseStr);
 
   const newLineToken = document.getElementById('settingLineToken').value.trim();
   if (isSubmittedRealSecret(newLineToken)) payload.lineChannelAccessToken = newLineToken;
@@ -11655,6 +11665,7 @@ let aiUsageLastFetchAt = 0;
 async function fetchAiUsageStats(forceRefresh = false) {
   if (!currentUser || currentUser.role !== 'admin') {
     document.getElementById('dsQuotaGaugeWrap')?.classList.add('hidden');
+    document.getElementById('gmQuotaGaugeWrap')?.classList.add('hidden');
     document.getElementById('aiQueueDsUsageCard')?.classList.add('hidden');
     document.getElementById('settingsDsUsageCard')?.classList.add('hidden');
     return;
@@ -11678,41 +11689,57 @@ async function fetchAiUsageStats(forceRefresh = false) {
   } catch {}
 }
 
-function buildDeepSeekUsageCardHtml(data, compact = false) {
-  const ds = data?.deepseek || {};
-  const drawU = data?.currentDrawUsage || {};
-  const allU = data?.allTimeUsage || {};
-  if (!ds.configured) return '';
-
-  const isEmpty = ds.level === 'empty' || !ds.isAvailable || ds.totalUsd <= 0;
-  const pct = isEmpty ? 0 : Math.max(1, Math.min(100, Number(ds.pct) || 0));
-  const level = isEmpty ? 'empty' : (ds.level || 'high');
+function buildSingleRingHtml(label, gaugeObj) {
+  const isEmpty = gaugeObj.level === 'empty' || !gaugeObj.isAvailable || Number(gaugeObj.pct) <= 0;
+  const pct = isEmpty ? 0 : Math.max(1, Math.min(100, Number(gaugeObj.pct) || 0));
+  const level = isEmpty ? 'empty' : (gaugeObj.level || 'high');
   const radius = 26;
   const circ = +(2 * Math.PI * radius).toFixed(2);
   const dashOffset = +(circ * (1 - pct / 100)).toFixed(2);
+  return `
+    <div style="display:flex;flex-direction:column;align-items:center;gap:2px;">
+      <div class="ds-ring-wrap" title="${escapeHtml(label)} คงเหลือ ${isEmpty ? 'หมด (0%)' : `${pct}%`}">
+        <svg class="ds-ring-svg" viewBox="0 0 64 64" aria-hidden="true">
+          <circle class="ds-ring-bg" cx="32" cy="32" r="${radius}"></circle>
+          <circle class="ds-ring-fg level-${level}" cx="32" cy="32" r="${radius}" stroke-dasharray="${circ}" stroke-dashoffset="${dashOffset}"></circle>
+        </svg>
+        <div class="ds-ring-text ${isEmpty ? 'is-empty' : ''}">
+          <span>${isEmpty ? 'หมด' : `${pct}%`}</span>
+        </div>
+      </div>
+      <span style="font-size:10.5px;font-weight:700;color:var(--text-muted);">${escapeHtml(label)}</span>
+    </div>`;
+}
 
-  const statusBadge = isEmpty
-    ? '<span class="badge-50" style="background:var(--danger-soft);color:var(--danger);">🪫 หมดแล้ว</span>'
-    : level === 'low'
-      ? '<span class="badge-50">⚠️ ใกล้หมด</span>'
-      : '<span class="badge-100">🔋 พร้อมใช้งาน</span>';
+function buildDeepSeekUsageCardHtml(data, compact = false) {
+  const ds = data?.deepseek || {};
+  const gm = data?.gemini || {};
+  const drawU = data?.currentDrawUsage || {};
+  const allU = data?.allTimeUsage || {};
+  if (!ds.configured && !gm.configured) return '';
 
-  const pctLabel = isEmpty ? 'หมด (0%)' : `${pct}%`;
+  const ringsHtml = [
+    ds.configured ? buildSingleRingHtml('DeepSeek', ds) : '',
+    gm.configured ? buildSingleRingHtml('Gemini', gm) : ''
+  ].filter(Boolean).join('');
+
+  const statusParts = [];
+  if (ds.configured) {
+    const dsEmpty = ds.level === 'empty' || !ds.isAvailable || ds.totalUsd <= 0;
+    statusParts.push(`🐋 DeepSeek: <strong style="font-family:var(--font-mono);color:${dsEmpty ? 'var(--danger)' : 'var(--gold)'};">${dsEmpty ? 'หมด' : `${ds.pct}%`}</strong>`);
+  }
+  if (gm.configured) {
+    const gmEmpty = gm.level === 'empty' || !gm.isAvailable || gm.pct <= 0;
+    statusParts.push(`✨ Gemini: <strong style="font-family:var(--font-mono);color:${gmEmpty ? 'var(--danger)' : 'var(--info)'};">${gmEmpty ? 'หมด' : `${gm.pct}%`}</strong>`);
+  }
 
   return `
-    <div class="ds-ring-wrap" title="ระดับเครดิต DeepSeek คงเหลือ ${pctLabel}">
-      <svg class="ds-ring-svg" viewBox="0 0 64 64" aria-hidden="true">
-        <circle class="ds-ring-bg" cx="32" cy="32" r="${radius}"></circle>
-        <circle class="ds-ring-fg level-${level}" cx="32" cy="32" r="${radius}" stroke-dasharray="${circ}" stroke-dashoffset="${dashOffset}"></circle>
-      </svg>
-      <div class="ds-ring-text ${isEmpty ? 'is-empty' : ''}">
-        <span>${isEmpty ? 'หมด' : `${pct}%`}</span>
-      </div>
+    <div style="display:flex;align-items:center;gap:12px;flex-shrink:0;">
+      ${ringsHtml}
     </div>
     <div class="ds-usage-info">
       <div class="ds-usage-title">
-        <span>🐋 DeepSeek เครดิตคงเหลือ: <strong style="font-family:var(--font-mono);color:${isEmpty ? 'var(--danger)' : 'var(--gold)'};">${escapeHtml(pctLabel)}</strong></span>
-        ${statusBadge}
+        <span>🔋 เครดิต AI คงเหลือ — ${statusParts.join(' • ')}</span>
       </div>
       <div class="ds-usage-stats">
         <span>งวดนี้: DeepSeek <strong>${drawU.deepseek?.slips || 0}</strong> ใบ • Gemini <strong>${drawU.gemini?.slips || 0}</strong> ใบ</span>
@@ -11725,40 +11752,47 @@ function buildDeepSeekUsageCardHtml(data, compact = false) {
   `;
 }
 
+function renderMiniBatteryBar(wrapId, fillId, pctId, labelName, gaugeObj) {
+  const wrap = document.getElementById(wrapId);
+  if (!wrap) return;
+  if (!gaugeObj?.configured) {
+    wrap.classList.add('hidden');
+    return;
+  }
+  const isEmpty = gaugeObj.level === 'empty' || !gaugeObj.isAvailable || Number(gaugeObj.pct) <= 0;
+  const pct = isEmpty ? 0 : Math.max(1, Math.min(100, Number(gaugeObj.pct) || 0));
+  const level = isEmpty ? 'empty' : (gaugeObj.level || 'high');
+  wrap.classList.remove('hidden');
+  wrap.classList.toggle('is-empty', isEmpty);
+  wrap.title = isEmpty ? `${labelName} เครดิตหมดแล้ว (0%)` : `${labelName} เครดิตคงเหลือ ${pct}%`;
+  const fillEl = document.getElementById(fillId);
+  const pctEl = document.getElementById(pctId);
+  if (fillEl) {
+    fillEl.className = `ds-battery-fill level-${level}`;
+    fillEl.style.width = `${pct}%`;
+  }
+  if (pctEl) {
+    pctEl.textContent = isEmpty ? 'หมด' : `${pct}%`;
+  }
+}
+
 function renderAiUsageWidgets() {
   const data = aiUsageStatsCache;
   const ds = data?.deepseek;
-  const miniWrap = document.getElementById('dsQuotaGaugeWrap');
+  const gm = data?.gemini;
   const queueCard = document.getElementById('aiQueueDsUsageCard');
   const settingsCard = document.getElementById('settingsDsUsageCard');
 
-  if (!data || !ds?.configured || currentUser?.role !== 'admin') {
-    miniWrap?.classList.add('hidden');
+  if (!data || (!ds?.configured && !gm?.configured) || currentUser?.role !== 'admin') {
+    document.getElementById('dsQuotaGaugeWrap')?.classList.add('hidden');
+    document.getElementById('gmQuotaGaugeWrap')?.classList.add('hidden');
     queueCard?.classList.add('hidden');
     settingsCard?.classList.add('hidden');
     return;
   }
 
-  const isEmpty = ds.level === 'empty' || !ds.isAvailable || ds.totalUsd <= 0;
-  const pct = isEmpty ? 0 : Math.max(1, Math.min(100, Number(ds.pct) || 0));
-  const level = isEmpty ? 'empty' : (ds.level || 'high');
-
-  if (miniWrap) {
-    miniWrap.classList.remove('hidden');
-    miniWrap.classList.toggle('is-empty', isEmpty);
-    miniWrap.title = isEmpty
-      ? 'DeepSeek เครดิตหมดแล้ว (0%)'
-      : `DeepSeek เครดิตคงเหลือ ${pct}%`;
-    const fillEl = document.getElementById('dsMiniBatteryFill');
-    const pctEl = document.getElementById('dsMiniBatteryPct');
-    if (fillEl) {
-      fillEl.className = `ds-battery-fill level-${level}`;
-      fillEl.style.width = `${pct}%`;
-    }
-    if (pctEl) {
-      pctEl.textContent = isEmpty ? 'หมด' : `${pct}%`;
-    }
-  }
+  renderMiniBatteryBar('dsQuotaGaugeWrap', 'dsMiniBatteryFill', 'dsMiniBatteryPct', 'DeepSeek', ds);
+  renderMiniBatteryBar('gmQuotaGaugeWrap', 'gmMiniBatteryFill', 'gmMiniBatteryPct', 'Gemini', gm);
 
   if (queueCard) {
     queueCard.classList.remove('hidden');

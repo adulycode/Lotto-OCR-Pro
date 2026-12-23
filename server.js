@@ -367,6 +367,8 @@ function sanitizeSettings(s = {}) {
     deepseekApiKeyMasked: effectiveDeepseekKey
       ? `${effectiveDeepseekKey.slice(0, 6)}••••••${effectiveDeepseekKey.slice(-4)}`
       : '',
+    geminiCreditBaselineThb: Number.isFinite(Number(s.geminiCreditBaselineThb)) ? Number(s.geminiCreditBaselineThb) : 0,
+    geminiCreditRefThb: Number.isFinite(Number(s.geminiCreditRefThb)) && Number(s.geminiCreditRefThb) > 0 ? Number(s.geminiCreditRefThb) : 1000,
     hasLineToken: Boolean(lineToken),
     hasLineSecret: Boolean(lineSecret)
   };
@@ -1116,6 +1118,32 @@ async function fetchDeepSeekBalanceCached(db, forceRefresh = false) {
     }
     return { configured: true, isAvailable: false, totalUsd: 0, toppedUpUsd: 0, refUsd: 20, pct: 0, level: 'error', error: err.message, estimatedThb: 0 };
   }
+}
+
+function computeGeminiCreditGauge(db) {
+  const s = db?.settings || {};
+  const hasKey = Boolean((s.geminiApiKey || process.env.GEMINI_API_KEY || '').trim());
+  const baseline = Number(s.geminiCreditBaselineThb);
+  const configured = hasKey && Number.isFinite(baseline) && baseline >= 0 && s.geminiCreditBaselineAt;
+  if (!configured) {
+    return { configured: false, isAvailable: hasKey, pct: 0, level: 'unconfigured' };
+  }
+  const refThb = Math.max(1, Number(s.geminiCreditRefThb) || 1000, baseline);
+  const spent = Math.max(0, Number(s.geminiSpentSinceBaselineThb) || 0);
+  const remaining = Math.max(0, Math.round((baseline - spent) * 100) / 100);
+  const isAvailable = remaining > 0.01 && !isGeminiApiQuotaCoolingDown();
+  const pct = isAvailable ? Math.min(100, Math.max(1, Math.round((remaining / refThb) * 100))) : 0;
+  const level = !isAvailable ? 'empty' : (pct <= 15 ? 'low' : pct <= 45 ? 'mid' : 'high');
+  return { configured: true, isAvailable, pct, level };
+}
+
+function recordGeminiUsageDeduction(db, ocrResult) {
+  if (!db?.settings || !ocrResult) return;
+  const m = String(ocrResult.modelUsed || '').toLowerCase();
+  if (!/gemini/.test(m)) return;
+  const cost = Number(ocrResult.usage?.estimatedCostTHB) || 0;
+  if (cost <= 0) return;
+  db.settings.geminiSpentSinceBaselineThb = Math.round(((Number(db.settings.geminiSpentSinceBaselineThb) || 0) + cost) * 10000) / 10000;
 }
 
 // API: Live AI Credit Battery & Usage Stats (Admin only)
@@ -2417,6 +2445,7 @@ async function processBackgroundGeminiOcrTask({ slipId, imageAbsPath }) {
       targetSlip.totalItems = items.filter(i => !i.isEmpty).length;
       targetSlip.totalMoney = totalMoney;
       targetSlip.reviewCount = reviewCount;
+      recordGeminiUsageDeduction(latestDb, ocrResult);
 
       appendAuditLog(
         latestDb,
@@ -4042,6 +4071,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         deepseek: deepseekBalance,
+        gemini: computeGeminiCreditGauge(db),
         currentDrawUsage: summarizeSlips(drawSlips),
         allTimeUsage: summarizeSlips(allSlips)
       });
@@ -5367,6 +5397,23 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.deepseekModel === 'string' && /^[a-zA-Z0-9._\/-]{2,80}$/.test(body.deepseekModel.trim())) {
         s.deepseekModel = body.deepseekModel.trim();
       }
+      if (body.geminiCreditRefThb !== undefined) {
+        const refV = Number(body.geminiCreditRefThb);
+        if (Number.isFinite(refV) && refV >= 1 && refV <= 1000000) {
+          s.geminiCreditRefThb = Math.round(refV * 100) / 100;
+        }
+      }
+      if (body.geminiCreditBaselineThb !== undefined && body.geminiCreditBaselineThb !== '' && body.geminiCreditBaselineThb !== null) {
+        const baseV = Number(body.geminiCreditBaselineThb);
+        if (Number.isFinite(baseV) && baseV >= 0 && baseV <= 1000000) {
+          const roundedBase = Math.round(baseV * 100) / 100;
+          if (roundedBase !== Number(s.geminiCreditBaselineThb) || !s.geminiCreditBaselineAt) {
+            s.geminiCreditBaselineThb = roundedBase;
+            s.geminiCreditBaselineAt = new Date().toISOString();
+            s.geminiSpentSinceBaselineThb = 0;
+          }
+        }
+      }
       if (typeof body.geminiModel === 'string' && /^[a-zA-Z0-9._-]{2,80}$/.test(body.geminiModel.trim())) {
         s.geminiModel = body.geminiModel.trim();
       }
@@ -6119,6 +6166,7 @@ const server = http.createServer(async (req, res) => {
       slip.totalItems = items.filter(i => !i.isEmpty).length;
       slip.totalMoney = items.reduce((s, i) => s + (i.rowTotalMoney || 0), 0);
       slip.reviewCount = items.filter(i => i.needsReview).length;
+      recordGeminiUsageDeduction(db, ocrResult);
       if (ocrResult.tableBox && !slip.isFlattened) slip.tableBox = ocrResult.tableBox;
       if (ocrResult.tableQuad && !slip.isFlattened) slip.tableQuad = ocrResult.tableQuad;
       if (ocrResult.tableMids && !slip.isFlattened) slip.tableMids = ocrResult.tableMids;
@@ -6212,6 +6260,7 @@ const server = http.createServer(async (req, res) => {
       slip.totalItems = items.length;
       slip.totalMoney = items.reduce((s, i) => s + (i.rowTotalMoney || 0), 0);
       slip.reviewCount = items.filter(i => i.needsReview).length;
+      recordGeminiUsageDeduction(db, ocrResult);
       slip.humanApproved = false;
       slip.approvedBy = null;
       slip.approvedAt = null;
