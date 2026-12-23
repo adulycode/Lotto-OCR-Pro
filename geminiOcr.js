@@ -810,7 +810,7 @@ async function analyzeSlipImage({
   const deepseekApiKey = (settings.deepseekApiKey || process.env.DEEPSEEK_API_KEY || '').trim();
   const deepseekBaseUrl = sanitizeOpenAiBaseUrl(settings.deepseekBaseUrl || process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com/v1');
   const deepseekModel = String(settings.deepseekModel || 'deepseek-flash').trim() || 'deepseek-flash';
-  const aiProviderMode = ['gemini_primary', 'deepseek_primary', 'balanced'].includes(settings.aiProviderMode)
+  const aiProviderMode = ['gemini_primary', 'deepseek_primary', 'deepseek_to_gemini', 'balanced'].includes(settings.aiProviderMode)
     ? settings.aiProviderMode
     : 'gemini_primary';
 
@@ -852,6 +852,69 @@ async function analyzeSlipImage({
       throw new Error('ยังไม่ได้ตั้งค่า DeepSeek API Key ในหน้าตั้งค่า');
     }
     return await runDeepSeekPass('🐋 (DeepSeek)');
+  }
+
+  // Hybrid 2-Stage: DeepSeek (Stage 1 cheap/fast) -> Gemini Pro (Stage 2 reviewer on mismatch/warnings)
+  if (forceProvider !== 'gemini' && aiProviderMode === 'deepseek_to_gemini' && deepseekApiKey) {
+    try {
+      const dsStage1 = await runDeepSeekPass('🐋 (ด่าน 1 DeepSeek)');
+      if (!dsStage1.isLotterySlip || (dsStage1.imageCategory && dsStage1.imageCategory !== 'lottery_slip')) {
+        return dsStage1;
+      }
+      const needsGeminiReview =
+        dsStage1.items.length === 0 ||
+        dsStage1.subtotalMismatchCount > 0 ||
+        dsStage1.reviewCount >= 3 ||
+        dsStage1.lowConfidenceCount >= 3;
+
+      if (!needsGeminiReview || !apiKey) {
+        return { ...dsStage1, modelUsed: `${dsStage1.rawModelUsed} 🐋 (ด่าน 1 ผ่าน)` };
+      }
+
+      if (typeof onStageChange === 'function') {
+        onStageChange({ stage: 'deep_reviewer', label: '🎯 ด่าน 2: Gemini Pro ตรวจซ้ำ' });
+      }
+      const preferredPro = /flash/i.test(model) ? 'gemini-3.1-pro-preview' : model;
+      try {
+        const proRes = await callGeminiVisionWithFallback({
+          candidates: [preferredPro, 'gemini-2.5-pro'],
+          base64Image,
+          mimeType,
+          apiKey,
+          learnedMemoryPrompt,
+          thinkingLevel: 'low',
+          timeoutMs: 52000,
+          hasSavedGeometry
+        });
+        const stage2 = buildValidatedOcrPayload({
+          parsed: proRes.parsed,
+          usage: proRes.usage,
+          modelUsed: proRes.modelUsed,
+          settings,
+          learnedRules,
+          customerName,
+          runnerLayout
+        });
+        const mergedUsage = {
+          inputTokens: (dsStage1.usage?.inputTokens || 0) + (stage2.usage?.inputTokens || 0),
+          outputTokens: (dsStage1.usage?.outputTokens || 0) + (stage2.usage?.outputTokens || 0),
+          estimatedCostTHB: +((dsStage1.usage?.estimatedCostTHB || 0) + (stage2.usage?.estimatedCostTHB || 0)).toFixed(4)
+        };
+        if ((stage2.isLotterySlip && stage2.items.length > 0) || (!stage2.isLotterySlip && dsStage1.items.length === 0)) {
+          return {
+            ...stage2,
+            modelUsed: `${stage2.rawModelUsed} 🎯 (ด่าน 2 Gemini ตรวจซ้ำ)`,
+            usage: mergedUsage
+          };
+        }
+        return { ...dsStage1, usage: mergedUsage };
+      } catch {
+        return { ...dsStage1, modelUsed: `${dsStage1.rawModelUsed} 🐋 (ด่าน 1 — Gemini ช้า/ข้าม)` };
+      }
+    } catch (dsErr) {
+      if (!apiKey) throw dsErr;
+      console.warn('DeepSeek Stage 1 failed, falling back to Gemini:', dsErr?.message || dsErr);
+    }
   }
 
   let pickDeepSeekFirst = false;

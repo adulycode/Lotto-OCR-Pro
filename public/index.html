@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261223_137" />
+  <link rel="stylesheet" href="/styles.css?v=20261223_138" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -1385,7 +1385,8 @@
               <div class="form-group">
                 <label>โหมดการทำงานร่วมกันระหว่าง Gemini และ DeepSeek (Multi-AI Provider Mode):</label>
                 <select id="settingAiProviderMode" class="input">
-                  <option value="gemini_primary">✨ Gemini เป็นหลัก ➔ ถ้า Gemini เต็ม/ขัดข้อง สลับใช้ DeepSeek อัตโนมัติ (แนะนำ)</option>
+                  <option value="deepseek_to_gemini">🐋➔🎯 DeepSeek ด่าน 1 อ่านก่อน ➔ Gemini Pro ตรวจซ้ำเฉพาะใบยอดไม่ตรง/ติดเตือน (ประหยัด + แม่นยำ)</option>
+                  <option value="gemini_primary">✨ Gemini เป็นหลัก ➔ ถ้า Gemini เต็ม/ขัดข้อง สลับใช้ DeepSeek อัตโนมัติ</option>
                   <option value="deepseek_primary">🐋 DeepSeek เป็นหลัก (ประหยัดค่า API สูงสุด) ➔ ถ้าขัดข้องสลับใช้ Gemini</option>
                   <option value="balanced">⚡ ช่วยกันแบ่งคิวอ่านพร้อมกัน (Gemini + DeepSeek สลับ 50/50)</option>
                 </select>
@@ -2505,6 +2506,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261223_137"></script>
+  <script src="/app.js?v=20261223_138"></script>
 </body>
 </html>

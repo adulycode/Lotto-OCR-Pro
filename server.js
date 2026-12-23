@@ -335,7 +335,7 @@ function sanitizeSettings(s = {}) {
     ocrPipelineMode: ['flash_only', 'fast_two_stage', 'pro_only'].includes(s.ocrPipelineMode)
       ? s.ocrPipelineMode
       : 'fast_two_stage',
-    aiProviderMode: ['gemini_primary', 'deepseek_primary', 'balanced'].includes(s.aiProviderMode)
+    aiProviderMode: ['gemini_primary', 'deepseek_to_gemini', 'deepseek_primary', 'balanced'].includes(s.aiProviderMode)
       ? s.aiProviderMode
       : 'gemini_primary',
     deepseekBaseUrl: String(s.deepseekBaseUrl || 'https://api.deepseek.com/v1').trim() || 'https://api.deepseek.com/v1',
@@ -5246,7 +5246,7 @@ const server = http.createServer(async (req, res) => {
       if (typeof body.ocrPipelineMode === 'string' && ['flash_only', 'fast_two_stage', 'pro_only'].includes(body.ocrPipelineMode)) {
         s.ocrPipelineMode = body.ocrPipelineMode;
       }
-      if (typeof body.aiProviderMode === 'string' && ['gemini_primary', 'deepseek_primary', 'balanced'].includes(body.aiProviderMode)) {
+      if (typeof body.aiProviderMode === 'string' && ['gemini_primary', 'deepseek_to_gemini', 'deepseek_primary', 'balanced'].includes(body.aiProviderMode)) {
         s.aiProviderMode = body.aiProviderMode;
       }
       if (typeof body.deepseekBaseUrl === 'string') {

@@ -9700,7 +9700,7 @@ function populateSettingsForm() {
       : 'fast_two_stage';
   }
   if (document.getElementById('settingAiProviderMode')) {
-    document.getElementById('settingAiProviderMode').value = ['gemini_primary', 'deepseek_primary', 'balanced'].includes(s.aiProviderMode)
+    document.getElementById('settingAiProviderMode').value = ['gemini_primary', 'deepseek_to_gemini', 'deepseek_primary', 'balanced'].includes(s.aiProviderMode)
       ? s.aiProviderMode
       : 'gemini_primary';
   }
