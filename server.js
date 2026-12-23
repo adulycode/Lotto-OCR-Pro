@@ -5195,20 +5195,46 @@ const server = http.createServer(async (req, res) => {
       } catch {}
 
       const cutoffDate = addDaysIsoDate(getBangkokDateIso(), -60);
-      const archivableDraws = (db.draws || [])
-        .filter(d => d && d.id !== db.currentDrawId && /^\d{4}-\d{2}-\d{2}$/.test(String(d.drawDate || '')) && d.drawDate < cutoffDate)
+      const drawStorageList = (db.draws || [])
+        .filter(Boolean)
         .map(d => {
-          const drawSlips = (db.slips || []).filter(
-            s => s.drawId === d.id && typeof s.imageUrl === 'string' && s.imageUrl.startsWith('/uploads/')
+          const drawSlips = (db.slips || []).filter(s => s.drawId === d.id);
+          const imageSlips = drawSlips.filter(
+            s => typeof s.imageUrl === 'string' && s.imageUrl.startsWith('/uploads/')
           );
+          const seenFiles = new Set();
+          let imageBytes = 0;
+          for (const sl of imageSlips) {
+            const base = path.basename(sl.imageUrl.split('?')[0]);
+            if (!base || seenFiles.has(base)) continue;
+            seenFiles.add(base);
+            try {
+              const fp = path.join(UPLOADS_DIR, base);
+              if (fp.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(fp)) {
+                imageBytes += fs.statSync(fp).size;
+              }
+            } catch {}
+          }
           return {
             id: d.id,
-            title: d.title,
-            drawDate: d.drawDate,
-            imageSlipsCount: drawSlips.length
+            title: d.title || d.drawDate || d.id,
+            drawDate: d.drawDate || '',
+            isCurrent: d.id === db.currentDrawId,
+            slipsCount: drawSlips.length,
+            imageSlipsCount: imageSlips.length,
+            imageBytes
           };
         })
-        .filter(d => d.imageSlipsCount > 0);
+        .sort((a, b) => String(b.drawDate || '').localeCompare(String(a.drawDate || '')));
+
+      const archivableDraws = drawStorageList
+        .filter(d => !d.isCurrent && /^\d{4}-\d{2}-\d{2}$/.test(String(d.drawDate || '')) && d.drawDate < cutoffDate && d.imageSlipsCount > 0)
+        .map(d => ({
+          id: d.id,
+          title: d.title,
+          drawDate: d.drawDate,
+          imageSlipsCount: d.imageSlipsCount
+        }));
 
       return sendJson(res, 200, {
         ok: true,
@@ -5221,6 +5247,7 @@ const server = http.createServer(async (req, res) => {
         orphanCount,
         orphanBytes,
         archivableDraws,
+        drawStorageList,
         security: {
           maxIpAttempts: MAX_LOGIN_ATTEMPTS,
           maxAccountAttempts: MAX_ACCOUNT_LOGIN_ATTEMPTS,
@@ -5345,6 +5372,96 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, {
         ok: true,
         archivedDrawsCount: touchedDraws.size,
+        archivedSlipsCount,
+        freedFiles,
+        freedBytes,
+        backupFile
+      });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/admin/storage/archive-draw') {
+      if (!requireAdmin(req, res)) return;
+      const body = await parseJsonBody(req, SMALL_JSON_LIMIT);
+      const targetDrawId = String(body.drawId || '').trim();
+      if (!targetDrawId) {
+        return sendJson(res, 400, { error: 'กรุณาระบุงวดที่ต้องการล้างไฟล์รูปโพย' });
+      }
+      const db = loadDb();
+      const targetDraw = (db.draws || []).find(d => d && d.id === targetDrawId);
+      if (!targetDraw) {
+        return sendJson(res, 404, { error: 'ไม่พบงวดที่ระบุ' });
+      }
+      if (targetDraw.id === db.currentDrawId) {
+        return sendJson(res, 400, { error: 'ไม่สามารถล้างรูปโพยของงวดปัจจุบันที่กำลังใช้งานอยู่ได้' });
+      }
+
+      const backupsDir = path.join(DATA_DIR, 'backups');
+      if (!fs.existsSync(backupsDir)) fs.mkdirSync(backupsDir, { recursive: true });
+      const backupFile = `db-pre-archive-draw-${Date.now()}.json`;
+      if (fs.existsSync(DB_FILE)) {
+        fs.copyFileSync(DB_FILE, path.join(backupsDir, backupFile));
+      }
+
+      const keepRefs = new Set();
+      const keepUrl = u => {
+        const s = String(u || '').trim();
+        if (s.startsWith('/uploads/')) keepRefs.add(path.basename(s.split('?')[0]));
+      };
+      for (const pay of db.payments || []) keepUrl(pay?.imageUrl);
+      for (const u of db.users || []) keepUrl(u?.avatarUrl);
+      for (const dr of db.draws || []) {
+        for (const att of dr?.restrictedAttachments || []) keepUrl(att?.imageUrl);
+      }
+      for (const sl of db.slips || []) {
+        if (sl.drawId !== targetDrawId) keepUrl(sl?.imageUrl);
+      }
+
+      let archivedSlipsCount = 0;
+      let freedFiles = 0;
+      let freedBytes = 0;
+
+      for (const sl of db.slips || []) {
+        if (sl.drawId !== targetDrawId) continue;
+        if (typeof sl.imageUrl === 'string' && sl.imageUrl.startsWith('/uploads/')) {
+          const base = path.basename(sl.imageUrl.split('?')[0]);
+          if (base && !keepRefs.has(base)) {
+            const fullPath = path.join(UPLOADS_DIR, base);
+            if (fullPath.startsWith(UPLOADS_DIR + path.sep) && fs.existsSync(fullPath)) {
+              try {
+                const sz = fs.statSync(fullPath).size;
+                fs.unlinkSync(fullPath);
+                freedFiles += 1;
+                freedBytes += sz;
+              } catch {}
+            }
+          }
+          sl.imageUrl = '';
+          sl.imageArchived = true;
+          archivedSlipsCount += 1;
+        }
+      }
+
+      for (const msg of db.lineChats || []) {
+        if (msg.drawId === targetDrawId && typeof msg.imageUrl === 'string' && msg.imageUrl.startsWith('/uploads/')) {
+          const base = path.basename(msg.imageUrl.split('?')[0]);
+          if (base && !keepRefs.has(base)) {
+            msg.imageUrl = '';
+          }
+        }
+      }
+
+      appendAuditLog(
+        db,
+        getActorFromReq(req, body),
+        'ล้างรูปโพยรายงวด',
+        `ล้างไฟล์รูปโพยงวด "${targetDraw.title || targetDraw.drawDate}" (${archivedSlipsCount} บิล, ลบ ${freedFiles} ไฟล์, คืนพื้นที่ ${(freedBytes / (1024 * 1024)).toFixed(2)} MB — ข้อมูลตัวเลขและยอดเงินอยู่ครบ)`
+      );
+      saveDb(db);
+      broadcastSseEvent('state_updated', { source: 'archive_single_draw', drawId: targetDrawId });
+      return sendJson(res, 200, {
+        ok: true,
+        drawId: targetDrawId,
+        drawTitle: targetDraw.title || targetDraw.drawDate,
         archivedSlipsCount,
         freedFiles,
         freedBytes,

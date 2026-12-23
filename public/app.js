@@ -10714,7 +10714,89 @@ async function loadStorageAndSecurityStats() {
       elSec.textContent =
         `กันเดารหัสผิดเกิน ${s.maxIpAttempts} ครั้ง/${s.windowMinutes} นาที • ขณะนี้ถูกล็อก ${s.activeIpLockouts} IP / ${s.activeAccountLockouts} บัญชี`;
     }
+
+    renderStorageDrawList(data.drawStorageList || []);
   } catch {}
+}
+
+function renderStorageDrawList(draws) {
+  const box = document.getElementById('storageDrawListBody');
+  if (!box) return;
+  if (!draws.length) {
+    box.innerHTML = '<div class="text-muted" style="font-size:12px;">ยังไม่มีข้อมูลงวดในระบบ</div>';
+    return;
+  }
+  box.innerHTML = draws
+    .map(d => {
+      const titleSafe = escapeHtml(d.title || d.drawDate || d.id);
+      const idAttr = escapeHtml(d.id);
+      const currentBadge = d.isCurrent
+        ? '<span style="font-size:10.5px;padding:2px 7px;border-radius:999px;background:rgba(59,130,246,0.18);color:#60a5fa;border:1px solid rgba(59,130,246,0.35);font-weight:700;">งวดปัจจุบัน</span>'
+        : '';
+      const imgSummary =
+        d.imageSlipsCount > 0
+          ? `<span style="font-weight:700;color:var(--text-main);">${d.imageSlipsCount} รูป</span> <span class="text-muted">(${formatBytesReadable(d.imageBytes)})</span>`
+          : '<span class="text-muted">ไม่มีรูปค้าง (0 รูป)</span>';
+
+      let actionHtml = '';
+      if (d.isCurrent) {
+        actionHtml = '<span class="text-muted" style="font-size:11.5px;padding:4px 8px;border-radius:8px;border:1px solid var(--border);">🔒 ใช้งานอยู่</span>';
+      } else if (d.imageSlipsCount <= 0) {
+        actionHtml = '<span style="font-size:11.5px;color:#22c55e;">✅ ล้างแล้ว</span>';
+      } else {
+        actionHtml = `<button type="button" class="btn btn-outline btn-sm" data-draw-id="${idAttr}" data-draw-title="${titleSafe}" data-img-count="${d.imageSlipsCount}" data-img-bytes="${d.imageBytes}" onclick="runArchiveSingleDraw(this)">🧹 ล้างรูปโพย</button>`;
+      }
+
+      return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border-radius:10px;background:var(--bg-card);border:1px solid var(--border);">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:13px;">${titleSafe}</strong>
+          ${currentBadge}
+          <span class="text-muted" style="font-size:11.5px;">• ${d.slipsCount} บิล</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span style="font-size:12px;">${imgSummary}</span>
+          ${actionHtml}
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+async function runArchiveSingleDraw(btn) {
+  const drawId = btn?.dataset?.drawId;
+  const drawTitle = btn?.dataset?.drawTitle || drawId;
+  const imgCount = Number(btn?.dataset?.imgCount || 0);
+  const imgBytes = Number(btn?.dataset?.imgBytes || 0);
+  if (!drawId) return;
+  if (
+    !confirm(
+      `ยืนยันล้างเฉพาะไฟล์รูปโพยของ "${drawTitle}" (${imgCount} รูป / ${formatBytesReadable(imgBytes)})?\n\n• ระบบจะสำรอง db.json ไว้ก่อนลบ\n• ตัวเลข ยอดเงิน สรุปถูกรางวัล และสลิปโอนเงินยังอยู่ครบ 100%`
+    )
+  ) {
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/admin/storage/archive-draw', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ drawId })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      showToast(`❌ ${data.error || 'ล้างรูปโพยไม่สำเร็จ'}`);
+      btn.disabled = false;
+      return;
+    }
+    showToast(
+      `🧹 ล้างรูปโพยงวด "${data.drawTitle}" แล้ว ${data.freedFiles} รูป (คืนพื้นที่ ${formatBytesReadable(data.freedBytes)})`
+    );
+    await fetchAppState();
+    loadStorageAndSecurityStats();
+  } catch (err) {
+    showToast(`❌ เกิดข้อผิดพลาด: ${err.message}`);
+    btn.disabled = false;
+  }
 }
 
 function downloadDbBackup() {

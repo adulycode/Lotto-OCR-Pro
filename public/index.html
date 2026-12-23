@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Mitr:wght@300;400;500;600&family=Noto+Sans+Thai:wght@400;500;600;700&family=Nunito:wght@500;600;700;800&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=20261223_141" />
+  <link rel="stylesheet" href="/styles.css?v=20261223_142" />
 </head>
 <body>
   <!-- หน้าจอล็อกอินเข้าใช้งานระบบ (User Authentication) -->
@@ -1603,6 +1603,18 @@
               </button>
             </div>
 
+            <div id="storageDrawListBox" style="margin-top:16px;background:var(--bg-input);padding:12px 14px;border-radius:14px;border:1px solid var(--border);">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <div>
+                  <div style="font-weight:700;font-size:13.5px;">🖼️ ล้างไฟล์รูปโพยรายงวด (เก็บตัวเลข ยอดเงิน &amp; สลิปโอนครบ 100%)</div>
+                  <div class="text-muted" style="font-size:11.5px;">เลือกงวดเก่าที่ต้องการลบรูปกระดาษโพยเพื่อคืนพื้นที่ได้ทันที ระบบสำรอง db.json ให้ก่อนลบทุกครั้ง</div>
+                </div>
+              </div>
+              <div id="storageDrawListBody" style="display:flex;flex-direction:column;gap:6px;">
+                <div class="text-muted" style="font-size:12px;">กำลังโหลดรายการงวด...</div>
+              </div>
+            </div>
+
             <div class="settings-form" style="margin-top:16px;background:var(--bg-input);padding:12px 14px;border-radius:14px;border:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
               <div>
                 <div style="font-weight:700;font-size:13.5px;">🔐 ระบบป้องกันการเดารหัสผ่าน &amp; Session</div>
@@ -2536,6 +2548,6 @@
   </div>
 
   <div id="toastContainer" class="toast-container no-print"></div>
-  <script src="/app.js?v=20261223_141"></script>
+  <script src="/app.js?v=20261223_142"></script>
 </body>
 </html>
